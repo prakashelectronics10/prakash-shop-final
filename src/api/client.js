@@ -79,7 +79,7 @@ export async function apiRequest(path, options = {}) {
     let payload;
     try {
       response = await fetch(url, {
-        headers: isFormData
+        headers: isFormData || method === "GET" || method === "HEAD"
           ? fetchOptions.headers
           : {
               "Content-Type": "application/json",

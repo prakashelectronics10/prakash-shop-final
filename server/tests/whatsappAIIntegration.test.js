@@ -119,11 +119,28 @@ test("captionless images reach vision, voice transcripts reach chat/history, and
   assert.equal(card.action.parameters.display_text, "View product");
   assert.equal(new URL(card.action.parameters.url).pathname, "/product/test-speaker");
 
-  t.mock.method(global, "fetch", async () => Response.json({ candidates: [{ content: { parts: [
-    { text: "Repair booking confirmed. Booking ID: FAKE-1\nWHATSAPP_REPAIR: START" },
-  ] } }] }));
+  t.mock.method(Messages, "find", (filter) => {
+    assert.equal(filter.conversation, conversation._id);
+    return query([
+      { direction: "inbound", text: "Fan start nahi ho raha aur motor se humming aa rahi hai." },
+      { direction: "outbound", text: "Fan mein exactly kya problem aa rahi hai?" },
+      { direction: "inbound", text: "Mera naam Vivek hai aur mera fan kharab hai." },
+    ]);
+  });
+  t.mock.method(global, "fetch", async (_url, options) => {
+    const request = JSON.parse(options.body);
+    let text = "Repair booking confirmed. Booking ID: FAKE-1\nWHATSAPP_REPAIR: START";
+    if (request.generationConfig.responseMimeType === "application/json") {
+      const input = JSON.parse(request.contents[0].parts[0].text);
+      assert.equal(input.latestMessage, "Mera old fan theek karwana hai");
+      assert.ok(input.conversation.some((turn) => turn.speaker === "customer" && turn.text.includes("naam Vivek")));
+      text = JSON.stringify({ fullName: "Vivek", repairType: "Fan", message: "The fan does not start and the motor hums." });
+    }
+    return Response.json({ candidates: [{ content: { parts: [{ text }] } }] });
+  });
   const booking = await maybeReplyWithAI({ account, conversation, customerMessage: "Mera old fan theek karwana hai" });
-  assert.match(booking.reply.text, /poora naam/);
+  assert.match(booking.reply.text, /Bas email address, service address, 6-digit PIN code/);
   assert.doesNotMatch(sends.at(-1), /FAKE-1|confirmed/);
-  assert.equal(conversation.repairDraft.step, 0);
+  assert.equal(conversation.repairDraft.data.fullName, "Vivek");
+  assert.equal(conversation.repairDraft.data.message, "The fan does not start and the motor hums.");
 });

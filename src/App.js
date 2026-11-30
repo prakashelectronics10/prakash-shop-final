@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect } from 'react';
 import { SiteDataProvider } from './context/SiteDataContext';
 import { CartProvider } from './context/CartContext';
 import { Navbar } from './components/site/Navbar';
@@ -18,22 +18,11 @@ const CartPage = lazy(() => import('./components/site/CartPage').then((module) =
 const CheckoutPage = lazy(() => import('./components/site/CheckoutPage').then((module) => ({ default: module.CheckoutPage })));
 const OrderTrackingPage = lazy(() => import('./components/site/OrderTrackingPage').then((module) => ({ default: module.OrderTrackingPage })));
 const AdminApp = lazy(() => import('./admin/AdminApp'));
-const Offers = lazy(() => import('./components/site/Offers').then((module) => ({ default: module.Offers })));
-const ShopHighlights = lazy(() => import('./components/site/ShopHighlights').then((module) => ({ default: module.ShopHighlights })));
-const Services = lazy(() => import('./components/site/Services').then((module) => ({ default: module.Services })));
-const TrendingProducts = lazy(() => import('./components/site/TrendingProducts').then((module) => ({ default: module.TrendingProducts })));
-const TopProducts = lazy(() => import('./components/site/TopProducts').then((module) => ({ default: module.TopProducts })));
-const Testimonials = lazy(() => import('./components/site/Testimonials').then((module) => ({ default: module.Testimonials })));
-const QuickRouteCards = lazy(() => import('./components/site/QuickRouteCards').then((module) => ({ default: module.QuickRouteCards })));
-const Gallery = lazy(() => import('./components/site/Gallery').then((module) => ({ default: module.Gallery })));
 const GalleryPage = lazy(() => import('./components/site/GalleryPage').then((module) => ({ default: module.GalleryPage })));
-const Carousel3D = lazy(() => import('./components/site/Carousel3D').then((module) => ({ default: module.Carousel3D })));
-const About = lazy(() => import('./components/site/About').then((module) => ({ default: module.About })));
-const Contact = lazy(() => import('./components/site/Contact').then((module) => ({ default: module.Contact })));
+const HomeSections = lazy(() => import('./components/site/HomeSections'));
 const FloatingUI = lazy(() => import('./components/site/FloatingUI').then((module) => ({ default: module.FloatingUI })));
 const FirstVisitSuggestions = lazy(() => import('./components/site/FirstVisitSuggestions').then((module) => ({ default: module.FirstVisitSuggestions })));
 const Footer = lazy(() => import('./components/site/Footer').then((module) => ({ default: module.Footer })));
-const BrandsMarquee = lazy(() => import('./components/site/BrandsMarquee').then((module) => ({ default: module.BrandsMarquee })));
 const AboutPage = lazy(() => import('./components/site/AboutPage').then((module) => ({ default: module.AboutPage })));
 const ContactPage = lazy(() => import('./components/site/ContactPage').then((module) => ({ default: module.ContactPage })));
 const PrivacyPolicyPage = lazy(() => import('./components/site/LegalPages').then((module) => ({ default: module.PrivacyPolicyPage })));
@@ -314,109 +303,6 @@ function PublicShell({ children, siteData = true, showFloatingActions = true, sh
   return siteData ? <SiteDataProvider>{themedContent}</SiteDataProvider> : themedContent;
 }
 
-function DeferredSectionReady({ onReady, children }) {
-  useEffect(() => {
-    let frame = 0;
-    let timer = 0;
-    frame = window.requestAnimationFrame(() => {
-      // Drop placeholder minHeight after the section has painted.
-      timer = window.setTimeout(onReady, 40);
-    });
-    return () => {
-      window.cancelAnimationFrame(frame);
-      window.clearTimeout(timer);
-    };
-  }, [onReady]);
-
-  return children;
-}
-
-/** Serializes DeferredSection mounts so a fast scroll does not hydrate multiple heavy sections in one frame. */
-const deferredMountQueue = [];
-let deferredMountBusy = false;
-const DEFERRED_STAGGER_DESKTOP_MS = 90;
-const DEFERRED_STAGGER_MOBILE_MS = 32;
-
-function getDeferredStaggerMs() {
-  if (typeof window === "undefined") return DEFERRED_STAGGER_DESKTOP_MS;
-  return window.matchMedia("(max-width: 768px)").matches
-    ? DEFERRED_STAGGER_MOBILE_MS
-    : DEFERRED_STAGGER_DESKTOP_MS;
-}
-
-function enqueueDeferredMount(activate) {
-  deferredMountQueue.push(activate);
-  drainDeferredMountQueue();
-}
-
-function drainDeferredMountQueue() {
-  if (deferredMountBusy) return;
-  const next = deferredMountQueue.shift();
-  if (!next) return;
-  deferredMountBusy = true;
-  next();
-  const stagger = getDeferredStaggerMs();
-  if (stagger <= 0) {
-    deferredMountBusy = false;
-    drainDeferredMountQueue();
-    return;
-  }
-  window.setTimeout(() => {
-    deferredMountBusy = false;
-    drainDeferredMountQueue();
-  }, stagger);
-}
-
-function DeferredSection({ children, minHeight = 420, anchorId, eager = false }) {
-  const ref = useRef(null);
-  const [visible, setVisible] = useState(eager);
-  const [contentReady, setContentReady] = useState(false);
-
-  useEffect(() => {
-    if (visible) return undefined;
-    if (!("IntersectionObserver" in window)) {
-      enqueueDeferredMount(() => setVisible(true));
-      return undefined;
-    }
-
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (!entry.isIntersecting) return;
-        observer.disconnect();
-        enqueueDeferredMount(() => setVisible(true));
-      },
-      // Prefetch ~1 viewport ahead so fling scroll does not hit empty shells.
-      { rootMargin: "800px 0px" },
-    );
-
-    const node = ref.current;
-    if (node) observer.observe(node);
-    return () => observer.disconnect();
-  }, [visible]);
-
-  const markReady = useCallback(() => {
-    setContentReady(true);
-  }, []);
-
-  // Placeholder height only while waiting / loading — aligned with contain-intrinsic-size.
-  return (
-    <div
-      id={anchorId}
-      ref={ref}
-      className={`deferred-section${contentReady ? " is-ready" : ""}`}
-      style={contentReady ? undefined : { minHeight }}
-    >
-      {visible ? (
-        <Suspense fallback={<div style={{ minHeight: Math.min(minHeight, 280) }} aria-hidden="true" />}>
-          <DeferredSectionReady onReady={markReady}>
-            {children}
-          </DeferredSectionReady>
-        </Suspense>
-      ) : null}
-    </div>
-  );
-}
-
 function App() {
   const search = window.location.search;
 
@@ -643,23 +529,9 @@ function App() {
       <div className="App">
         <Navbar />
         <Hero />
-        <Suspense fallback={null}>
-          <BrandsMarquee />
-        </Suspense>
-        <main>
-          <DeferredSection eager anchorId="offers" minHeight={420}><Offers sectionId="" /></DeferredSection>
-          <DeferredSection anchorId="shop-highlights" minHeight={420}><ShopHighlights sectionId="" /></DeferredSection>
-          <DeferredSection anchorId="services" minHeight={420}><Services sectionId="" /></DeferredSection>
-          <DeferredSection anchorId="trending" minHeight={320}><TrendingProducts sectionId="" /></DeferredSection>
-          <DeferredSection anchorId="top-products" minHeight={320}><TopProducts sectionId="" /></DeferredSection>
-          <DeferredSection minHeight={280}><QuickRouteCards /></DeferredSection>
-          <DeferredSection anchorId="gallery" minHeight={420}><Gallery sectionId="" /></DeferredSection>
-          <DeferredSection anchorId="featured-repairs" minHeight={420}><Carousel3D sectionId="" /></DeferredSection>
-          <DeferredSection anchorId="about" minHeight={420}><About sectionId="" /></DeferredSection>
-          <DeferredSection anchorId="testimonials" minHeight={420}><Testimonials sectionId="" /></DeferredSection>
-          <DeferredSection anchorId="contact" minHeight={420}><Contact sectionId="" /></DeferredSection>
-        </main>
-        <DeferredSection minHeight={280}><Footer /></DeferredSection>
+        <LazyScreen>
+          <HomeSections />
+        </LazyScreen>
       </div>
     </PublicShell>
   );

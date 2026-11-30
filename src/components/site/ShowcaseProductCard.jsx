@@ -11,8 +11,6 @@ import { ProductRatingBadge } from "./ProductRatingBadge";
  */
 export const ShowcaseProductCard = memo(function ShowcaseProductCard({
   product,
-  rank = null,
-  eager = false,
   className = "",
 }) {
   const href = getProductSharePath(product);
@@ -29,11 +27,12 @@ export const ShowcaseProductCard = memo(function ShowcaseProductCard({
           <OptimizedImage
             src={product.imageUrl}
             alt={name}
-            loading={eager ? "eager" : "lazy"}
+            loading="eager"
             decoding="async"
-            fetchPriority={eager ? "high" : "low"}
+            fetchPriority="low"
             width={360}
             height={270}
+            maxWidth={640}
             sizes="(min-width: 1024px) 160px, (min-width: 768px) 30vw, 46vw"
             className="showcase-product-image"
           />
@@ -42,9 +41,6 @@ export const ShowcaseProductCard = memo(function ShowcaseProductCard({
             <PackageSearch className="h-8 w-8" />
           </div>
         )}
-        {rank != null ? (
-          <span className="showcase-product-rank">#{rank}</span>
-        ) : null}
         <ProductRatingBadge summary={product.ratingSummary} />
       </div>
 

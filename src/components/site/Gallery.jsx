@@ -1,26 +1,34 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, Expand } from "lucide-react";
 import { useSiteData } from "../../context/SiteDataContext";
+import { useViewportVisibility } from "../../hooks/useViewportVisibility";
 import { Lightbox } from "./Lightbox";
 import { OptimizedImage } from "./OptimizedImage";
 import { galleryAspectRatio, galleryRatioValue, normalizeGalleryItems } from "../../utils/gallery";
 
 function GalleryMarqueeCard({ item, index, onOpen, eager = false }) {
+  const aspectRatio = galleryAspectRatio(item);
+  const ratio = galleryRatioValue(aspectRatio);
+  const displayWidth = Math.ceil(288 * ratio);
   return (
     <button
       type="button"
       onClick={() => onOpen(index)}
       aria-label={`Open ${item.label} in lightbox`}
       className="gallery-marquee-card gallery-tile group relative cursor-zoom-in overflow-hidden rounded-3xl border-glow shadow-card text-left"
-      style={{ "--gallery-card-ratio": galleryRatioValue(galleryAspectRatio(item)) }}
+      style={{ "--gallery-card-ratio": ratio }}
     >
       <OptimizedImage
         src={item.src}
         alt={item.label}
         loading={eager ? "eager" : "lazy"}
+        fetchPriority="low"
         decoding="async"
-        width={720}
-        sizes="(min-width: 640px) 70vw, 85vw"
+        width={displayWidth}
+        height={288}
+        maxWidth={Math.min(displayWidth * 3, 1600)}
+        aspectRatio={aspectRatio}
+        sizes={`(min-width: 640px) ${displayWidth}px, clamp(${Math.ceil(184 * ratio)}px, ${42 * ratio}vw, ${Math.ceil(272 * ratio)}px)`}
         className="gallery-tile-image h-full w-full object-cover"
       />
       <div className="gallery-tile-expand absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-300">
@@ -90,9 +98,8 @@ export function Gallery({ sectionId = "gallery" }) {
   const section = content.gallery || {};
   const items = useMemo(() => normalizeGalleryItems(content.gallery), [content.gallery]);
   const [active, setActive] = useState(null);
-  const [sectionInView, setSectionInView] = useState(true);
   const [pageHidden, setPageHidden] = useState(false);
-  const sectionRef = useRef(null);
+  const [sectionRef, sectionInView] = useViewportVisibility(items.length > 0);
 
   const loopCopies = items.length > 0 && items.length < 5 ? 4 : 2;
 
@@ -107,19 +114,6 @@ export function Gallery({ sectionId = "gallery" }) {
   );
 
   const durationSec = Math.max(24, items.length * 5);
-
-  useEffect(() => {
-    const node = sectionRef.current;
-    if (!node || typeof IntersectionObserver === "undefined") return undefined;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        setSectionInView(entries.some((entry) => entry.isIntersecting));
-      },
-      { rootMargin: "120px 0px", threshold: 0.05 },
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
 
   useEffect(() => {
     const update = () => setPageHidden(document.visibilityState !== "visible");
@@ -164,7 +158,7 @@ export function Gallery({ sectionId = "gallery" }) {
           loopCopies={loopCopies}
           forcePaused={forcePaused}
           onOpen={setActive}
-          eagerCount={2}
+          eagerCount={items.length}
         />
       </div>
 

@@ -59,9 +59,9 @@ export function getPhoneHref(contact = {}) {
   return `tel:${normalized.phone.replace(/\s+/g, "")}`;
 }
 
-export function getWhatsappHref(contact = {}) {
+export function getWhatsappHref(contact = {}, message) {
   const normalized = normalizePublicContact(contact);
   const number = normalizeWhatsappNumber(normalized.whatsappNumber);
   if (!number) return "";
-  return `https://wa.me/${number}?text=${encodeURIComponent(normalized.whatsappMessage)}`;
+  return `https://wa.me/${number}?text=${encodeURIComponent(message ?? normalized.whatsappMessage)}`;
 }

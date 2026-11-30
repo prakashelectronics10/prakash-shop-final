@@ -93,10 +93,12 @@ const ProductCard = memo(function ProductCard({ product, onAddToCart, eager = fa
               className="shop-product-card-image"
               loading={eager ? "eager" : "lazy"}
               decoding="async"
-              fetchPriority={eager ? "high" : undefined}
+              fetchPriority={eager ? "auto" : "low"}
               width={480}
               height={360}
-              sizes="(min-width: 1024px) 25vw, (min-width: 760px) 50vw, 46vw"
+              maxWidth={720}
+              sizes="(min-width: 1024px) min(280px, 25vw), (min-width: 760px) min(280px, 50vw), 46vw"
+              autoSizes
             />
           ) : <PackageSearch size={48} />}
           <ProductRatingBadge summary={product.ratingSummary} />
@@ -317,10 +319,11 @@ function ProductGallery({ product, featuredImageUrl = "" }) {
                   className="part-detail-image"
                   width={1200}
                   height={900}
-                  loading="eager"
+                  loading={index === activeIndex ? "eager" : "lazy"}
                   decoding="async"
-                  fetchPriority={index === 0 ? "high" : "auto"}
+                  fetchPriority={index === activeIndex ? "high" : "low"}
                   sizes="(min-width: 1024px) 42vw, 100vw"
+                  autoSizes
                 />
               </button>
             ))}
@@ -342,7 +345,7 @@ function ProductGallery({ product, featuredImageUrl = "" }) {
               aria-current={index === activeIndex ? "true" : undefined}
               key={item.src}
             >
-              <OptimizedImage src={item.src} alt="" width={160} height={120} loading="eager" decoding="async" sizes="72px" />
+              <OptimizedImage src={item.src} alt="" width={72} height={54} maxWidth={216} sizes="(max-width: 720px) 64px, 72px" fetchPriority="low" autoSizes />
             </button>
           ))}
         </div>

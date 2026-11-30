@@ -34,7 +34,7 @@ export function TrendingProducts({ sectionId = "trending" }) {
 
   useEffect(() => {
     let mounted = true;
-    apiRequest("/shop-products/public/trending?limit=6", { cacheTtl: CATALOG_CACHE_TTL_MS })
+    apiRequest("/shop-products/public/trending?limit=6", { cache: "no-cache", cacheTtl: CATALOG_CACHE_TTL_MS })
       .then((response) => {
         if (!mounted) return;
         setItems(Array.isArray(response?.data?.items) ? response.data.items : []);
@@ -87,8 +87,6 @@ export function TrendingProducts({ sectionId = "trending" }) {
               <ShowcaseProductCard
                 key={product._id || product.slug || index}
                 product={product}
-                rank={index + 1}
-                eager={index < 2}
               />
             ))}
           </div>

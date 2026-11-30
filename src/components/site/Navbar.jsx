@@ -6,7 +6,8 @@ import { CANONICAL_WIRING_PARTS_PATH } from "../../utils/routes";
 import { usePageScroll } from "../../hooks/usePageScroll";
 import { MenuVertical } from "../ui/MenuVertical";
 import { useCart } from "../../context/CartContext";
-import cartImage from "../../assets/Cart.webp";
+import { OptimizedImage } from "./OptimizedImage";
+import cartImage from "../../assets/cart-icon.webp";
 
 const exactNavRoutes = {
   home: "/#home",
@@ -199,15 +200,17 @@ export function Navbar() {
           )}
         >
           <a href="/#home" className="flex items-center gap-2">
-            <img 
+            <OptimizedImage
               src="/logo-72.webp"
+              srcSet="/logo-72.webp 72w, /logo-144.webp 144w"
+              sizes="36px"
               alt="Prakash Electronics logo"
               width={36}
               height={36}
               className="h-9 w-9 rounded-xl shadow-glow"
               loading="eager"
               decoding="async"
-              fetchpriority="low"
+              fetchPriority="low"
             />
             <span className="font-display text-lg font-bold tracking-tight">
               {brandFirst || "Prakash"} <span className="text-gradient">{brandTail || "Electronics"}</span>
@@ -237,7 +240,7 @@ export function Navbar() {
 
           <div className="hidden items-center gap-2 xl:flex">
             <a className="desktop-cart-link" href="/cart" aria-label={`Open cart with ${totals.quantity} items`}>
-              <img src={cartImage} alt="" aria-hidden="true" />
+              <OptimizedImage src={cartImage} alt="" aria-hidden="true" width={30} height={30} loading="eager" fetchPriority="low" />
               <span>Cart</span>
               {totals.quantity > 0 && <small>{totals.quantity}</small>}
             </a>
@@ -283,7 +286,7 @@ export function Navbar() {
               >
                 <a className="mobile-nav-cart" href="/cart" onClick={closeMenu}>
                   <span className="mobile-nav-cart-art">
-                    <img src={cartImage} alt="" aria-hidden="true" />
+                    <OptimizedImage src={cartImage} alt="" aria-hidden="true" width={58} height={58} />
                     {totals.quantity > 0 && <small>{totals.quantity}</small>}
                   </span>
                   <span>

@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { ArrowUp } from "lucide-react";
 import { PulseOrbAnimation } from "./PulseOrbAnimation";
+import { OptimizedImage } from "./OptimizedImage";
 import { useCart } from "../../context/CartContext";
 import { useSiteData } from "../../context/SiteDataContext";
 import { getWhatsappHref } from "../../utils/contactDefaults";
@@ -49,7 +50,7 @@ export function FloatingUI() {
             aria-label="Chat with Prakash Electronics on WhatsApp"
             className="relative z-10 inline-flex cursor-pointer pointer-events-auto home-floating-button whatsapp-home-button"
           >
-            <img
+            <OptimizedImage
               src={whatsappImage}
               alt=""
               aria-hidden="true"
@@ -57,7 +58,8 @@ export function FloatingUI() {
               width={36}
               height={36}
               decoding="async"
-              loading="lazy"
+              loading="eager"
+              fetchPriority="low"
             />
           </a>
         ) : null}

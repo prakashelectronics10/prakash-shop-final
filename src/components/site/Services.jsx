@@ -1,19 +1,26 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef } from "react";
 import { ArrowRight, Plug } from "lucide-react";
 import { useSiteData } from "../../context/SiteDataContext";
+import { getSeedImageAspectRatio } from "../../utils/media";
 import { getIcon } from "./iconMap";
 import { SectionFallback } from "./SectionFallback";
 import { OptimizedImage } from "./OptimizedImage";
 import { SnapCarousel } from "../ui/SnapCarousel";
 
 const SERVICES_CAROUSEL_LIMIT = 12;
+const SERVICE_CARD_SIZES = "(min-width: 1024px) 264px, (min-width: 640px) min(288px, 42vw), min(264px, 78vw)";
 
 function firstServiceImage(...values) {
   return values.find((value) => typeof value === "string" && value.trim()) || "";
 }
 
-function ServiceFanCard({ card, loadImages = true }) {
+function ServiceFanCard({ card }) {
   const Icon = getIcon(card.iconName, Plug);
+  const seedRatio = getSeedImageAspectRatio(card.imgUrl);
+  // Seed photos retain their aspect ratio. A cover crop also needs enough pixels for the card height.
+  const sizes = seedRatio > 0.75
+    ? `(min-width: 1024px) ${Math.ceil(352 * seedRatio)}px, (min-width: 640px) min(${Math.ceil(384 * seedRatio)}px, ${56 * seedRatio}vw), min(${Math.ceil(352 * seedRatio)}px, ${104 * seedRatio}vw)`
+    : SERVICE_CARD_SIZES;
   const highlights = Array.isArray(card.highlights)
     ? card.highlights.filter(Boolean).slice(0, 2)
     : [];
@@ -21,15 +28,17 @@ function ServiceFanCard({ card, loadImages = true }) {
   return (
     <div className="service-fan-card relative h-full w-full overflow-hidden bg-card">
       <div className="absolute inset-0">
-        {card.imgUrl && loadImages ? (
+        {card.imgUrl ? (
           <OptimizedImage
             src={card.imgUrl}
             alt={card.alt || card.title}
-            width={720}
-            height={1120}
-            sizes="(min-width: 1024px) 264px, (min-width: 768px) 224px, 78vw"
+            width={264}
+            height={352}
+            maxWidth={seedRatio ? 1440 : 960}
+            aspectRatio="3:4"
+            sizes={sizes}
             className="h-full w-full object-cover"
-            loading="lazy"
+            loading="eager"
             fetchPriority="low"
             draggable={false}
           />
@@ -46,18 +55,18 @@ function ServiceFanCard({ card, loadImages = true }) {
 
       <div className="media-card-scrim pointer-events-none absolute inset-0" />
 
-      <div className="relative z-10 flex h-full flex-col justify-between p-3.5 sm:p-4 md:p-5">
+      <div className="service-card-content relative z-10 flex h-full flex-col justify-between gap-2 p-3.5 sm:p-4">
         <div className="flex items-start justify-between gap-2">
           <div className="media-card-icon inline-flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-white/30 sm:h-12 sm:w-12 sm:rounded-2xl">
-            {card.iconImageUrl && loadImages ? (
+            {card.iconImageUrl ? (
               <OptimizedImage
                 src={card.iconImageUrl}
                 alt=""
                 width={48}
                 height={48}
-                sizes="48px"
-                className="h-full w-full object-cover"
-                loading="lazy"
+                maxWidth={144}
+                className="h-full w-full object-contain"
+                loading="eager"
                 fetchPriority="low"
                 draggable={false}
               />
@@ -67,9 +76,9 @@ function ServiceFanCard({ card, loadImages = true }) {
           </div>
 
           {card.badge ? (
-            <span className="media-card-badge max-w-[58%] truncate rounded-full px-2 py-1 text-[9px] font-semibold uppercase tracking-wider sm:px-2.5 sm:text-[10px]">
+            <bdi className="media-card-badge service-card-badge">
               {card.badge}
-            </span>
+            </bdi>
           ) : null}
         </div>
 
@@ -80,18 +89,18 @@ function ServiceFanCard({ card, loadImages = true }) {
             </p>
           ) : null}
 
-          <h3 className="font-display text-[15px] font-semibold leading-snug text-white sm:text-lg md:text-xl">
+          <h3 className="line-clamp-2 font-display text-[15px] font-semibold leading-snug text-white sm:text-lg md:text-xl">
             {card.title}
           </h3>
 
           {card.description ? (
-            <p className="mt-1.5 line-clamp-3 text-[11px] leading-relaxed text-white/80 sm:mt-2 sm:text-xs md:text-[13px] md:leading-5">
+            <p className="service-card-description mt-1.5 line-clamp-3 text-[11px] leading-relaxed text-white/80 sm:mt-2 sm:text-xs md:text-[13px] md:leading-5">
               {card.description}
             </p>
           ) : null}
 
           {highlights.length ? (
-            <div className="mt-2 hidden flex-wrap gap-1.5 sm:flex">
+            <div className="service-card-highlights mt-2 hidden flex-wrap gap-1.5 sm:flex lg:hidden">
               {highlights.map((item, index) => (
                 <span
                   key={`${item}-${index}`}
@@ -103,7 +112,7 @@ function ServiceFanCard({ card, loadImages = true }) {
             </div>
           ) : null}
 
-          <span style={{ color: "#2166E7"}} className="mt-3 inline-flex items-center gap-1.5 text-[11px] font-semibold text-accent sm:mt-4 sm:text-xs">
+          <span className="mt-2 inline-flex items-center gap-1.5 text-[11px] font-semibold text-accent sm:mt-3 sm:text-xs">
             {card.ctaLabel || "Learn more"}
             <ArrowRight className="h-3.5 w-3.5" />
           </span>
@@ -116,7 +125,6 @@ function ServiceFanCard({ card, loadImages = true }) {
 export function Services({ sectionId = "services" }) {
   const { products, content, loading } = useSiteData();
   const section = content.servicesSection || {};
-  const [activeIndex, setActiveIndex] = useState(0);
   const swipeGuardRef = useRef({ x: 0, y: 0, moved: false });
 
   const cards = useMemo(
@@ -183,24 +191,15 @@ export function Services({ sectionId = "services" }) {
         </div>
 
         <div className="services-carousel-bleed relative mt-8 sm:mt-10">
-          <SnapCarousel
-            className="snap-carousel--services"
-            ariaLabel="Services"
-            activeIndex={activeIndex}
-            onActiveIndexChange={setActiveIndex}
-          >
-            {cards.map((card, index) => {
-              const loadImages = true;
-              const cardNode = (
-                <ServiceFanCard card={card} loadImages={loadImages} />
-              );
+          <SnapCarousel className="snap-carousel--services" ariaLabel="Services">
+            {cards.map((card) => {
+              const cardNode = <ServiceFanCard card={card} />;
               return card.linkUrl ? (
                 <a
                   key={card.id}
                   href={card.linkUrl}
                   className="block h-full outline-none"
                   aria-label={card.alt || card.title}
-                  tabIndex={index === activeIndex ? 0 : -1}
                   draggable={false}
                   onPointerDown={(event) => {
                     swipeGuardRef.current = { x: event.clientX, y: event.clientY, moved: false };
@@ -213,7 +212,7 @@ export function Services({ sectionId = "services" }) {
                     }
                   }}
                   onClick={(event) => {
-                    if (swipeGuardRef.current.moved) {
+                    if (event.detail && swipeGuardRef.current.moved) {
                       event.preventDefault();
                       event.stopPropagation();
                     }
@@ -222,7 +221,7 @@ export function Services({ sectionId = "services" }) {
                   {cardNode}
                 </a>
               ) : (
-                <ServiceFanCard key={card.id} card={card} loadImages={loadImages} />
+                <ServiceFanCard key={card.id} card={card} />
               );
             })}
           </SnapCarousel>

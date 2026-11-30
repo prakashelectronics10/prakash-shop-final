@@ -5,11 +5,14 @@ import { DEFAULT_PUBLIC_CONTACT } from "../../utils/contactDefaults";
 import { PULSE_AI_GREETING_PATH } from "../../utils/pulseAISearchPrompt";
 import whatsappBadge from "../../assets/whatsapp-suggestion-badge.png";
 import { PulseOrbAnimation } from "./PulseOrbAnimation";
+import { OptimizedImage } from "./OptimizedImage";
+import { prefersReducedMotion } from "../../hooks/usePageScroll";
 import "./FirstVisitSuggestions.css";
 
 const VISIT_KEY = "prakash:first-visit-suggestions:v1";
 const PULSE_DELAY = 20_000;
 const WHATSAPP_DELAY = 8_000;
+const EXIT_DURATION = 220;
 
 function getVisitStart() {
   const now = Date.now();
@@ -24,14 +27,20 @@ function readShownSuggestions() {
 }
 
 function pageHasActiveInteraction() {
-  return document.querySelector('dialog[open]:not(.first-visit-suggestion), [aria-modal="true"]:not(.first-visit-suggestion)')
+  return document.querySelector('dialog[open], [aria-modal="true"]')
     || document.activeElement?.matches('input, textarea, select, [contenteditable="true"]');
 }
 
-function SuggestionSheet({ suggestion, onDismiss }) {
+export function SuggestionSheet({
+  suggestion,
+  whatsappHref = `https://wa.me/${DEFAULT_PUBLIC_CONTACT.whatsappNumber}`,
+  onDismiss,
+}) {
   const dialogRef = useRef(null);
   const headingRef = useRef(null);
   const pointerStart = useRef(null);
+  const exitTimer = useRef(null);
+  const [closing, setClosing] = useState(false);
   const isPulse = suggestion === "pulse";
 
   useEffect(() => {
@@ -41,6 +50,7 @@ function SuggestionSheet({ suggestion, onDismiss }) {
     dialog.showModal();
     document.body.style.overflow = "hidden";
     return () => {
+      window.clearTimeout(exitTimer.current);
       dialog.close();
       document.body.style.overflow = previousOverflow;
       previousFocus?.focus({ preventScroll: true });
@@ -50,6 +60,32 @@ function SuggestionSheet({ suggestion, onDismiss }) {
   useEffect(() => {
     headingRef.current?.focus({ preventScroll: true });
   }, [suggestion]);
+
+  function dismiss(afterClose) {
+    if (exitTimer.current !== null) return;
+    const complete = () => {
+      onDismiss();
+      afterClose?.();
+    };
+    if (prefersReducedMotion()) {
+      complete();
+      return;
+    }
+    setClosing(true);
+    exitTimer.current = window.setTimeout(complete, EXIT_DURATION);
+  }
+
+  function activateLink(event) {
+    const opensInPlace = isPulse && !event.defaultPrevented && event.button === 0
+      && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+    if (opensInPlace) {
+      const href = event.currentTarget.href;
+      event.preventDefault();
+      dismiss(() => window.location.assign(href));
+    } else {
+      dismiss();
+    }
+  }
 
   function startSwipe(event) {
     if (event.pointerType !== "touch") return;
@@ -62,17 +98,18 @@ function SuggestionSheet({ suggestion, onDismiss }) {
     pointerStart.current = null;
     if (!start) return;
     const down = event.clientY - start.y;
-    if (down > 48 && down > Math.abs(event.clientX - start.x)) onDismiss();
+    if (down > 48 && down > Math.abs(event.clientX - start.x)) dismiss();
   }
 
   return createPortal(
     <dialog
       ref={dialogRef}
-      className="first-visit-suggestion"
+      className={`first-visit-suggestion${closing ? " is-closing" : ""}`}
+      style={{ "--suggestion-exit-duration": `${EXIT_DURATION}ms` }}
       aria-labelledby="first-visit-suggestion-title"
       aria-describedby="first-visit-suggestion-description"
-      onCancel={(event) => { event.preventDefault(); onDismiss(); }}
-      onClick={(event) => { if (event.target === event.currentTarget) onDismiss(); }}
+      onCancel={(event) => { event.preventDefault(); dismiss(); }}
+      onClick={(event) => { if (event.target === event.currentTarget) dismiss(); }}
     >
       <div className="first-visit-suggestion-panel" key={suggestion}>
         <div className="first-visit-suggestion-grabber" aria-hidden="true"
@@ -86,8 +123,17 @@ function SuggestionSheet({ suggestion, onDismiss }) {
             </div>
           ) : (
             <div className="first-visit-suggestion-avatar" aria-hidden="true">
-              <img className="first-visit-suggestion-logo" src="/logo192.png" alt="" width={104} height={104} />
-              <img className="first-visit-suggestion-badge" src={whatsappBadge} alt="" width={32} height={32} />
+              <OptimizedImage
+                className="first-visit-suggestion-logo"
+                src="/logo-144.webp"
+                srcSet="/logo-144.webp 144w, /logo-320.webp 320w"
+                sizes="clamp(84px, 25vw, 104px)"
+                alt=""
+                width={104}
+                height={104}
+                loading="eager"
+              />
+              <OptimizedImage className="first-visit-suggestion-badge" src={whatsappBadge} alt="" width={32} height={32} loading="eager" />
             </div>
           )}
           <h2 id="first-visit-suggestion-title" ref={headingRef} tabIndex={-1}>
@@ -99,8 +145,8 @@ function SuggestionSheet({ suggestion, onDismiss }) {
               : "Chat directly with Prakash Electronics for product questions or repair support."}
           </p>
           <a className={`first-visit-suggestion-action${isPulse ? "" : " first-visit-suggestion-action--whatsapp"}`}
-            href={isPulse ? PULSE_AI_GREETING_PATH : `https://wa.me/${DEFAULT_PUBLIC_CONTACT.whatsappNumber}`}
-            target={isPulse ? undefined : "_blank"} rel={isPulse ? undefined : "noopener noreferrer"} onClick={onDismiss}>
+            href={isPulse ? PULSE_AI_GREETING_PATH : whatsappHref}
+            target={isPulse ? undefined : "_blank"} rel={isPulse ? undefined : "noopener noreferrer"} onClick={activateLink}>
             {isPulse ? "Say hello to Pulse AI" : "Open WhatsApp"}<ArrowRight size={18} aria-hidden="true" />
           </a>
         </div>

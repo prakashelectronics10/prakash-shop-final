@@ -4,6 +4,8 @@ import { apiRequest, apiUrl } from "../../api/client";
 import { invoiceThemePresets } from "../../admin/invoiceUtils";
 import { formatINR } from "../../utils/productPricing";
 import trackOrderHero from "../../assets/track-order-hero.webp";
+import trackOrderHero480 from "../../assets/track-order-hero-480.webp";
+import trackOrderHero800 from "../../assets/track-order-hero-800.webp";
 import { OrderReviewLauncher } from "./OrderReviewLauncher";
 import { Navbar } from "./Navbar";
 import { Footer } from "./Footer";
@@ -108,8 +110,9 @@ function OrderResult({ order, invoiceTheme, onInvoiceThemeChange, inSheet = fals
                   src={item.productImageUrl}
                   alt={item.productName}
                   width={160}
-                  loading="lazy"
-                  decoding="async"
+                  maxWidth={240}
+                  sizes="(max-width: 720px) 64px, 78px"
+                  autoSizes
                 />
               ) : (
                 <PackageCheck size={30} aria-hidden="true" />
@@ -222,11 +225,12 @@ export function OrderTrackingPage() {
             <span className="tracking-hero-glow" />
             <OptimizedImage
               className="tracking-hero-image"
-              src={trackOrderHero}
+              src={trackOrderHero480}
+              srcSet={`${trackOrderHero480} 480w, ${trackOrderHero800} 800w, ${trackOrderHero} 1280w`}
               alt=""
               width={640}
-              height={443}
-              sizes="(max-width: 720px) 88vw, 420px"
+              height={427}
+              sizes="(max-width: 720px) min(300px, 88vw), 420px"
               decoding="async"
               fetchPriority="high"
             />

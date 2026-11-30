@@ -1,6 +1,6 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { FirstVisitSuggestions } from "./FirstVisitSuggestions";
+import { FirstVisitSuggestions, SuggestionSheet } from "./FirstVisitSuggestions";
 
 jest.mock("./PulseOrbAnimation", () => ({ PulseOrbAnimation: () => null }));
 
@@ -48,6 +48,10 @@ test("shows each suggestion once per browser and starts independently in a fresh
     tick(30_000);
     expect(sheet().querySelector("h2").textContent).toBe("Pulse AI");
     act(() => sheet().dispatchEvent(new Event("cancel", { cancelable: true })));
+    expect(sheet().classList.contains("is-closing")).toBe(true);
+    tick(219);
+    expect(sheet()).not.toBeNull();
+    tick(1);
     expect(sheet()).toBeNull();
     tick(7_999);
     expect(sheet()).toBeNull();
@@ -70,6 +74,7 @@ test("shows each suggestion once per browser and starts independently in a fresh
     const pulseLink = sheet().querySelector("a");
     pulseLink.addEventListener("click", (event) => event.preventDefault(), { once: true });
     act(() => pulseLink.click());
+    tick(220);
     tick(7_999);
     expect(sheet()).toBeNull();
     tick(1);
@@ -137,6 +142,27 @@ test("carries the first-visit timer across pages and waits for an open storefron
     expect(sheet().querySelector("h2").textContent).toBe("Connect with us on WhatsApp");
   } finally {
     productDialog.remove();
+    cleanup();
+  }
+});
+
+test("a timed card waits while the visitor has manually opened the shared WhatsApp card", () => {
+  const { render, tick, sheet, cleanup } = setup();
+  try {
+    render(
+      <>
+        <FirstVisitSuggestions />
+        <SuggestionSheet suggestion="whatsapp" onDismiss={() => {}} />
+      </>,
+    );
+    tick(20_000);
+    expect(document.querySelectorAll(".first-visit-suggestion[open]")).toHaveLength(1);
+    expect(sheet().querySelector("h2").textContent).toBe("Connect with us on WhatsApp");
+
+    render(<><FirstVisitSuggestions /></>);
+    tick(1_000);
+    expect(sheet().querySelector("h2").textContent).toBe("Pulse AI");
+  } finally {
     cleanup();
   }
 });

@@ -7,9 +7,10 @@ import { GalleryGrid } from "./GalleryGrid";
 import { Lightbox } from "./Lightbox";
 import { Navbar } from "./Navbar";
 import { OptimizedImage } from "./OptimizedImage";
+import { SectionFallback } from "./SectionFallback";
 
 export function GalleryPage() {
-  const { content } = useSiteData();
+  const { content, loading } = useSiteData();
   const section = content.gallery || {};
   const items = useMemo(() => normalizeGalleryItems(content.gallery), [content.gallery]);
   const [active, setActive] = useState(null);
@@ -49,7 +50,7 @@ export function GalleryPage() {
         </section>
 
         <section className="gallery-page-content">
-          {!items.length ? (
+          {loading && !items.length ? <SectionFallback /> : !items.length ? (
             <div className="gallery-page-empty">
               <Images className="h-10 w-10 text-accent" aria-hidden="true" />
               <h2>No gallery images yet</h2>
@@ -59,7 +60,7 @@ export function GalleryPage() {
             <GalleryGrid
               items={items}
               mode={desktop ? "desktop" : "mobile"}
-              renderTile={(it, i) => (
+              renderTile={(it, i, { ratio, fraction, count }) => (
                   <button
                     type="button"
                     onClick={() => setActive(i)}
@@ -71,8 +72,11 @@ export function GalleryPage() {
                       alt={it.label}
                       loading={i < 4 ? "eager" : "lazy"}
                       decoding="async"
-                      width={960}
-                      sizes="(min-width: 1200px) 600px, (min-width: 768px) 50vw, 85vw"
+                      width={Math.round(Math.min(1180 * fraction, 960))}
+                      height={Math.round(Math.min(1180 * fraction, 960) / ratio)}
+                      maxWidth={Math.max(360, Math.min(Math.ceil(1180 * fraction * 2), 1600))}
+                      sizes={`calc((min(1180px, 100vw - 2rem) - ${(count - 1) * (desktop ? 16 : 12)}px) * ${fraction})`}
+                      fetchPriority={i === 0 ? "high" : undefined}
                       className="gallery-tile-image h-full w-full object-cover"
                     />
                     <div className="gallery-tile-expand absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-300">

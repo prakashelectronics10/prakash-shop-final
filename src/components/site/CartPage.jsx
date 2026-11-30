@@ -10,6 +10,8 @@ import { useOrderQuote } from "../../hooks/useOrderQuote";
 import { formatINR } from "../../utils/productPricing";
 import { getProductSharePath } from "../../utils/productShare";
 import cartEmptyImage from "../../assets/cartimage.webp";
+import cartEmptyImage480 from "../../assets/cartimage-480.webp";
+import cartEmptyImage800 from "../../assets/cartimage-800.webp";
 
 function QuoteValue({ value, loading, label }) {
   if (value !== undefined && value !== null) return formatINR(value);
@@ -58,11 +60,12 @@ export function CartPage() {
               <span className="cart-empty-glow" />
               <OptimizedImage
                 className="cart-empty-image"
-                src={cartEmptyImage}
+                src={cartEmptyImage480}
+                srcSet={`${cartEmptyImage480} 480w, ${cartEmptyImage800} 800w, ${cartEmptyImage} 1280w`}
                 alt=""
                 width={640}
                 height={492}
-                sizes="(max-width: 720px) 88vw, 420px"
+                sizes="(max-width: 720px) min(88vw, 400px), 400px"
                 decoding="async"
                 fetchPriority="high"
               />
@@ -95,10 +98,12 @@ export function CartPage() {
                   <OptimizedImage
                     src={item.productImageUrl}
                     alt={item.productName}
-                    width={360}
+                    width={150}
+                    height={150}
+                    maxWidth={480}
                     sizes="(max-width: 760px) 96px, (max-width: 980px) 118px, 150px"
-                    loading="lazy"
-                    decoding="async"
+                    autoSizes
+                    loading={index < 2 ? "eager" : "lazy"}
                   />
                 ) : (
                   <PackageSearch size={40} />

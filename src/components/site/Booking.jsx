@@ -9,7 +9,7 @@ import { Navbar } from "./Navbar";
 import { Footer } from "./Footer";
 import { OptimizedImage } from "./OptimizedImage";
 import { BookingSuccessOverlay } from "./BookingSuccessOverlay";
-import { WhatsAppOtpModal } from "./WhatsAppOtpModal";
+import { SuggestionSheet } from "./FirstVisitSuggestions";
 
 const initialForm = {
   fullName: "",
@@ -85,7 +85,7 @@ export function Booking() {
   const [isDragging, setIsDragging] = useState(false);
   const [selectedProducts, setSelectedProducts] = useState([]);
   const [showSuccessAnimation, setShowSuccessAnimation] = useState(false);
-  const [otpOpen, setOtpOpen] = useState(false);
+  const [showWhatsAppSuggestion, setShowWhatsAppSuggestion] = useState(false);
   const fileInputRef = useRef(null);
   const selectionLoadedRef = useRef(false);
   const bookingMessageId = useId();
@@ -305,19 +305,13 @@ export function Booking() {
 
   const submit = async (event) => {
     event.preventDefault();
+    if (busy) return;
     setStatus("");
     if (!validateBookingForm()) return;
-    setOtpOpen(true);
-  };
-
-  const finalizeBooking = async ({ challengeId, verifiedToken }) => {
     setBusy(true);
-    setStatus("");
     try {
       const payload = new FormData();
       Object.entries(form).forEach(([key, value]) => payload.append(key, value));
-      payload.append("whatsappOtpChallengeId", challengeId);
-      payload.append("whatsappOtpToken", verifiedToken);
       if (selectedProducts.length) {
         const summary = selectedProductsSummary(selectedProducts);
         payload.append("products", JSON.stringify(selectedProducts));
@@ -330,7 +324,6 @@ export function Booking() {
       }
       images.forEach((image) => payload.append("images", image));
       await apiRequest("/public/bookings", { method: "POST", body: payload });
-      setOtpOpen(false);
       const source = new URLSearchParams(window.location.search).get("source");
       const isCartBooking = source === "cart" || selectedProducts.length > 1 || selectedProducts.some((product) => product.bookingSource === "cart");
       revokeAllPreviews(previews);
@@ -360,14 +353,13 @@ export function Booking() {
         open={showSuccessAnimation}
         onDone={() => setShowSuccessAnimation(false)}
       />
-      <WhatsAppOtpModal
-        open={otpOpen}
-        purpose="booking"
-        whatsappNumber={form.whatsappNumber}
-        customerName={form.fullName}
-        onClose={() => !busy && setOtpOpen(false)}
-        onVerified={finalizeBooking}
-      />
+      {showWhatsAppSuggestion && (
+        <SuggestionSheet
+          suggestion="whatsapp"
+          whatsappHref={repairChatUrl}
+          onDismiss={() => setShowWhatsAppSuggestion(false)}
+        />
+      )}
       <main className="relative min-h-screen overflow-hidden pt-32 pb-20">
         <div className="pointer-events-none absolute left-1/2 top-20 hidden h-96 w-[80%] -translate-x-1/2 rounded-full bg-gradient-primary opacity-20 blur-3xl md:block" />
         <div className="relative mx-auto grid max-w-6xl gap-8 px-4 lg:grid-cols-[0.8fr_1.2fr] lg:items-start">
@@ -382,10 +374,15 @@ export function Booking() {
               Share your contact details, location, repair type and a photo. The booking time is recorded automatically.
             </p>
             {repairChatUrl && (
-              <a className="mt-4 inline-flex items-center gap-2 rounded-xl border px-4 py-2 font-semibold"
-                href={repairChatUrl} target="_blank" rel="noreferrer">
+              <button
+                type="button"
+                aria-haspopup="dialog"
+                className="mt-4 inline-flex items-center gap-2 rounded-xl border px-4 py-2 font-semibold disabled:opacity-60"
+                onClick={() => setShowWhatsAppSuggestion(true)}
+                disabled={busy || showSuccessAnimation}
+              >
                 <MessageCircle size={18} aria-hidden="true" /> Book a repair on WhatsApp
-              </a>
+              </button>
             )}
             <div className="mt-5 flex items-start gap-3 rounded-2xl border p-4 text-sm" style={{ backgroundColor: "rgba(250, 31, 31, 0.51)", borderColor: "rgb(251, 57, 36)", color: "#92400e" }}>
               <span className="inline-flex w-8 items-center justify-center rounded-full text-amber-900" style={{ backgroundColor: "rgba(255, 0, 0, 0.95)", color: "#fff", padding: "6px" }}>
@@ -548,11 +545,13 @@ export function Booking() {
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
                     {previews.map((preview, index) => (
                       <div key={index} className="relative group">
-                        <img
+                        <OptimizedImage
                           src={preview}
                           alt={`Repair upload ${index + 1}`}
                           width={160}
                           height={112}
+                          loading="eager"
+                          fallbackSrc={null}
                           className="w-full h-24 sm:h-28 object-cover rounded-xl transition-opacity duration-300 group-hover:opacity-70"
                         />
                         <button

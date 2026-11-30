@@ -36,7 +36,7 @@ function HighlightMedia({ item, index }) {
       width={1920}
       height={800}
       sizes="(min-width: 1024px) 920px, calc(100vw - 32px)"
-      loading="lazy"
+      loading={index < 4 ? "eager" : "lazy"}
       fetchPriority="low"
       decoding="async"
       className="shop-highlight-image"
@@ -79,24 +79,30 @@ export function ShopHighlights({ sectionId = "shop-highlights" }) {
     if (!heading || !lastCard) return undefined;
 
     let frame = 0;
+    let stickyTop = Number.parseFloat(window.getComputedStyle(lastCard).top);
+    let isExiting = false;
     const syncHeadingVisibility = () => {
       frame = 0;
-      const stickyTop = Number.parseFloat(window.getComputedStyle(lastCard).top);
-      const lastCardTop = lastCard.getBoundingClientRect().top;
-      const isStackExiting = Number.isFinite(stickyTop) && lastCardTop < stickyTop - 1;
-      heading.classList.toggle("is-stack-exiting", isStackExiting);
+      const next = Number.isFinite(stickyTop) && lastCard.getBoundingClientRect().top < stickyTop - 1;
+      if (next === isExiting) return;
+      isExiting = next;
+      heading.classList.toggle("is-stack-exiting", next);
     };
     const scheduleSync = () => {
       if (frame) return;
       frame = window.requestAnimationFrame(syncHeadingVisibility);
     };
+    const resize = () => {
+      stickyTop = Number.parseFloat(window.getComputedStyle(lastCard).top);
+      scheduleSync();
+    };
 
     syncHeadingVisibility();
     window.addEventListener("scroll", scheduleSync, { passive: true });
-    window.addEventListener("resize", scheduleSync, { passive: true });
+    window.addEventListener("resize", resize, { passive: true });
     return () => {
       window.removeEventListener("scroll", scheduleSync);
-      window.removeEventListener("resize", scheduleSync);
+      window.removeEventListener("resize", resize);
       if (frame) window.cancelAnimationFrame(frame);
       heading.classList.remove("is-stack-exiting");
     };

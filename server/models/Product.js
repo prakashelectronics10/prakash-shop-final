@@ -28,6 +28,7 @@ const productSchema = new mongoose.Schema(
     detail: {
       eyebrow: { type: String, default: "" },
       overview: { type: String, default: "" },
+      whatsappDraft: { type: String, trim: true, maxlength: 800, default: "" },
       idealFor: [{ type: String, trim: true }],
       steps: [{ type: String, trim: true }],
       features: [{ type: String, trim: true }],

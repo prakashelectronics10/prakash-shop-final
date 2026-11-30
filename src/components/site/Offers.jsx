@@ -4,6 +4,9 @@ import { useSiteData } from "../../context/SiteDataContext";
 import { OptimizedImage } from "./OptimizedImage";
 import { SnapCarousel } from "../ui/SnapCarousel";
 
+// Request extra pixels for fine text printed on the promotional artwork.
+const OFFER_IMAGE_SIZES = "(max-width: 480px) min(560px, 172vw), (max-width: 768px) min(600px, 164vw), 656px";
+
 function offerDateLabel(offer = {}) {
   const value = offer.endsAt || offer.startsAt || offer.updatedAt;
   if (!value) return "Latest update";
@@ -33,11 +36,13 @@ function OfferCard({ offer, eager }) {
             src={offer.imageUrl}
             alt={offerSeoAlt(offer)}
             className="offer-card-image"
-            loading="lazy"
+            loading="eager"
             fetchPriority="low"
-            width={480}
-            height={270}
-            sizes="(min-width: 1024px) 340px, (min-width: 640px) 300px, 86vw"
+            width={640}
+            height={480}
+            maxWidth={1200}
+            quality="best"
+            sizes={OFFER_IMAGE_SIZES}
           />
         ) : (
           <div className="offer-card-image-fallback">
@@ -45,7 +50,6 @@ function OfferCard({ offer, eager }) {
             <span>{offer.title || "Offer"}</span>
           </div>
         )}
-        <div className="offer-card-media-shade" />
         <div className="offer-card-status">
           <Sparkles className="h-3.5 w-3.5" />
           <span>Recent</span>

@@ -131,16 +131,13 @@
   outline-offset: 2px;
 }
 
-.snap-carousel-nav.is-disabled,
-.snap-carousel-nav:disabled {
+.snap-carousel-nav[aria-disabled="true"] {
   cursor: not-allowed;
   opacity: 0.35;
   box-shadow: none;
 }
 
-.snap-carousel-nav.is-disabled:hover,
-.snap-carousel-nav:disabled:hover {
-  transform: none;
+.snap-carousel-nav[aria-disabled="true"]:hover {
   border-color: rgba(148, 163, 184, 0.35);
   color: #1e3a5f;
   background: rgba(255, 255, 255, 0.92);
@@ -217,38 +214,33 @@
 }
 
 /* Section-specific slide sizing */
-.snap-carousel--offers .snap-carousel-slide.is-active .offer-card {
-  border-color: rgba(103, 232, 249, 0.42);
-  box-shadow:
-    0 28px 64px rgba(2, 6, 23, 0.48),
-    0 0 36px rgba(34, 211, 238, 0.14),
-    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+.snap-carousel--services {
+  --service-card-width: min(16.5rem, 78vw);
 }
 
 .snap-carousel--services .snap-carousel-slide {
-  flex-basis: min(16.5rem, 78vw);
-  height: clamp(22rem, 70vw, 28rem);
+  flex-basis: var(--service-card-width);
+  width: var(--service-card-width);
+  aspect-ratio: 3 / 4;
+  align-self: flex-start;
 }
 
 @media (max-width: 768px) {
   .snap-carousel--services .snap-carousel-track {
-    scroll-padding-inline: max(0.75rem, calc((100% - min(16.5rem, 78vw)) / 2));
-    padding-inline: max(0.75rem, calc((100% - min(16.5rem, 78vw)) / 2));
+    scroll-padding-inline: max(0.75rem, calc((100% - var(--service-card-width)) / 2));
+    padding-inline: max(0.75rem, calc((100% - var(--service-card-width)) / 2));
   }
 }
 
-@media (min-width: 640px) {
-  .snap-carousel--services .snap-carousel-slide {
-    flex-basis: min(18rem, 42vw);
-    height: clamp(26rem, 55vw, 32rem);
+@media (min-width: 640px) and (max-width: 1023px) {
+  .snap-carousel--services {
+    --service-card-width: min(18rem, 42vw);
   }
 }
 
-@media (min-width: 1024px) {
-  .snap-carousel--services .snap-carousel-slide {
-    flex-basis: 16.5rem;
-    height: 30rem;
-  }
+.snap-carousel--services .snap-carousel-nav {
+  width: 2.75rem;
+  height: 2.75rem;
 }
 
 .snap-carousel--services .snap-carousel-slide > * {
@@ -263,6 +255,11 @@
   box-shadow:
     0 24px 56px rgba(2, 6, 23, 0.45),
     0 0 28px rgba(34, 211, 238, 0.12);
+}
+
+.snap-carousel--services .snap-carousel-slide > a:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: -2px;
 }
 
 @media (min-width: 1024px) {

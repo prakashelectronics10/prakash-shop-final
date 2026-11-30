@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { X, ChevronLeft, ChevronRight } from "lucide-react";
-import { getOptimizedImageUrl } from "../../utils/media";
+import { OptimizedImage } from "./OptimizedImage";
 
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 4;
@@ -270,9 +270,9 @@ export function Lightbox({ items, index, onClose, onIndexChange }) {
 
   const current = index !== null ? items[index] : null;
   const safeIndex = index ?? 0;
-  const imageWidth = typeof window === "undefined"
-    ? 1600
-    : Math.min(2048, Math.max(1200, Math.ceil(window.innerWidth * Math.min(window.devicePixelRatio || 1, 2))));
+  const previousIndex = useRef(safeIndex);
+  const skipSlideAnimation = Math.abs(previousIndex.current - safeIndex) > 1;
+  useEffect(() => { previousIndex.current = safeIndex; }, [safeIndex]);
 
   const content = (
     <AnimatePresence>
@@ -318,30 +318,33 @@ export function Lightbox({ items, index, onClose, onIndexChange }) {
               className="lightbox-slide-track"
               style={{
                 transform: `translate3d(calc(${-safeIndex * 100}% + ${swipeOffset}px), 0, 0)`,
-                transition: interacting ? "none" : "transform 260ms cubic-bezier(0.22, 1, 0.36, 1)",
+                transition: interacting || skipSlideAnimation ? "none" : "transform 260ms cubic-bezier(0.22, 1, 0.36, 1)",
               }}
             >
-              {items.map((item, itemIndex) => (
-                <div className="lightbox-slide" aria-hidden={itemIndex !== safeIndex} key={item.src}>
-                  <motion.img
-                    src={getOptimizedImageUrl(item.src, { width: imageWidth })}
-                    alt={item.label}
-                    loading="eager"
-                    decoding="async"
-                    fetchpriority={itemIndex === safeIndex ? "high" : "auto"}
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    transition={{ duration: 0.2, ease: "easeOut" }}
-                    style={itemIndex === safeIndex ? {
-                      transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom}) rotate(${rotation}deg)`,
-                      cursor: zoom > 1 ? (interacting ? "grabbing" : "grab") : "zoom-in",
-                      transition: interacting ? "none" : "transform 180ms ease-out",
-                    } : undefined}
-                    className="lightbox-image select-none"
-                    draggable={false}
-                  />
-                </div>
-              ))}
+              {items.map((item, itemIndex) => {
+                const selected = itemIndex === safeIndex;
+                const distance = Math.abs(itemIndex - safeIndex);
+                return (
+                  <div className="lightbox-slide" aria-hidden={!selected} key={item.id || `${item.src}-${itemIndex}`}>
+                    {(distance <= 1 || distance === items.length - 1) && (
+                      <OptimizedImage
+                        src={item.src}
+                        alt={item.label}
+                        maxWidth={2000}
+                        sizes="(max-width: 768px) calc(100vw - 2rem), 90vw"
+                        loading="eager"
+                        fetchPriority={selected ? "high" : "low"}
+                        style={selected ? {
+                          transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom}) rotate(${rotation}deg)`,
+                          transition: interacting ? "none" : "transform 180ms ease-out",
+                        } : undefined}
+                        className="lightbox-image select-none"
+                        draggable={false}
+                      />
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         </motion.div>

@@ -4,15 +4,18 @@ import {
   CheckCircle2,
   Clock,
   IndianRupee,
-  MessageCircle,
   ShieldCheck,
   Sparkles,
   Wrench,
 } from "lucide-react";
 import { useSiteData } from "../../context/SiteDataContext";
 import { getWhatsappHref } from "../../utils/contactDefaults";
+import { getSeedImageAspectRatio } from "../../utils/media";
+import { getServiceWhatsAppDraft } from "../../utils/serviceWhatsAppDraft";
 import { SectionFallback } from "./SectionFallback";
 import { OptimizedImage } from "./OptimizedImage";
+import { WhatsAppSuggestionButton } from "./WhatsAppSuggestionButton";
+import "./LearnMore.css";
 
 function slugToTitle(slug) {
   if (!slug) return "Service Details";
@@ -26,7 +29,11 @@ export function LearnMore() {
   const product = products.find((item) => item.slug === service);
   const detail = product?.detail || {};
   const title = product?.title || slugToTitle(service);
-  const whatsappHref = getWhatsappHref(contact) || "#contact";
+  const whatsappHref = getWhatsappHref(contact, getServiceWhatsAppDraft({ title: service ? title : "", slug: service, detail }));
+  const imageUrl = product?.imageUrl;
+  // An uncropped seed photo may need more pixels across to fill a portrait frame.
+  const imageScale = Math.max(1, getSeedImageAspectRatio(imageUrl) * 4 / 3);
+  const imageSizes = `min(${Math.ceil(480 * imageScale)}px, calc(${100 * imageScale}vw - ${32 * imageScale}px))`;
 
   if (!product && loading) {
     return (
@@ -59,46 +66,44 @@ export function LearnMore() {
               {detail.overview || product?.description || "Contact us and we will guide you with diagnosis, pricing, and repair options."}
             </p>
 
-            <div className="mt-8 grid gap-3 sm:grid-cols-3">
-              <TrustCard icon={Clock} title="Quick Check" text="Fast diagnosis" />
-              <TrustCard icon={IndianRupee} title="Fair Price" text="Clear estimate" />
-              <TrustCard icon={ShieldCheck} title="Tested Work" text="Quality verified" />
-            </div>
+            <ul className="mt-6 flex flex-wrap gap-2" aria-label="Service benefits">
+              <TrustChip icon={Clock} title="Quick Check" />
+              <TrustChip icon={IndianRupee} title="Fair Price" />
+              <TrustChip icon={ShieldCheck} title="Tested Work" />
+            </ul>
 
-            <div className="mt-8 flex flex-wrap gap-3">
+            <div className="mt-6 flex flex-wrap items-center gap-3">
               <a href="/booking" className="inline-flex items-center gap-2 rounded-xl bg-gradient-primary px-6 py-3.5 text-sm font-semibold text-primary-foreground shadow-glow transition-transform hover:scale-105">
                 <CalendarCheck className="h-4 w-4" />
                 Book this service
               </a>
-              <a href={whatsappHref} className="inline-flex items-center gap-2 rounded-xl glass border-glow px-6 py-3.5 text-sm font-semibold text-foreground transition hover:bg-secondary">
-                <MessageCircle className="h-4 w-4 text-accent" />
-                WhatsApp now
-              </a>
+              <WhatsAppSuggestionButton href={whatsappHref} />
             </div>
           </div>
 
-          <div className="relative">
-            <div className="absolute -inset-5 hidden rounded-[2rem] bg-gradient-primary opacity-30 blur-2xl md:block" />
-            <div className="relative overflow-hidden rounded-3xl glass-strong border-glow shadow-elegant">
-              <OptimizedImage
-                src={product?.imageUrl}
-                alt={title}
-                width={640}
-                height={760}
-                sizes="(min-width: 1024px) 48vw, 100vw"
-                fetchPriority="high"
-                className="h-[360px] w-full object-cover sm:h-[460px]"
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-background/90 via-transparent to-transparent" />
-              <div className="absolute bottom-4 left-4 right-4 rounded-2xl glass-strong p-4">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-primary shadow-glow">
-                    <Wrench className="h-5 w-5 text-primary-foreground" />
-                  </div>
-                  <div>
-                    <div className="text-xs text-muted-foreground">Service promise</div>
-                    <div className="font-display text-lg font-semibold">Diagnose first, repair right</div>
-                  </div>
+          <div className="service-detail-visual">
+            <div className="pointer-events-none absolute -inset-5 hidden rounded-[2rem] bg-gradient-primary opacity-30 blur-2xl md:block" />
+            <div className={`service-detail-media relative overflow-hidden rounded-3xl border-glow shadow-elegant${imageUrl ? " service-detail-media--portrait" : ""}`}>
+              {imageUrl && (
+                <OptimizedImage
+                  src={imageUrl}
+                  alt={title}
+                  width={480}
+                  height={640}
+                  maxWidth={1440}
+                  aspectRatio="3:4"
+                  sizes={imageSizes}
+                  fetchPriority="high"
+                  className="service-detail-photo"
+                />
+              )}
+              <div className="service-detail-promise">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-primary shadow-glow">
+                  <Wrench className="h-5 w-5 text-primary-foreground" aria-hidden="true" />
+                </div>
+                <div className="min-w-0">
+                  <p className="service-detail-promise-label">Service promise</p>
+                  <p className="font-display text-base font-semibold leading-snug sm:text-lg">Diagnose first, repair right</p>
                 </div>
               </div>
             </div>
@@ -127,13 +132,12 @@ export function LearnMore() {
   );
 }
 
-function TrustCard({ icon: Icon, title, text }) {
+function TrustChip({ icon: Icon, title }) {
   return (
-    <div className="rounded-2xl glass border-glow p-4">
-      <Icon className="h-5 w-5 text-accent" />
-      <div className="mt-3 font-display text-sm font-semibold">{title}</div>
-      <div className="mt-1 text-xs text-muted-foreground">{text}</div>
-    </div>
+    <li className="service-detail-trust-chip">
+      <Icon size={15} aria-hidden="true" />
+      {title}
+    </li>
   );
 }
 

@@ -64,7 +64,7 @@ export function SocialChannels() {
             <a href={link.href} target="_blank" rel="noreferrer" key={`${link.href}-${index}`}>
               <span className="contact-page-social-icon">
                 {link.iconImageUrl ? (
-                  <OptimizedImage src={link.iconImageUrl} alt="" width={96} height={96} className="contact-page-social-image" loading="lazy" />
+                  <OptimizedImage src={link.iconImageUrl} alt="" width={44} height={44} maxWidth={132} className="contact-page-social-image" fetchPriority="low" />
                 ) : <Icon aria-hidden="true" />}
               </span>
               <span><strong>{link.title || link.platform || "Official link"}</strong><small>Open channel</small></span>

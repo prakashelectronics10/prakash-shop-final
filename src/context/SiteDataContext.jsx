@@ -3,7 +3,6 @@ import { apiRequest, clearApiCache } from "../api/client";
 import { normalizePublicContact } from "../utils/contactDefaults";
 
 const SiteDataContext = createContext(null);
-const SITE_CACHE_TTL = 5 * 60 * 1000;
 const FOCUS_REFRESH_INTERVAL = 2 * 60 * 1000;
 
 function setMeta(selector, attr, value) {
@@ -77,15 +76,6 @@ export function applyDynamicWebSettings(webSettings) {
   }
 }
 
-function siteDataFingerprint(payload) {
-  if (!payload || typeof payload !== "object") return "";
-  const hero = payload.heroSlider?.length || 0;
-  const products = payload.products?.length || 0;
-  const offers = payload.offers?.length || 0;
-  const updated = payload.webSettings?.updatedAt || payload.contact?.updatedAt || "";
-  return `${updated}|${hero}|${products}|${offers}|${payload.contentUpdatedAt || payload.content?.updatedAt || ""}`;
-}
-
 export function SiteDataProvider({ children }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -103,15 +93,14 @@ export function SiteDataProvider({ children }) {
     setError("");
     try {
       if (options.force) clearApiCache("/public/site");
-      const response = await apiRequest("/public/site", { cacheTtl: SITE_CACHE_TTL });
+      const response = await apiRequest("/public/site", { cache: "no-cache", cacheTtl: FOCUS_REFRESH_INTERVAL });
       const nextData = response.data;
-      const nextFingerprint = siteDataFingerprint(nextData);
+      const nextFingerprint = JSON.stringify(nextData);
       const hadData = Boolean(dataRef.current);
 
       // Skip state updates when a background refresh returns the same public payload.
       // That avoids remounting homepage sections mid-scroll.
-      if (!options.force && hadData && fingerprintRef.current === nextFingerprint) {
-        dataRef.current = nextData;
+      if (hadData && fingerprintRef.current === nextFingerprint) {
         lastLoadedAtRef.current = Date.now();
         return;
       }

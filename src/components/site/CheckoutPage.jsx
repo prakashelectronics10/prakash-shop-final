@@ -403,7 +403,7 @@ export function CheckoutPage() {
                 <article className={hasDiscount ? "has-coupon-discount" : ""} key={item.cartId}>
                   <div className="checkout-summary-thumbnail product-order-thumbnail">
                     {item.productImageUrl ? (
-                      <OptimizedImage src={item.productImageUrl} alt={item.productName} width={160} />
+                      <OptimizedImage src={item.productImageUrl} alt={item.productName} width={68} height={68} maxWidth={204} sizes="(max-width: 720px) 60px, 68px" autoSizes />
                     ) : <PackageCheck size={24} aria-hidden="true" />}
                   </div>
                   <span>

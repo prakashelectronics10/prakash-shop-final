@@ -98,7 +98,7 @@ export function ProgressSliderDots({
               {active ? (
                 <span
                   key={`${index}-${cycleKey}`}
-                  className={`progress-slider-dot-fill ${reduceMotion ? "is-instant" : ""} ${pageHidden ? "is-paused" : ""}`}
+                  className={`progress-slider-dot-fill ${reduceMotion ? "is-instant" : ""} ${pageHidden || !autoPlay ? "is-paused" : ""}`}
                   style={{ "--progress-duration": `${intervalMs}ms` }}
                   onAnimationEnd={handleFillEnd}
                 />

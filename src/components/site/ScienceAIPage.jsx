@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { ArrowUpRight, Camera, Check, ChevronLeft, ChevronRight, ImagePlus, Images, Link2, Moon, PackageSearch, PanelLeftClose, PanelLeftOpen, Plus, ShoppingCart, Sun, Trash2, Wrench } from "lucide-react";
 import { apiRequest, apiUrl } from "../../api/client";
 import { SCIENCE_PROJECTS_CATEGORY, getCartStockLimit, useCart } from "../../context/CartContext";
+import { useSnapTrack } from "../../hooks/useSnapTrack";
 import { notifyCartResult } from "../../utils/cartToast";
 import { couponOrderItems, getAppliedCouponCode } from "../../utils/coupons";
 import { formatINR } from "../../utils/productPricing";
@@ -13,7 +14,7 @@ import AITextLoading from "../ui/ai-text-loading";
 import { LottieSvgAnimation } from "./LottieSvgAnimation";
 import { PulseOrbAnimation } from "./PulseOrbAnimation";
 import { OptimizedImage } from "./OptimizedImage";
-import cartImage from "../../assets/Cart.webp";
+import cartImage from "../../assets/cart-icon.webp";
 
 const welcomeMessage = {
   role: "ai",
@@ -159,11 +160,14 @@ function WebsiteLinkThumbnail({ imageUrl, faviconUrl }) {
   return (
     <span className="ai-website-link-thumbnail" aria-hidden="true">
       {source ? (
-        <img
+        <OptimizedImage
           className={source === imageUrl ? undefined : "is-favicon"}
           src={source}
           alt=""
-          loading="lazy"
+          width={36}
+          height={36}
+          maxWidth={108}
+          fallbackSrc={null}
           referrerPolicy="no-referrer"
           onError={() => setFailedImages((current) => [...current, source])}
         />
@@ -1010,7 +1014,7 @@ export function ScienceAIPage() {
           </div>
           <div className="ai-topbar-actions">
             <a className="ai-topbar-cart" href="/cart" aria-label={`Open cart with ${totals.quantity} items`}>
-              <img src={cartImage} alt="" aria-hidden="true" />
+              <OptimizedImage src={cartImage} alt="" aria-hidden="true" width={30} height={30} loading="eager" />
               <span>Cart</span>
               {totals.quantity > 0 ? <small>{totals.quantity}</small> : null}
             </a>
@@ -1042,8 +1046,11 @@ export function ScienceAIPage() {
                     {message.images
                       .filter((image) => image.preview)
                       .map((image) => (
-                        <img
+                        <OptimizedImage
                           src={image.preview}
+                          width={54}
+                          height={54}
+                          fallbackSrc={null}
                           alt={image.name || "Uploaded"}
                           key={image.id || image.preview}
                           className="ai-message-image-pro"
@@ -1062,7 +1069,7 @@ export function ScienceAIPage() {
                 )}
                 {message.id !== replyReveal?.id && message.suggestions?.length > 0 && (
                   <div className="ai-suggestion-block">
-                    <SuggestionCards suggestions={message.suggestions} theme={theme} />
+                    <SuggestionCards suggestions={message.suggestions} theme={theme} latest={index === visibleMessages.length - 1} />
                   </div>
                 )}
                 {message.id !== replyReveal?.id && message.linkCards?.length > 0 && (
@@ -1087,7 +1094,7 @@ export function ScienceAIPage() {
             <div className="ai-image-preview-grid">
               {images.map((image) => (
                 <div className="ai-image-chip" key={image.id}>
-                  <img src={image.preview} alt={image.name} />
+                  <OptimizedImage src={image.preview} alt={image.name} width={48} height={48} loading="eager" fallbackSrc={null} />
                   <button type="button" onClick={() => setImages((current) => current.filter((item) => item.id !== image.id))} aria-label="Remove image">
                     <Trash2 size={18} />
                   </button>
@@ -1175,63 +1182,13 @@ function EmptyState({ animationData }) {
   );
 }
 
-function SuggestionCards({ suggestions, theme }) {
+function SuggestionCards({ suggestions, theme, latest }) {
   const { addItem, getQuantity } = useCart();
   const availableSuggestions = (suggestions || []).filter((item) => item.available);
-  const suggestionTrackRef = useRef(null);
+  const navigation = useSnapTrack({ count: availableSuggestions.length });
   const suggestionDragRef = useRef({ active: false, pointerId: null, startX: 0, startScrollLeft: 0 });
-  const [suggestionEdges, setSuggestionEdges] = useState({ previous: false, next: false });
-
-  useEffect(() => {
-    const track = suggestionTrackRef.current;
-    if (!track) return undefined;
-    let frame = 0;
-
-    const updateEdges = () => {
-      frame = 0;
-      const maxScrollLeft = Math.max(0, track.scrollWidth - track.clientWidth);
-      const nextEdges = {
-        previous: track.scrollLeft > 3,
-        next: track.scrollLeft < maxScrollLeft - 3,
-      };
-      setSuggestionEdges((current) => (
-        current.previous === nextEdges.previous && current.next === nextEdges.next
-          ? current
-          : nextEdges
-      ));
-    };
-    const scheduleUpdate = () => {
-      if (frame) return;
-      frame = window.requestAnimationFrame(updateEdges);
-    };
-
-    scheduleUpdate();
-    track.addEventListener("scroll", scheduleUpdate, { passive: true });
-    window.addEventListener("resize", scheduleUpdate, { passive: true });
-    const resizeObserver = typeof ResizeObserver !== "undefined"
-      ? new ResizeObserver(scheduleUpdate)
-      : null;
-    resizeObserver?.observe(track);
-
-    return () => {
-      if (frame) window.cancelAnimationFrame(frame);
-      resizeObserver?.disconnect();
-      track.removeEventListener("scroll", scheduleUpdate);
-      window.removeEventListener("resize", scheduleUpdate);
-    };
-  }, [availableSuggestions.length]);
 
   if (!availableSuggestions.length) return null;
-
-  const scrollSuggestions = (direction) => {
-    const track = suggestionTrackRef.current;
-    if (!track) return;
-    const firstCard = track.querySelector(".ai-suggestion-card");
-    const styles = window.getComputedStyle(track);
-    const gap = Number.parseFloat(styles.columnGap || styles.gap) || 12;
-    const distance = (firstCard?.getBoundingClientRect().width || track.clientWidth * 0.8) + gap;
-    track.scrollBy({ left: direction * distance, behavior: "smooth" });
-  };
 
   const beginSuggestionDrag = (event) => {
     if (event.pointerType !== "mouse" || event.button !== 0 || event.target.closest("a, button")) return;
@@ -1305,21 +1262,21 @@ function SuggestionCards({ suggestions, theme }) {
         <strong>Suggested for you</strong>
         <span>{availableSuggestions.length} available</span>
       </div>
-      <div
-        className="ai-suggestion-carousel"
-      >
-        {suggestionEdges.previous ? (
+      <div className="ai-suggestion-carousel" onKeyDown={navigation.onKeyDown}>
+        {navigation.previous || navigation.next ? (
           <button
             className="ai-suggestion-nav previous"
             type="button"
-            onClick={() => scrollSuggestions(-1)}
+            onClick={() => navigation.go(-1)}
+            aria-disabled={!navigation.previous}
+            tabIndex={navigation.previous ? undefined : -1}
             aria-label="Show previous product suggestion"
           >
             <ChevronLeft size={18} aria-hidden="true" />
           </button>
         ) : null}
         <div
-          ref={suggestionTrackRef}
+          ref={navigation.trackRef}
           className="ai-suggestion-grid"
           role="region"
           aria-label="Product suggestions. Swipe or drag horizontally to browse."
@@ -1328,20 +1285,23 @@ function SuggestionCards({ suggestions, theme }) {
           onPointerMove={moveSuggestionDrag}
           onPointerUp={endSuggestionDrag}
           onPointerCancel={endSuggestionDrag}
+          onLostPointerCapture={endSuggestionDrag}
           onDragStart={(event) => event.preventDefault()}
         >
-          {availableSuggestions.map((item) => (
+          {availableSuggestions.map((item, index) => (
             <article className="ai-suggestion-card" key={`${item.name}-${item.component}`}>
               <div className="ai-suggestion-image">
                 {item.imageUrl ? (
                   <OptimizedImage
                     src={item.imageUrl}
                     alt={item.name}
-                    width={720}
-                    height={540}
-                    sizes="(max-width: 520px) 88vw, (max-width: 900px) 42vw, 280px"
-                    loading="lazy"
-                    decoding="async"
+                    width={300}
+                    height={225}
+                    maxWidth={720}
+                    sizes="(max-width: 520px) min(300px, 78vw), (max-width: 760px) min(330px, 78vw), 290px"
+                    autoSizes
+                    loading={latest && index < 2 ? "eager" : "lazy"}
+                    fetchPriority={latest && index < 2 ? "auto" : "low"}
                   />
                 ) : (
                   <PackageSearch size={34} />
@@ -1390,11 +1350,13 @@ function SuggestionCards({ suggestions, theme }) {
             </article>
           ))}
         </div>
-        {suggestionEdges.next ? (
+        {navigation.previous || navigation.next ? (
           <button
             className="ai-suggestion-nav next"
             type="button"
-            onClick={() => scrollSuggestions(1)}
+            onClick={() => navigation.go(1)}
+            aria-disabled={!navigation.next}
+            tabIndex={navigation.next ? undefined : -1}
             aria-label="Show next product suggestion"
           >
             <ChevronRight size={18} aria-hidden="true" />

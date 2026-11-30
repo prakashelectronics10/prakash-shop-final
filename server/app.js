@@ -603,8 +603,9 @@ function injectAmpHtmlLink(html, ampUrl = "") {
   return pattern.test(html) ? html.replace(pattern, `${tag}\n`) : html.replace("</head>", `${tag}\n</head>`);
 }
 
-const HERO_IMAGE_SIZES = "(min-width: 1024px) 42vw, 92vw";
-const CLOUDINARY_HERO_WIDTHS = [240, 360, 480, 720, 960, 1200];
+const HERO_IMAGE_SIZES = "(min-width: 1024px) min(512px, calc((100vw - 64px) / 2)), min(512px, calc(100vw - 32px))";
+const CLOUDINARY_HERO_WIDTHS = [160, 240, 360, 480, 640, 720, 960, 1200];
+const SEED_HERO_WIDTHS = [360, 480, 720, 960, 1080, 1254];
 
 function getCloudinaryRootUrl(value) {
   const safeUrl = String(value || "").trim().replace(/^http:\/\//i, "https://");
@@ -631,8 +632,9 @@ function getCloudinaryRootUrl(value) {
 
 function cloudinaryHeroImageUrl(value, width) {
   const root = getCloudinaryRootUrl(value);
+  const quality = width <= 720 ? "best" : "good";
   return root
-    ? root.replace("/image/upload/", `/image/upload/f_avif,q_auto:good,c_limit,w_${width}/`)
+    ? root.replace("/image/upload/", `/image/upload/f_avif,q_auto:${quality},c_limit,w_${width}/`)
     : "";
 }
 
@@ -654,7 +656,8 @@ function heroPreloadTag(heroImage = {}) {
   if (!value) return "";
   const dataAttributes = heroDataAttributes({ ...normalized, imageUrl: value });
   if (/\/seed-assets\/(?:optimized\/)?hero-technician(?:-\d+)?\.(?:jpe?g|webp|avif)(?:[?#].*)?$/i.test(value)) {
-    return `<link rel="preload" as="image" href="/seed-assets/optimized/hero-technician-960.avif" type="image/avif" imagesrcset="/seed-assets/optimized/hero-technician-480.avif 480w, /seed-assets/optimized/hero-technician-720.avif 720w, /seed-assets/optimized/hero-technician-960.avif 960w, /seed-assets/optimized/hero-technician-1254.avif 1254w" imagesizes="${HERO_IMAGE_SIZES}" fetchpriority="high" ${dataAttributes} />`;
+    const srcSet = SEED_HERO_WIDTHS.map((width) => `/seed-assets/optimized/hero-technician-${width}.avif ${width}w`).join(", ");
+    return `<link rel="preload" as="image" href="/seed-assets/optimized/hero-technician-960.avif" type="image/avif" imagesrcset="${srcSet}" imagesizes="${HERO_IMAGE_SIZES}" fetchpriority="high" ${dataAttributes} />`;
   }
   const cloudinarySrcSet = CLOUDINARY_HERO_WIDTHS
     .map((width) => `${cloudinaryHeroImageUrl(value, width)} ${width}w`)

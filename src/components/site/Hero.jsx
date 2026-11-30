@@ -4,8 +4,11 @@ import { useSiteData } from "../../context/SiteDataContext";
 import { useSwipeNavigation } from "../../hooks/useSwipeNavigation";
 import { getPhoneHref, contactDigits } from "../../utils/contactDefaults";
 import { ArrowFillButton } from "../ui/ArrowFillButton";
+import { ShinyButton } from "../ui/ShinyButton";
 import { OptimizedImage } from "./OptimizedImage";
 import { ProgressSliderDots } from "./ProgressSliderDots";
+
+const HERO_IMAGE_SIZES = "(min-width: 1024px) min(512px, calc((100vw - 64px) / 2)), min(512px, calc(100vw - 32px))";
 
 const fallbackHero = {
   eyebrow: "Book Karo, Repair Karo !",
@@ -88,6 +91,7 @@ function HeroImageSlider({ slides, fallbackImage }) {
   });
 
   const activeSlide = items[activeIndex] || null;
+  const nextIndex = (activeIndex + 1) % items.length;
   const activeLink = normalizeSlideLink(activeSlide?.link);
 
   const handlePointerDown = useCallback((event) => {
@@ -125,8 +129,18 @@ function HeroImageSlider({ slides, fallbackImage }) {
     >
       <div className="absolute -inset-6 hidden rounded-[2rem] bg-gradient-primary opacity-35 blur-2xl md:block" />
       <div className="relative aspect-[4/3] overflow-hidden rounded-3xl glass-strong border-glow shadow-elegant">
-        {items.map((slide, index) => (index === activeIndex || index === previousIndex ? (
-          <OptimizedImage key={slide.id || `${slide.imageUrl}-${index}`} src={slide.imageUrl} alt={slide.alt || slide.title || "Prakash Electronics product"} width={960} height={720} sizes="(min-width: 1024px) 42vw, 92vw" className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-900 ${index === activeIndex ? "opacity-100" : "opacity-0"}`} fetchPriority={index === activeIndex && activeIndex === 0 ? "high" : "auto"} />
+        {items.map((slide, index) => (index === activeIndex || index === previousIndex || index === nextIndex ? (
+          <OptimizedImage
+            key={slide.id || `${slide.imageUrl}-${index}`}
+            src={slide.imageUrl}
+            alt={index === activeIndex ? (slide.alt || slide.title || "Prakash Electronics product") : ""}
+            width={960}
+            height={720}
+            sizes={HERO_IMAGE_SIZES}
+            className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-500 ${index === activeIndex ? "opacity-100" : "opacity-0"}`}
+            loading="eager"
+            fetchPriority={index === activeIndex ? (index === 0 ? "high" : "auto") : "low"}
+          />
         ) : null))}
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-background/80 via-transparent to-transparent" />
         {activeLink ? (
@@ -188,12 +202,10 @@ export function Hero() {
 
           <div className="mt-8 flex flex-wrap gap-4">
             <ArrowFillButton href="/booking">{primaryCta.label || "Book Repair"}</ArrowFillButton>
-            <a
-              href={callHref}
-              className="inline-flex items-center gap-2 rounded-xl glass border-glow px-6 py-3.5 text-sm font-semibold text-foreground transition-colors hover:bg-secondary"
-            >
-              <Phone className="h-4 w-4 text-accent" /> {secondaryCta.label || "Call Now"}
-            </a>
+            <ShinyButton href={callHref} desktopAnimationOnly>
+              <Phone size={18} fill="currentColor" strokeWidth={1.25} className="shiny-button__icon text-green-700" aria-hidden="true" />
+              {secondaryCta.label || "Call Now"}
+            </ShinyButton>
           </div>
 
           <div className="mt-10 flex flex-wrap items-center gap-6 text-sm text-muted-foreground">

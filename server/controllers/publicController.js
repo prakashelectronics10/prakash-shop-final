@@ -14,7 +14,6 @@ const { renderContactAdminEmail } = require("../services/email/templates/contact
 const { notifyReviewCreated } = require("../services/mobileNotificationService");
 const { validateEmailDeliverability } = require("../utils/validateEmail");
 const { suggestAddresses, validateAddress } = require("../utils/validateAddress");
-const { consumeVerifiedWhatsAppOtp } = require("../services/customerWhatsAppOtpService");
 const { sendBookingConfirmationWhatsApp } = require("../services/whatsappTransactionalService");
 const { logger } = require("../utils/logger");
 
@@ -178,7 +177,7 @@ async function validateBookingStock(products) {
 
 const getSite = asyncHandler(async (_req, res) => {
   const data = await getSitePayload();
-  res.set("Cache-Control", "public, max-age=60, stale-while-revalidate=300");
+  res.set("Cache-Control", "public, no-cache");
   res.json({ success: true, data });
 });
 
@@ -342,14 +341,7 @@ const createBooking = asyncHandler(async (req, res) => {
   const phoneNumber = String(req.body.phoneNumber || "").replace(/\D/g, "");
   const whatsappNumber = String(req.body.whatsappNumber || "").replace(/\D/g, "");
   if (!/^\d{10}$/.test(phoneNumber)) throw new AppError("Phone number must be exactly 10 digits", 400);
-  if (!/^\d{10}$/.test(whatsappNumber)) throw new AppError("WhatsApp number must be exactly 10 digits", 400);
-
-  await consumeVerifiedWhatsAppOtp({
-    challengeId: req.body.whatsappOtpChallengeId || req.body.otpChallengeId,
-    verifiedToken: req.body.whatsappOtpToken || req.body.verifiedToken,
-    whatsappNumber,
-    purpose: "booking",
-  });
+  if (!/^[6-9]\d{9}$/.test(whatsappNumber)) throw new AppError("WhatsApp number must be a valid 10-digit number", 400);
 
   const pincode = String(req.body.pincode || "").replace(/\D/g, "");
   if (!/^\d{6}$/.test(pincode)) throw new AppError("Pincode must be exactly 6 digits", 400);

@@ -12,8 +12,11 @@ import {
   Youtube,
 } from "lucide-react";
 import { useSiteData } from "../../context/SiteDataContext";
+import { DEFAULT_PUBLIC_CONTACT } from "../../utils/contactDefaults";
 import { getSafeGoogleMapEmbedUrl } from "../../utils/maps";
 import { OptimizedImage } from "./OptimizedImage";
+
+const BUSINESS_EMAIL = "business@prakashelectronics.in";
 
 const socialIconMap = {
   Facebook,
@@ -111,6 +114,10 @@ export function Footer() {
   const [brandFirst, ...brandRest] = String(footer.brandName || "").split(" ");
   const gridClass = socialLinks.length ? "md:grid-cols-5" : "md:grid-cols-4";
   const googleMapEmbedUrl = getSafeGoogleMapEmbedUrl(contact?.googleMapEmbedUrl);
+  const contactEmail = contact?.email?.trim();
+  const footerEmail = contactEmail && contactEmail.toLowerCase() !== DEFAULT_PUBLIC_CONTACT.email
+    ? contactEmail
+    : BUSINESS_EMAIL;
 
   return (
     <footer className="relative mt-12 border-t border-border py-12">
@@ -118,9 +125,15 @@ export function Footer() {
         <div className={`grid gap-10 ${gridClass}`}>
           <div className="md:col-span-1">
             <div className="flex items-center gap-2">
-              <img
-                src="/logo512.png"
+              <OptimizedImage
+                src="/logo-72.webp"
+                srcSet="/logo-72.webp 72w, /logo-144.webp 144w"
+                sizes="36px"
                 alt="Brand logo"
+                width={36}
+                height={36}
+                loading="eager"
+                fetchPriority="low"
                 className="h-9 w-9 rounded-xl object-cover shadow-[0_0_8px_#036DFE]"
               />
               <span className="font-display text-lg font-bold">
@@ -137,7 +150,7 @@ export function Footer() {
             <h3 className="font-display text-sm font-semibold uppercase tracking-wider">Contact</h3>
             <ul className="mt-4 space-y-2 text-sm text-muted-foreground">
               {contact?.phone && <li>{contact.phone}</li>}
-              {contact?.email && <li>{contact.email}</li>}
+              <li><a className="break-words hover:text-foreground" href={`mailto:${footerEmail}`}>{footerEmail}</a></li>
               {contact?.shortAddress && <li>{contact.shortAddress}</li>}
             </ul>
             {googleMapEmbedUrl && (
@@ -183,10 +196,12 @@ function SocialCol({ title, items }) {
                   <OptimizedImage
                     src={link.iconImageUrl}
                     alt=""
-                    width={32}
-                    height={32}
+                    width={16}
+                    height={16}
+                    maxWidth={48}
                     className="h-4 w-4 rounded object-cover"
-                    loading="lazy"
+                    loading="eager"
+                    fetchPriority="low"
                   />
                 ) : (
                   <Icon className="h-4 w-4" />

@@ -3,6 +3,7 @@
 import * as React from "react";
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { ChevronLeft, ChevronRight, SquareArrowOutUpRight } from "lucide-react";
+import { OptimizedImage } from "../site/OptimizedImage";
 
 function cn(...classes) {
   return classes.filter(Boolean).join(" ");
@@ -401,12 +402,17 @@ function DefaultFanCard({ item }) {
     <div className="relative h-full w-full">
       <div className="absolute inset-0">
         {item.imageSrc ? (
-          <img
+          <OptimizedImage
             src={item.imageSrc}
             alt={item.title}
             className="h-full w-full object-cover"
             draggable={false}
             loading="eager"
+            width={480}
+            height={360}
+            maxWidth={960}
+            sizes="(min-width: 768px) 440px, 90vw"
+            fetchPriority="low"
           />
         ) : (
           <div className="flex h-full w-full items-center justify-center bg-secondary text-sm text-muted-foreground">

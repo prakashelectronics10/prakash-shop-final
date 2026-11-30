@@ -83,10 +83,12 @@ const WiringPartCard = memo(function WiringPartCard({ part, onAddToCart, eager =
               className="project-part-card-image"
               loading={eager ? "eager" : "lazy"}
               decoding="async"
-              fetchPriority={eager ? "high" : undefined}
+              fetchPriority={eager ? "auto" : "low"}
               width={480}
               height={360}
-              sizes="(min-width: 1024px) 25vw, (min-width: 760px) 50vw, 46vw"
+              maxWidth={720}
+              sizes="(min-width: 1024px) min(280px, 25vw), (min-width: 760px) min(280px, 50vw), 46vw"
+              autoSizes
             />
           ) : <PackageSearch size={48} />}
           <ProductRatingBadge summary={part.ratingSummary} />
@@ -510,11 +512,12 @@ export function ProjectsPartsPage() {
                     <OptimizedImage
                       src={slide.imageUrl}
                       alt={slide.title || "Wiring accessories"}
-                      loading={index === activeSlide ? "eager" : "lazy"}
-                      fetchPriority={index === activeSlide ? "high" : undefined}
+                      loading="eager"
+                      fetchPriority={index === activeSlide ? "high" : "low"}
                       width={720}
                       height={440}
-                      sizes="(max-width: 760px) 100vw, 1180px"
+                      maxWidth={1600}
+                      sizes="min(1180px, calc(100vw - 2rem))"
                     />
                   ) : null}
                 </article>

@@ -178,9 +178,9 @@ test("dynamic Cloudinary hero preload matches the responsive AVIF requested by t
   });
 
   assert.match(tag, /href="https:\/\/res\.cloudinary\.com\/demo\/image\/upload\/f_avif,q_auto:good,c_limit,w_960\/v1\/prakash-electronics\/hero\?_a=test"/);
-  assert.match(tag, /imagesrcset="[^"]*f_avif,q_auto:good,c_limit,w_360[^"]* 360w/);
-  assert.match(tag, /imagesrcset="[^"]*f_avif,q_auto:good,c_limit,w_720[^"]* 720w/);
-  assert.match(tag, /imagesizes="\(min-width: 1024px\) 42vw, 92vw"/);
+  assert.match(tag, /imagesrcset="[^"]*f_avif,q_auto:best,c_limit,w_360[^"]* 360w/);
+  assert.match(tag, /imagesrcset="[^"]*f_avif,q_auto:best,c_limit,w_720[^"]* 720w/);
+  assert.match(tag, /imagesizes="\(min-width: 1024px\) min\(512px, calc\(\(100vw - 64px\) \/ 2\)\), min\(512px, calc\(100vw - 32px\)\)"/);
   assert.match(tag, /fetchpriority="high"/);
   assert.match(tag, /data-hero-src="https:\/\/res\.cloudinary\.com\/demo\/image\/upload\/c_limit,f_auto,q_auto:good,w_1600\/v1\/prakash-electronics\/hero\?_a=test"/);
   assert.match(tag, /data-hero-id="hero-1"/);

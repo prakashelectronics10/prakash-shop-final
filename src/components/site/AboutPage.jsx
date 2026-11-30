@@ -5,6 +5,7 @@ import {
 import { useMemo } from "react";
 import { useSiteData } from "../../context/SiteDataContext";
 import { ArrowFillButton } from "../ui/ArrowFillButton";
+import { ShinyButton } from "../ui/ShinyButton";
 import { AboutStoryShowcase } from "./AboutStoryShowcase";
 import { FaqSection } from "./FaqSection";
 import { Footer } from "./Footer";
@@ -72,7 +73,7 @@ const ABOUT_FAQS = [
 ];
 
 export function AboutPage() {
-  const { content } = useSiteData();
+  const { content, loading } = useSiteData();
   const about = content.about || {};
   const galleryItems = useMemo(
     () => (Array.isArray(content.gallery?.items) ? content.gallery.items : []),
@@ -106,7 +107,7 @@ export function AboutPage() {
             </ul>
             <div className="about-page-hero-actions">
               <ArrowFillButton href="/booking">Book a repair</ArrowFillButton>
-              <a className="internal-page-secondary" href="/contact">Contact the workshop</a>
+              <ShinyButton href="/contact">Contact the workshop</ShinyButton>
             </div>
           </div>
         </section>
@@ -121,19 +122,30 @@ export function AboutPage() {
             </p>
           </div>
           <div className="about-page-story-media">
-            {workshopImage ? (
+            {loading && !workshopImage ? (
+              <div className="about-page-story-image optimized-image--loading" aria-hidden="true" />
+            ) : workshopImage ? (
               <OptimizedImage
                 src={workshopImage}
                 alt="Inside the Prakash Electronics workshop"
-                width={960}
-                height={720}
-                sizes="(min-width: 960px) 44vw, 100vw"
+                width={600}
+                height={450}
+                maxWidth={1440}
+                sizes="(min-width: 960px) min(600px, 44vw), calc(100vw - 2rem)"
                 className="about-page-story-image"
-                loading="lazy"
+                fetchPriority="high"
                 decoding="async"
               />
             ) : (
-              <img src="/logo512.png" alt="Prakash Electronics" className="about-page-story-logo" />
+              <OptimizedImage
+                src="/logo-320.webp"
+                srcSet="/logo-144.webp 144w, /logo-320.webp 320w, /logo512.png 500w"
+                sizes="(min-width: 960px) min(300px, 24vw), 52vw"
+                width={320}
+                height={320}
+                alt="Prakash Electronics"
+                className="about-page-story-logo"
+              />
             )}
           </div>
         </section>

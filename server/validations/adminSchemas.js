@@ -135,6 +135,7 @@ const productSchema = z.object({
     .object({
       eyebrow: optionalString,
       overview: optionalString,
+      whatsappDraft: z.string().trim().max(800).optional(),
       idealFor: stringArray,
       steps: stringArray,
       features: stringArray,

@@ -2,8 +2,6 @@ import {
   ArrowLeft,
   ArrowRight,
   MapPin,
-  MessageCircle,
-  Phone,
 } from "lucide-react";
 import { useSiteData } from "../../context/SiteDataContext";
 import { getPhoneHref, getWhatsappHref } from "../../utils/contactDefaults";
@@ -12,6 +10,7 @@ import { FaqSection } from "./FaqSection";
 import { Footer } from "./Footer";
 import { Navbar } from "./Navbar";
 import { SocialChannels } from "./SocialChannels";
+import { WhatsAppSuggestionButton } from "./WhatsAppSuggestionButton";
 import "./ContactPage.css";
 
 const CONTACT_FAQS = [
@@ -57,8 +56,13 @@ export function ContactPage() {
               <li><span className="internal-page-hero-chip-dot" aria-hidden="true" />Workshop directions</li>
             </ul>
             <div className="contact-page-hero-actions">
-              {phoneHref ? <a className="internal-page-primary" href={phoneHref}><Phone size={17} />Call now</a> : null}
-              {whatsappHref ? <a className="internal-page-secondary" href={whatsappHref} target="_blank" rel="noreferrer"><MessageCircle size={17} />WhatsApp</a> : null}
+              {phoneHref ? (
+                <a className="offer-card-button" href={phoneHref}>
+                  <span>Call now</span>
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </a>
+              ) : null}
+              <WhatsAppSuggestionButton href={whatsappHref} />
             </div>
           </div>
         </section>

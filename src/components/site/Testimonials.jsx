@@ -4,24 +4,26 @@ import { Star, Quote } from "lucide-react";
 import { useSiteData } from "../../context/SiteDataContext";
 import { OptimizedImage } from "./OptimizedImage";
 import { prefersReducedMotion } from "../../hooks/usePageScroll";
+import { useViewportVisibility } from "../../hooks/useViewportVisibility";
 
 export function Testimonials({ sectionId = "testimonials" }) {
   const { content } = useSiteData();
   const section = content.testimonials || {};
   const reviews = section.items || [];
   const [i, setI] = useState(0);
+  const [sectionRef, inView] = useViewportVisibility(reviews.length > 0);
   const dragStartRef = useRef(null);
   const lastGestureAtRef = useRef(0);
 
   useEffect(() => {
-    if (!reviews.length || prefersReducedMotion()) return undefined;
+    if (!inView || reviews.length < 2 || prefersReducedMotion()) return undefined;
     const tick = () => {
       if (document.visibilityState !== "visible") return;
       setI((x) => (x + 1) % reviews.length);
     };
     const id = setInterval(tick, 5000);
     return () => clearInterval(id);
-  }, [reviews.length]);
+  }, [inView, reviews.length]);
 
   const moveReview = useCallback((direction) => {
     if (!reviews.length) return;
@@ -63,7 +65,7 @@ export function Testimonials({ sectionId = "testimonials" }) {
     .toUpperCase();
 
   return (
-    <section id={sectionId || undefined} className="site-section relative">
+    <section ref={sectionRef} id={sectionId || undefined} className="site-section relative">
       <div className="mx-auto max-w-5xl px-4">
         <div className="text-center">
           <span className="inline-flex rounded-full glass px-4 py-1.5 text-xs font-medium text-accent">
@@ -103,7 +105,7 @@ export function Testimonials({ sectionId = "testimonials" }) {
               </p>
               <div className="mt-8 flex items-center gap-4">
                 {activeImage ? (
-                  <OptimizedImage src={activeImage} alt={active.name} width={48} height={48} className="h-12 w-12 rounded-full object-cover shadow-glow" />
+                  <OptimizedImage src={activeImage} alt={active.name} width={48} height={48} maxWidth={144} loading="eager" fetchPriority="low" className="h-12 w-12 rounded-full object-cover shadow-glow" />
                 ) : (
                   <div className="flex h-12 w-12 items-center justify-center rounded-full bg-gradient-primary font-bold text-primary-foreground shadow-glow">
                     {activeAvatar}

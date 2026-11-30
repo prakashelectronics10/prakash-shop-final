@@ -1,10 +1,8 @@
-.contact-page-hero-actions > a,
 .contact-page-form-section button[type="submit"],
 .contact-page-note > a {
   border-radius: 12px;
 }
 
-.contact-page-hero-actions > a,
 .contact-page-note > a {
   min-height: 44px;
   transition: border-color 160ms ease, box-shadow 160ms ease;
@@ -22,6 +20,7 @@
   box-shadow: 0 4px 12px rgba(37, 99, 235, 0.1);
 }
 
+.contact-page-hero-actions > .offer-card-button:focus-visible,
 .contact-page-note > a:focus-visible,
 .contact-page-form-section button[type="submit"]:focus-visible {
   outline: 2px solid #2563eb;

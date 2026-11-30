@@ -34,7 +34,7 @@ export function TopProducts({ sectionId = "top-products" }) {
 
   useEffect(() => {
     let mounted = true;
-    apiRequest("/shop-products/public/top?limit=8", { cacheTtl: CATALOG_CACHE_TTL_MS })
+    apiRequest("/shop-products/public/top?limit=8", { cache: "no-cache", cacheTtl: CATALOG_CACHE_TTL_MS })
       .then((response) => {
         if (!mounted) return;
         setItems(Array.isArray(response?.data?.items) ? response.data.items : []);
@@ -87,7 +87,6 @@ export function TopProducts({ sectionId = "top-products" }) {
               <ShowcaseProductCard
                 key={product._id || product.slug || index}
                 product={product}
-                eager={false}
               />
             ))}
           </div>

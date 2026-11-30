@@ -23,7 +23,7 @@ test("shared product metadata uses the product URL and product image", () => {
   assert.match(metadata.image, /\/image\/upload\/f_jpg,q_auto:good,c_fill,g_auto,w_1200,h_630\//);
   assert.match(metadata.image, /products\/havells-bldc-fan\.jpg$/);
   assert.doesNotMatch(metadata.image, /og-image/);
-  assert.equal(metadata.imageAlt, product.name);
+  assert.equal(metadata.imageAlt, "Havells BLDC Fan | Prakash Electronics shop in Chitarpur");
 });
 
 test("existing Cloudinary transformations still end with a mobile-compatible JPEG OG transform", () => {

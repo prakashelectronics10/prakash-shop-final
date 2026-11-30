@@ -79,7 +79,7 @@ function useCardStackLayout() {
   return layout;
 }
 
-function AboutReasonCard({ item, active }) {
+function AboutReasonCard({ item }) {
   const Icon = getIcon(item.iconName, Clock);
   const image = item.imageSrc || "";
   const description = item.description || "";
@@ -99,9 +99,11 @@ function AboutReasonCard({ item, active }) {
             }
             width={720}
             height={480}
+            maxWidth={1440}
             sizes="(min-width: 1024px) 520px, (min-width: 768px) 440px, 90vw"
             className="about-reason-image h-full w-full object-cover"
-            loading={active ? "eager" : "lazy"}
+            loading="eager"
+            fetchPriority="low"
             draggable={false}
           />
         ) : (
@@ -128,9 +130,10 @@ function AboutReasonCard({ item, active }) {
                 alt=""
                 width={56}
                 height={56}
-                sizes="56px"
-                className="h-full w-full object-cover"
-                loading="lazy"
+                maxWidth={168}
+                className="h-full w-full object-contain"
+                loading="eager"
+                fetchPriority="low"
                 draggable={false}
               />
             ) : (
@@ -238,8 +241,8 @@ export function About({ sectionId = "about" }) {
               depthPx={layout.depthPx}
               tiltXDeg={layout.tiltXDeg}
               activeLiftPx={layout.activeLiftPx}
-              renderCard={(item, state) => (
-                <AboutReasonCard item={item} active={state.active} />
+              renderCard={(item) => (
+                <AboutReasonCard item={item} />
               )}
             />
           </div>

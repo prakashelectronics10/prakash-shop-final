@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { apiRequest } from "../../api/client";
+import { useViewportVisibility } from "../../hooks/useViewportVisibility";
 import { OptimizedImage } from "./OptimizedImage";
 
 function buildLoopItems(items, loopCopies) {
@@ -15,13 +16,12 @@ function buildLoopItems(items, loopCopies) {
 export function BrandsMarquee() {
   const [brands, setBrands] = useState([]);
   const [paused, setPaused] = useState(false);
-  const [inView, setInView] = useState(true);
   const [pageHidden, setPageHidden] = useState(false);
-  const sectionRef = useRef(null);
+  const [sectionRef, inView] = useViewportVisibility(brands.length > 0);
 
   useEffect(() => {
     let mounted = true;
-    apiRequest("/brand-sliders/public", { cacheTtl: 5 * 60 * 1000 })
+    apiRequest("/brand-sliders/public", { cache: "no-cache", cacheTtl: 5 * 60 * 1000 })
       .then((response) => {
         if (!mounted) return;
         setBrands(Array.isArray(response?.data) ? response.data : []);
@@ -32,19 +32,6 @@ export function BrandsMarquee() {
     return () => {
       mounted = false;
     };
-  }, []);
-
-  useEffect(() => {
-    const node = sectionRef.current;
-    if (!node || typeof IntersectionObserver === "undefined") return undefined;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        setInView(entries.some((entry) => entry.isIntersecting));
-      },
-      { rootMargin: "120px 0px", threshold: 0.05 },
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
   }, []);
 
   useEffect(() => {
@@ -80,17 +67,18 @@ export function BrandsMarquee() {
         }}
       >
         <div className={`brands-marquee-track${isPaused ? " is-paused" : ""}`}>
-          {loopItems.map(({ item, key }) => (
+          {loopItems.map(({ item, key }, index) => (
             <div className="brands-marquee-item" key={key}>
               <OptimizedImage
                 src={item.imageUrl}
                 alt={item.name || "Brand"}
-                loading="lazy"
+                loading={index < brands.length ? "eager" : "lazy"}
                 fetchPriority="low"
                 decoding="async"
                 width={160}
                 height={64}
-                sizes="(max-width: 760px) 28vw, 140px"
+                maxWidth={480}
+                sizes="clamp(88px, 22vw, 136px)"
                 className="brands-marquee-logo"
               />
             </div>

@@ -26,6 +26,7 @@ import { applyDynamicWebSettings } from "../context/SiteDataContext";
 import { getIcon } from "../components/site/iconMap";
 import { galleryItemsForSave, moveGalleryItem } from "../utils/gallery";
 import { buildPricingPayload, formatINR, resolveProductPricing } from "../utils/productPricing";
+import { getDefaultServiceWhatsAppDraft, SERVICE_WHATSAPP_DRAFT_LIMIT } from "../utils/serviceWhatsAppDraft";
 import InvoiceModule from "./InvoiceModule";
 import ManageWhatsAppModule from "./ManageWhatsAppModule";
 import OrdersModule from "./OrdersModule";
@@ -2028,6 +2029,7 @@ function ProductManager({ title = "Our Services", products, categories, runActio
     highlights: "",
     detailEyebrow: "",
     detailOverview: "",
+    detailWhatsAppDraft: null,
     detailIdealFor: "",
     detailSteps: "",
     detailFeatures: "",
@@ -2064,6 +2066,7 @@ function ProductManager({ title = "Our Services", products, categories, runActio
       highlights: arrayToLines(product.highlights),
       detailEyebrow: product.detail?.eyebrow || "",
       detailOverview: product.detail?.overview || "",
+      detailWhatsAppDraft: product.detail?.whatsappDraft || null,
       detailIdealFor: arrayToLines(product.detail?.idealFor),
       detailSteps: arrayToLines(product.detail?.steps),
       detailFeatures: arrayToLines(product.detail?.features),
@@ -2091,6 +2094,7 @@ function ProductManager({ title = "Our Services", products, categories, runActio
       detail: {
         eyebrow: form.detailEyebrow,
         overview: form.detailOverview,
+        ...(form.detailWhatsAppDraft !== null ? { whatsappDraft: form.detailWhatsAppDraft } : {}),
         idealFor: linesToArray(form.detailIdealFor),
         steps: linesToArray(form.detailSteps),
         features: linesToArray(form.detailFeatures),
@@ -2217,6 +2221,24 @@ function ProductManager({ title = "Our Services", products, categories, runActio
           <Textarea label="Ideal for" value={form.detailIdealFor} onChange={(detailIdealFor) => setForm({ ...form, detailIdealFor })} />
           <Textarea label="Steps" value={form.detailSteps} onChange={(detailSteps) => setForm({ ...form, detailSteps })} />
           <Textarea label="Features" value={form.detailFeatures} onChange={(detailFeatures) => setForm({ ...form, detailFeatures })} />
+        </div>
+        <div className="field">
+          <label htmlFor="service-whatsapp-draft">WhatsApp draft</label>
+          <textarea
+            id="service-whatsapp-draft"
+            rows={4}
+            maxLength={SERVICE_WHATSAPP_DRAFT_LIMIT}
+            aria-describedby="service-whatsapp-draft-hint"
+            value={form.detailWhatsAppDraft ?? getDefaultServiceWhatsAppDraft({
+              title: form.title,
+              slug: form.slug,
+              detail: { idealFor: linesToArray(form.detailIdealFor) },
+            })}
+            onChange={(event) => setForm({ ...form, detailWhatsAppDraft: event.target.value })}
+          />
+          <small className="muted" id="service-whatsapp-draft-hint">
+            Customers can edit this message in WhatsApp before sending. Clear this field and save to restore the suggested draft.
+          </small>
         </div>
         <div className="toggle-row">
           <Toggle label="Active" checked={form.isActive} onChange={(isActive) => setForm({ ...form, isActive })} />

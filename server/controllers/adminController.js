@@ -636,6 +636,10 @@ const updateProduct = asyncHandler(async (req, res) => {
     ...req.body,
     slug: req.body.slug || slugify(req.body.title),
     category: req.body.category || null,
+    detail: {
+      ...req.body.detail,
+      whatsappDraft: req.body.detail?.whatsappDraft ?? existing.detail?.whatsappDraft,
+    },
   };
   const product = await Product.findByIdAndUpdate(req.params.id, payload, {
     new: true,

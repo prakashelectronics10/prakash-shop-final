@@ -1,6 +1,7 @@
 import { memo, useMemo, useState } from "react";
 import { Plug } from "lucide-react";
 import { useSiteData } from "../../context/SiteDataContext";
+import { useViewportVisibility } from "../../hooks/useViewportVisibility";
 import { getIcon } from "./iconMap";
 import { OptimizedImage } from "./OptimizedImage";
 import { ProgressSliderDots } from "./ProgressSliderDots";
@@ -29,15 +30,17 @@ function FeaturedRepairCard({ card, eager = false }) {
       <div className="relative z-[1] flex flex-col items-start">
         <div className="flex w-full items-center justify-between gap-3">
           {mediaUrl ? (
-            <div className="featured-repair-thumb inline-flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-2xl shadow-glow">
+            <div className="featured-repair-thumb inline-flex h-[4.5rem] w-[4.5rem] shrink-0 items-center justify-center overflow-hidden rounded-2xl">
               <OptimizedImage
                 src={mediaUrl}
                 alt={card.title || "Featured repair"}
                 className="featured-repair-thumb-image"
-                loading={eager ? "eager" : "lazy"}
-                width={128}
-                height={128}
-                sizes="64px"
+                loading="eager"
+                fetchPriority="low"
+                width={72}
+                height={72}
+                maxWidth={240}
+                sizes="72px"
               />
             </div>
           ) : (
@@ -46,9 +49,9 @@ function FeaturedRepairCard({ card, eager = false }) {
             </div>
           )}
           {card.badge ? (
-            <span className="inline-flex rounded-full glass px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-accent">
+            <bdi className="service-card-badge featured-repair-badge">
               {card.badge}
-            </span>
+            </bdi>
           ) : null}
         </div>
 
@@ -87,11 +90,12 @@ export const Carousel3D = memo(function Carousel3D({ sectionId = "featured-repai
   const cards = useMemo(() => products.filter((product) => product.isFeatured).slice(0, 5), [products]);
   const [activeIndex, setActiveIndex] = useState(0);
   const total = cards.length;
+  const [sectionRef, inView] = useViewportVisibility(total > 0);
 
   if (!cards.length) return null;
 
   return (
-    <section id={sectionId || undefined} className="site-section relative overflow-hidden">
+    <section ref={sectionRef} id={sectionId || undefined} className="site-section relative overflow-hidden">
       <div className="pointer-events-none absolute inset-0 hidden md:block">
         <div className="absolute left-1/2 top-1/2 h-[420px] w-[820px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-gradient-primary opacity-15 blur-3xl" />
       </div>
@@ -128,6 +132,7 @@ export const Carousel3D = memo(function Carousel3D({ sectionId = "featured-repai
           count={total}
           activeIndex={activeIndex}
           onChange={setActiveIndex}
+          autoPlay={inView}
           intervalMs={5200}
           className="carousel-progress-dots"
           ariaLabel="Featured repair slides"

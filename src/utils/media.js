@@ -1,4 +1,4 @@
-const FALLBACK_IMAGE = "/seed-assets/optimized/gallery-10-480.webp";
+export const FALLBACK_IMAGE = "/seed-assets/optimized/gallery-10-480.webp";
 
 const SEED_IMAGE_WIDTHS = {
   "gallery-1": [360, 480, 720, 960, 1080, 1400, 1443],
@@ -25,7 +25,20 @@ const SEED_AVIF_WIDTHS = {
   "hero-technician": [360, 480, 720, 960, 1080, 1254],
 };
 
-const RESPONSIVE_IMAGE_WIDTHS = [160, 240, 360, 480, 640, 720, 960, 1200, 1600];
+const SEED_IMAGE_HEIGHTS = {
+  "gallery-1": 1090,
+  "gallery-2": 800,
+  "gallery-3": 1086,
+  "gallery-4": 557,
+  "gallery-5": 681,
+  "gallery-6": 547,
+  "gallery-7": 425,
+  "gallery-8": 411,
+  "gallery-9": 698,
+  "gallery-10": 683,
+};
+
+const RESPONSIVE_IMAGE_WIDTHS = [160, 240, 360, 480, 640, 720, 960, 1200, 1600, 2000];
 
 function normalizeLocalSeedPath(url) {
   if (/^https?:\/\/(?:localhost|127\.0\.0\.1):\d+\/seed-assets\//i.test(url)) {
@@ -64,10 +77,15 @@ function seedImageUrl(base, width, format = "webp") {
   return `/seed-assets/optimized/${base}-${width}.${format}`;
 }
 
+export function getSeedImageAspectRatio(value) {
+  const info = getSeedImageInfo(value);
+  const height = SEED_IMAGE_HEIGHTS[info?.base];
+  return height ? info.widths[info.widths.length - 1] / height : 0;
+}
+
 function qualityForWidth(width) {
   // Prefer sharper delivery for product thumbs / retina UI surfaces.
   if (width <= 720) return "q_auto:best";
-  if (width <= 1200) return "q_auto:good";
   return "q_auto:good";
 }
 
@@ -105,14 +123,19 @@ function getCloudinaryRootUrl(value) {
   return `${prefix}${rest}`;
 }
 
-function cloudinaryImageUrl(value, width, format) {
+function cloudinaryImageUrl(value, width, format, options) {
   const root = getCloudinaryRootUrl(value);
   if (!root) return "";
-  const quality = qualityForWidth(width);
-  const transform = format === "auto"
-    ? `f_auto,${quality},c_limit,dpr_auto,w_${width}`
-    : `f_${format},${quality},c_limit,dpr_auto,w_${width}`;
+  const quality = options.quality === "best" ? "q_auto:best" : qualityForWidth(width);
+  const { aspectRatio } = options;
+  const crop = aspectRatio ? `c_lfill,ar_${aspectRatio}` : "c_limit";
+  const transform = `f_${format},${quality},${crop},w_${width}`;
   return root.replace("/image/upload/", `/image/upload/${transform}/`);
+}
+
+export function getOriginalImageUrl(value) {
+  const url = String(value || "").trim();
+  return getCloudinaryRootUrl(url) || normalizeLocalSeedPath(url);
 }
 
 function responsiveWidthList(maxWidth = 1200) {
@@ -141,7 +164,7 @@ export function getResponsiveImageSources(value, options = {}) {
   const avifWidths = (SEED_AVIF_WIDTHS[info.base] || []).filter((width) => widths.includes(width));
 
   return {
-    avif: avifWidths.length ? avifWidths.map((width) => `${seedImageUrl(info.base, width, "avif")} ${width}w`).join(", ") : "",
+    avif: avifWidths.length === widths.length ? avifWidths.map((width) => `${seedImageUrl(info.base, width, "avif")} ${width}w`).join(", ") : "",
     webp: widths.map((width) => `${seedImageUrl(info.base, width, "webp")} ${width}w`).join(", "),
   };
 }
@@ -151,14 +174,14 @@ export function getCloudinaryResponsiveImageSources(value, options = {}) {
   const widths = responsiveWidthList(options.maxWidth || options.width);
   const avif = widths
     .map((width) => {
-      const url = cloudinaryImageUrl(value, width, "avif");
+      const url = cloudinaryImageUrl(value, width, "avif", options);
       return url ? `${url} ${width}w` : "";
     })
     .filter(Boolean)
     .join(", ");
   const webp = widths
     .map((width) => {
-      const url = cloudinaryImageUrl(value, width, "webp");
+      const url = cloudinaryImageUrl(value, width, "webp", options);
       return url ? `${url} ${width}w` : "";
     })
     .filter(Boolean)
@@ -189,7 +212,7 @@ export function getOptimizedImageUrl(value, options = {}) {
     return getOptimizedImageUrl(url.replace(/^http:\/\//i, "https://"), options);
   }
 
-  const cloudinary = cloudinaryImageUrl(url, width, "auto");
+  const cloudinary = cloudinaryImageUrl(url, width, "auto", options);
   if (cloudinary) return cloudinary;
 
   return url;
@@ -221,6 +244,7 @@ export function installGlobalImageFallbacks() {
   const onImageError = (event) => {
     const img = event.target;
     if (!img || img.tagName !== "IMG") return;
+    if (img.dataset.optimizedImage === "true") return;
     if (img.src.startsWith("data:") || img.src.startsWith("blob:")) return;
 
     if (img.dataset.fallbackApplied === "true") {
