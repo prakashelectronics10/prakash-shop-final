@@ -8,6 +8,7 @@ const { startDiscussionRetentionCleanup } = require("./services/discussionRetent
 const { startMetaCatalogWorker } = require("./services/metaCatalogWorker");
 const { ensureMetaCatalogIndexes } = require("./services/metaCatalogService");
 const { startOrderInvoiceWhatsAppWorker } = require("./services/orderInvoiceWhatsAppWorker");
+const { startWebsiteCheckoutWhatsAppWorker } = require("./services/websiteCheckoutWhatsAppService");
 const { startReviewWhatsAppWorker } = require("./services/reviewWhatsAppService");
 const { startVoiceCleanup } = require("./services/whatsappVoiceService");
 const { startVoiceBookingNotifications } = require("./services/bookingNotificationService");
@@ -29,6 +30,7 @@ async function startServer() {
 
   connectDB().then(async () => {
     startOrderInvoiceWhatsAppWorker();
+    startWebsiteCheckoutWhatsAppWorker();
     startReviewWhatsAppWorker();
     startVoiceCleanup();
     startVoiceBookingNotifications();

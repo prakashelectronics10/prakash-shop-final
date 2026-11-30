@@ -1,3 +1,5 @@
+const { DEFAULT_PUBLIC_CONTACT } = require("../utils/contactDefaults");
+
 const seedAsset = (name) => `/seed-assets/${name}`;
 
 const categories = [
@@ -228,7 +230,7 @@ const contact = {
   phone: "+91 6200267880",
   whatsappNumber: "916200267880",
   whatsappMessage: "Hello Prakash Electronics, I need assistance with a repair of home appliances or buy products.",
-  email: "support@prakashshop.in",
+  email: DEFAULT_PUBLIC_CONTACT.email,
   address: "Chitarpur, main road - 825101",
   shortAddress: "Chitarpur - 825101",
   formspreeEndpoint: "https://formspree.io/f/xeeooogp",

@@ -273,6 +273,8 @@ async function getPulseAIKnowledge(catalogProducts = []) {
 
 module.exports = {
   CORE_ROUTES,
+  LEGAL_KNOWLEDGE,
+  loadVoiceInstructionText: async () => formatInstructions(await loadActiveInstructions()),
   buildWebsiteKnowledge,
   getPulseAIKnowledge,
   isCurrentPublicOffer,

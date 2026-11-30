@@ -256,24 +256,19 @@ const orderDetails = { method: "online", customer: { name: "Test Person", phone:
   address: "12 Main Road", pincode: "825101" },
   items: [{ sourceType: "shop-product", sourceId: "1234567890abcdef12345678", quantity: 2 }] };
 
-test("repair requires a new explicit utterance, records one booking, and only sends a template on request", async () => {
+test("repair requires a new explicit utterance and queues one WhatsApp confirmation with the booking", async () => {
   const consent = createConfirmation();
   const adapter = createGeminiConfirmation(consent);
   let created = 0;
-  let sent = 0;
-  const tools = createVoiceTools({ call: { _id: "first", phone: from }, account: { _id: "shop" }, consent, services: {
+  const tools = createVoiceTools({ call: { _id: "first", phone: from, phoneNumberId: "business-phone" }, consent, services: {
     Call: { exists: async () => true },
-    createRepairBooking: async ({ data, source }) => {
+    createRepairBooking: async ({ data, source, voicePhoneNumberId }) => {
       assert.equal(data.whatsappNumber, from);
       assert.equal(data.repairType, "TV Brand");
       assert.equal(source, "whatsapp-voice");
+      assert.equal(voicePhoneNumberId, "business-phone");
       created++;
-      return { _id: "booking" };
-    },
-    sendBookingConfirmationWhatsApp: async ({ templateOnly }) => {
-      assert.equal(templateOnly, true);
-      sent++;
-      return { ok: true };
+      return { _id: "booking", voiceWhatsAppPhoneNumberId: voicePhoneNumberId };
     },
   } });
   geminiSpeech(adapter, "Confirm the repair and message me", "early");
@@ -284,12 +279,37 @@ test("repair requires a new explicit utterance, records one booking, and only se
   assert.equal((await tools.submit_repair.execute({})).status, "awaiting_confirmation");
   geminiSpeech(adapter, "Don't confirm the repair");
   assert.equal((await tools.submit_repair.execute({})).status, "awaiting_confirmation");
-  geminiSpeech(adapter, "रिपेयर बुकिंग कंफर्म कीजिए और व्हाट्सएप पर भेजिए।", "approved");
+  geminiSpeech(adapter, "जी हाँ।", "approved");
   const [first, second] = await Promise.all([tools.submit_repair.execute({}), tools.submit_repair.execute({})]);
-  assert.deepEqual(first, { status: "booked", reference: "booking", whatsappRequested: true, whatsappAccepted: true });
+  assert.deepEqual(first, { status: "booked", reference: "booking", whatsappQueued: true });
   assert.deepEqual(first, second);
   assert.equal(created, 1);
-  assert.equal(sent, 1);
+});
+
+test("repair accepts natural consent in English, Hindi and Hinglish only after the current full review", async () => {
+  for (const answer of ["Yes, please.", "Sure, go ahead.", "Haan.", "Haan, sab sahi hai.", "Theek hai, kar dijiye.", "जी हाँ।", "ठीक है, कर दीजिए।"]) {
+    const consent = createConfirmation();
+    let count = 0;
+    const tools = createVoiceTools({ call: { _id: "repair", phone: from, phoneNumberId: "business-phone" }, consent, services: {
+      Call: { exists: async () => true },
+      createRepairBooking: async ({ voicePhoneNumberId }) => { count++; return { _id: "booking", voiceWhatsAppPhoneNumberId: voicePhoneNumberId }; },
+    } });
+    speech(consent, "Haan", "before-review");
+    await tools.review_repair.execute(repairDetails);
+    assert.equal((await tools.submit_repair.execute({})).status, "awaiting_confirmation");
+    for (const [i, text] of ["Hmm", "Yes but not today", "Haan lekin pincode galat hai", "हाँ लेकिन अभी नहीं"].entries()) {
+      speech(consent, text, "ambiguous-" + i);
+      assert.equal((await tools.submit_repair.execute({})).status, "awaiting_confirmation");
+    }
+    speech(consent, answer, "accepted");
+    assert.deepEqual(await tools.submit_repair.execute({}), { status: "booked", reference: "booking", whatsappQueued: true });
+    assert.equal(count, 1);
+  }
+
+  const orderConsent = createConfirmation();
+  orderConsent.arm("order");
+  speech(orderConsent, "Haan");
+  assert.equal(orderConsent.get("order"), null);
 });
 
 test("online checkout stays unconfirmed, passes the exact draft to the shared Razorpay flow, and isolates callers", async () => {

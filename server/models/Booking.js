@@ -42,6 +42,8 @@ const bookingSchema = new mongoose.Schema(
     voiceNotificationNextAttemptAt: { type: Date, index: { sparse: true } },
     voiceNotificationClaimUntil: Date,
     voiceNotificationAttempts: Number,
+    voiceWhatsAppPhoneNumberId: String,
+    voiceWhatsAppSentAt: Date,
     voiceAppNotifiedAt: Date,
     imageUrl: { type: String, default: "" },
     imagePublicId: { type: String, default: "" },

@@ -400,26 +400,28 @@ exports.getShopProducts = catchAsync(async (req, res) => {
   res.json({ success: true, data: { ...result, items } });
 });
 
-exports.getShopProductById = catchAsync(async (req, res) => {
-  const identifier = req.params.id;
+async function getPublicProductDetail(identifier, sourceType) {
   const query = mongoose.Types.ObjectId.isValid(identifier)
     ? { _id: identifier, isActive: true }
     : { slug: identifier, isActive: true };
-  const product = await ShopProduct.findOne(query).maxTimeMS(5000).lean();
-  if (product) {
-    res.set("Cache-Control", "public, max-age=120, stale-while-revalidate=600");
-    res.json({ success: true, data: normalizeShopProduct(product, { detail: true }) });
-    return;
+  if (sourceType !== "project-part") {
+    const product = await ShopProduct.findOne(query).maxTimeMS(5000).lean();
+    if (product) return normalizeShopProduct(product, { detail: true });
   }
-
+  if (sourceType === "shop-product") return null;
   const part = await ProjectPart.findOne(query).maxTimeMS(5000).lean();
-  if (!part) throw new AppError("Shop product not found", 404);
+  return part ? normalizeProjectPart(part, { detail: true }) : null;
+}
+
+exports.getPublicProductDetail = getPublicProductDetail;
+exports.getShopProductById = catchAsync(async (req, res) => {
+  const product = await getPublicProductDetail(req.params.id);
+  if (!product) throw new AppError("Shop product not found", 404);
   res.set("Cache-Control", "public, max-age=120, stale-while-revalidate=600");
-  res.json({ success: true, data: normalizeProjectPart(part, { detail: true }) });
+  res.json({ success: true, data: product });
 });
 
-exports.getTrendingProducts = catchAsync(async (req, res) => {
-  const limit = Math.min(positiveInt(req.query.limit, 6), 12);
+async function listTrendingProducts(limit = 6) {
   const imageFilter = { isActive: true, imageUrl: { $exists: true, $nin: ["", null] } };
 
   const [shopItems, projectPartItems] = await Promise.all([
@@ -452,12 +454,10 @@ exports.getTrendingProducts = catchAsync(async (req, res) => {
     })
     .slice(0, limit);
 
-  res.set("Cache-Control", "public, max-age=120, stale-while-revalidate=600");
-  res.json({ success: true, data: { items: await attachPublicProductRatings(items) } });
-});
+  return attachPublicProductRatings(items);
+}
 
-exports.getTopProducts = catchAsync(async (req, res) => {
-  const limit = Math.min(positiveInt(req.query.limit, 8), 16);
+async function listTopProducts(limit = 8) {
   const topFilter = {
     isActive: true,
     isTopProduct: true,
@@ -486,8 +486,20 @@ exports.getTopProducts = catchAsync(async (req, res) => {
     .sort(sortPublicCatalog)
     .slice(0, limit);
 
+  return attachPublicProductRatings(items);
+}
+
+exports.listTrendingProducts = listTrendingProducts;
+exports.listTopProducts = listTopProducts;
+exports.getTrendingProducts = catchAsync(async (req, res) => {
+  const items = await listTrendingProducts(Math.min(positiveInt(req.query.limit, 6), 12));
   res.set("Cache-Control", "public, max-age=120, stale-while-revalidate=600");
-  res.json({ success: true, data: { items: await attachPublicProductRatings(items) } });
+  res.json({ success: true, data: { items } });
+});
+exports.getTopProducts = catchAsync(async (req, res) => {
+  const items = await listTopProducts(Math.min(positiveInt(req.query.limit, 8), 16));
+  res.set("Cache-Control", "public, max-age=120, stale-while-revalidate=600");
+  res.json({ success: true, data: { items } });
 });
 
 exports.trackProductView = catchAsync(async (req, res) => {

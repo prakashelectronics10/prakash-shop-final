@@ -7,6 +7,10 @@ const { hasVoiceCustomerServiceWindow, recordMessage } = require("./whatsappConv
 const PREFIXES = ["https://rzp.io/rzp/", "https://rzp.io/i/"];
 const RAZORPAY_SHORT_LINK = /^https:\/\/rzp\.io\/(?:rzp|i)\/[a-zA-Z0-9_-]+$/;
 
+function isRazorpayShortLink(url) {
+  return RAZORPAY_SHORT_LINK.test(url);
+}
+
 function validatePaymentTemplate(template) {
   if (!template || !["APPROVED", "ACTIVE"].includes(template.status) || template.category !== "UTILITY") throw new Error("Payment request template is not approved as Utility");
   const components = template.components || [];
@@ -153,4 +157,4 @@ async function sendPaymentRequest({ account, conversation, orderId }) {
   return { sent: true };
 }
 
-module.exports = { orderDetailsComponents, getPaymentTemplate, validatePaymentTemplate, paymentTemplateComponents, sendPaymentRequest };
+module.exports = { orderDetailsComponents, getPaymentTemplate, validatePaymentTemplate, paymentTemplateComponents, sendPaymentRequest, isRazorpayShortLink };

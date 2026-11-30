@@ -48,7 +48,7 @@ function getRazorpayOrderPayments(orderId) {
   return razorpayRequest(`/orders/${encodeURIComponent(orderId)}/payments`);
 }
 
-function createPaymentLink({ amount, referenceId, customer }) {
+function createPaymentLink({ amount, referenceId, customer, callbackUrl, channel = "whatsapp" }) {
   return razorpayRequest("/payment_links", {
     method: "POST",
     body: JSON.stringify({
@@ -57,7 +57,8 @@ function createPaymentLink({ amount, referenceId, customer }) {
       customer: { name: customer.name, contact: `+91${customer.phone}` },
       notify: { sms: false, email: false }, reminder_enable: false,
       expire_by: Math.floor(Date.now() / 1000) + 86400,
-      notes: { internalOrderId: referenceId, channel: "whatsapp" },
+      notes: { internalOrderId: referenceId, channel },
+      ...(callbackUrl && { callback_url: callbackUrl, callback_method: "get" }),
     }),
   });
 }

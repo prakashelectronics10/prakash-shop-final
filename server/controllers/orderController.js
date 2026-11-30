@@ -16,12 +16,15 @@ const { getOrderChargeSnapshots } = require("../services/additionalChargeService
 const { priceOrderCoupons } = require("../services/couponService");
 const {
   createRazorpayOrder,
+  createPaymentLink,
   getRazorpayPayment,
   getRazorpayOrderPayments,
   verifyPaymentSignature,
   verifyWebhookSignature,
 } = require("../services/razorpayService");
 const { enqueueOrderPaidNotification } = require("../services/orderNotificationService");
+const { isRazorpayShortLink } = require("../services/whatsappPaymentRequestService");
+const { wakeWebsiteCheckoutWhatsApp } = require("../services/websiteCheckoutWhatsAppService");
 const {
   sendPaymentUnsuccessfulWhatsApp,
   sendOrderShipmentWhatsApp,
@@ -33,6 +36,10 @@ const { verifiedOrderHistoryNumber } = require("../services/customerWhatsAppOtpS
 const { orderReviewProducts, remainingOrderReviewProducts, REVIEW_PAYMENT_STATES } = require("../services/orderProductReviewService");
 
 const ORDER_STATUSES = ["confirmed", "shipped", "out_for_delivery", "delivered"];
+const CHECKOUT_ORIGINS = new Set([
+  "https://prakashshop.in", "https://www.prakashshop.in",
+  "https://prakashelectronics.in", "https://www.prakashelectronics.in",
+]);
 
 function cleanText(value, maxLength, required = false) {
   const text = String(value || "").trim().replace(/\s+/g, " ");
@@ -230,9 +237,11 @@ async function confirmCapturedOrder(order, payment) {
   }, { $set: {
     paymentStatus: "paid", orderStatus: "confirmed", razorpayPaymentId: payment.id, paidAt: now,
     invoiceWhatsAppNextAttemptAt: now, statusUpdatedAt: now,
+    ...(order.source === "website" && { websiteWhatsAppNextAttemptAt: now }),
   } }, { new: true });
   if (confirmed) {
     enqueueOrderPaidNotification(confirmed);
+    if (confirmed.source === "website") wakeWebsiteCheckoutWhatsApp();
     void createOrderInvoice(confirmed).catch((error) => {
       logger.error("order.invoice_create_failed", { orderId: confirmed.orderId, message: error.message });
     });
@@ -271,15 +280,45 @@ async function publicOrderWithReviews(order) {
   return { ...publicOrder(order), reviewItems: products.get(order.orderId) || [] };
 }
 
-async function paymentState(res, order, processing = false) {
+async function paymentState(res, order, processing = false, recovery = {}) {
   res.set("Cache-Control", "no-store");
   return res.json({ success: true, data: {
     orderId: order.orderId, paymentStatus: order.paymentStatus, processing,
+    ...recovery,
     order: ["paid", "refunded"].includes(order.paymentStatus) ? await publicOrderWithReviews(order) : undefined,
   } });
 }
 
+async function expediteWebsitePaymentReminder(filter) {
+  const changed = await Order.updateOne({
+    ...filter, source: "website", razorpayPaymentLinkId: { $gt: "" },
+    whatsappOrderGreetingOptIn: true, whatsappPaymentFailedNotifiedAt: null,
+    orderStatus: "awaiting_payment", paymentStatus: { $in: RETRYABLE_PAYMENT_STATES },
+  }, { $min: { websiteWhatsAppNextAttemptAt: new Date() } }, { timestamps: false });
+  if (changed.modifiedCount) wakeWebsiteCheckoutWhatsApp();
+}
+
 exports.getCheckoutPaymentStatus = asyncHandler(async (req, res) => {
+  if (req.body.paymentLinkId) {
+    const orderId = String(req.body.orderId || "").trim().toUpperCase();
+    const paymentLinkId = String(req.body.paymentLinkId).trim();
+    if (!orderId || !/^plink_[A-Za-z0-9]+$/.test(paymentLinkId)) throw new AppError("Payment session not found", 404);
+    const saved = await Order.findOne({ orderId, razorpayPaymentLinkId: paymentLinkId, source: "website" });
+    if (!saved) throw new AppError("Payment session not found", 404);
+    if (!RETRYABLE_PAYMENT_STATES.includes(saved.paymentStatus) || saved.orderStatus !== "awaiting_payment") {
+      return paymentState(res, saved, false, { expired: saved.orderStatus === "cancelled" });
+    }
+    const status = await require("../services/whatsappCheckoutService").resumeHostedPayment(saved);
+    if (req.body.resume === true && status.paymentUrl) await resolveOrderItems(saved.items);
+    if (req.body.reportIncomplete === true && status.paymentUrl && saved.whatsappOrderGreetingOptIn) {
+      await expediteWebsitePaymentReminder({ _id: saved._id });
+    }
+    return paymentState(res, status.order, status.processing, {
+      amount: Math.round(saved.total * 100),
+      expired: Boolean(status.expired),
+      ...(req.body.resume === true && { paymentUrl: status.paymentUrl }),
+    });
+  }
   const { order, processing } = await reconcileOrderPayment(await findCheckoutPayment(req.body));
   if (req.body.resume === true && !processing && RETRYABLE_PAYMENT_STATES.includes(order.paymentStatus)) {
     if (order.orderStatus !== "awaiting_payment") throw new AppError("This order is no longer eligible for payment.", 409);
@@ -334,13 +373,14 @@ exports.retryCustomerOrderPayment = asyncHandler(async (req, res) => {
   if (original.paymentMethod === "cod" || !RETRYABLE_PAYMENT_STATES.includes(original.paymentStatus) || original.orderStatus !== "awaiting_payment") {
     return paymentState(res, original);
   }
-  if (original.source === "whatsapp" && !original.razorpayOrderId) {
+  if (!original.razorpayOrderId && (original.source === "whatsapp" || original.razorpayPaymentLinkId)) {
     const { order, paymentUrl, processing, expired } = await require("../services/whatsappCheckoutService").resumeHostedPayment(original);
     if (paymentUrl) {
       await resolveOrderItems(order.items);
       return res.json({ success: true, data: { paymentUrl } });
     }
     if (!expired) return paymentState(res, order, processing);
+    if (original.source === "website") throw new AppError("This payment link has expired. Please start a new checkout.", 409);
     await resolveOrderItems(order.items);
     const providerOrder = await createRazorpayOrder({
       amount: Math.round(order.total * 100), receipt: order.orderId, notes: { internalOrderId: order.orderId },
@@ -371,16 +411,17 @@ exports.createPaymentOrder = asyncHandler(async (req, res) => {
   const { items, subtotal, discountedSubtotal, coupon, discountTotal, additionalCharges, deliveryCharge, total } = await buildOrderQuote(req.body.items, req.body.couponCode);
   if (total < 1) throw new AppError("Online payment requires an order total of at least Rs. 1. Please contact the shop for this order.", 400);
   const orderId = newPublicOrderId();
-  const razorpayOrder = await createRazorpayOrder({
-    amount: Math.round(total * 100),
-    receipt: orderId.slice(0, 40),
-    notes: {
-      internalOrderId: orderId,
-      customerName: customer.name,
-      phone: customer.phone,
-      whatsapp: customer.whatsappNumber,
-    },
+  const amount = Math.round(total * 100);
+  const origin = req.get?.("origin");
+  const link = await createPaymentLink({
+    amount, referenceId: orderId, customer, channel: "website",
+    callbackUrl: new URL("/checkout?payment=resume", CHECKOUT_ORIGINS.has(origin) ? origin : env.productionUrl).href,
   });
+  if (!/^plink_[A-Za-z0-9]+$/.test(link.id || "") || !isRazorpayShortLink(link.short_url)
+    || link.reference_id !== orderId || link.currency !== "INR" || Number(link.amount) !== amount || link.status !== "created") {
+    throw new AppError("Razorpay could not start a verified payment session.", 502);
+  }
+  const whatsappOptIn = req.body.whatsappOrderGreetingOptIn === true;
   const order = await Order.create({
     orderId,
     customer,
@@ -392,18 +433,21 @@ exports.createPaymentOrder = asyncHandler(async (req, res) => {
     additionalCharges,
     deliveryCharge,
     total,
-    razorpayOrderId: razorpayOrder.id,
-    whatsappOrderGreetingOptIn: req.body.whatsappOrderGreetingOptIn === true,
+    razorpayPaymentLinkId: link.id,
+    paymentLinkUrl: link.short_url,
+    paymentLinkExpiresAt: new Date(Number(link.expire_by) > 0 ? Number(link.expire_by) * 1000 : Date.now() + 86400000),
+    whatsappOrderGreetingOptIn: whatsappOptIn,
+    ...(whatsappOptIn && { websiteWhatsAppNextAttemptAt: new Date(Date.now() + 120000) }),
   });
 
   res.status(201).json({
     success: true,
     data: {
       orderId: order.orderId,
-      razorpayOrderId: razorpayOrder.id,
-      keyId: env.razorpay.keyId,
-      amount: razorpayOrder.amount,
-      currency: razorpayOrder.currency,
+      paymentLinkId: link.id,
+      paymentUrl: link.short_url,
+      amount,
+      currency: "INR",
       customer: {
         name: customer.name,
         phone: customer.phone,
@@ -488,6 +532,10 @@ exports.handleRazorpayWebhook = asyncHandler(async (req, res) => {
   if (["payment.captured", "payment.failed"].includes(event.event)) {
     const payment = event.payload?.payment?.entity;
     if (payment?.order_id && payment?.id) {
+      if (event.event === "payment.failed" && payment.status === "failed" && payment.currency === "INR"
+          && payment.notes?.channel === "website" && /^PE[A-Z0-9]{10}$/.test(payment.notes?.internalOrderId || "")) {
+        await expediteWebsitePaymentReminder({ orderId: payment.notes.internalOrderId, total: Number(payment.amount) / 100 });
+      }
       const order = await Order.findOne({ razorpayOrderId: payment.order_id });
       if (order && paymentMatches(order, payment) && RETRYABLE_PAYMENT_STATES.includes(order.paymentStatus)) {
         if (event.event === "payment.captured" && payment.status === "captured") {

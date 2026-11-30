@@ -1,10 +1,21 @@
 .wa-otp-overlay {
+  --wa-otp-gutter: clamp(10px, 4vw, 20px);
   position: fixed;
   inset: 0;
+  top: var(--wa-otp-viewport-top, 0px);
+  left: var(--wa-otp-viewport-left, 0px);
+  width: var(--wa-otp-viewport-width, auto);
+  height: var(--wa-otp-viewport-height, auto);
+  box-sizing: border-box;
   z-index: 12000;
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
-  padding: 20px;
+  padding: max(var(--wa-otp-gutter), env(safe-area-inset-top, 0px))
+    max(var(--wa-otp-gutter), env(safe-area-inset-right, 0px))
+    max(var(--wa-otp-gutter), env(safe-area-inset-bottom, 0px))
+    max(var(--wa-otp-gutter), env(safe-area-inset-left, 0px));
+  overscroll-behavior: contain;
   background: rgba(15, 23, 42, 0.42);
   backdrop-filter: blur(14px) saturate(1.15);
   -webkit-backdrop-filter: blur(14px) saturate(1.15);
@@ -13,9 +24,15 @@
 
 .wa-otp-dialog {
   position: relative;
+  box-sizing: border-box;
   width: min(420px, 100%);
+  max-height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding: 8px;
+  overflow-wrap: anywhere;
   border-radius: 24px;
-  padding: 28px 24px 22px;
+  padding: 28px clamp(12px, 5vw, 24px) 22px;
   background: rgba(255, 255, 255, 0.88);
   border: 1px solid rgba(255, 255, 255, 0.55);
   box-shadow: 0 30px 80px rgba(15, 23, 42, 0.28);
@@ -82,14 +99,18 @@
 }
 
 .wa-otp-inputs {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 48px));
   justify-content: center;
-  gap: 10px;
+  gap: clamp(5px, 2vw, 10px);
 }
 
 .wa-otp-inputs input {
-  width: 48px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
   height: 56px;
+  padding-inline: 0;
   border-radius: 14px;
   border: 1.5px solid rgba(148, 163, 184, 0.55);
   background: rgba(255, 255, 255, 0.92);
@@ -146,6 +167,7 @@
 .wa-otp-footer {
   margin-top: 16px;
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 12px;
 }
@@ -188,7 +210,6 @@
 
 @media (max-width: 480px) {
   .wa-otp-inputs input {
-    width: 44px;
     height: 52px;
   }
 }

@@ -1,14 +1,16 @@
+export const REPAIR_WHATSAPP_NUMBER = "916203526614";
+
 export const DEFAULT_PUBLIC_CONTACT = {
   phone: "+91 6200267880",
   whatsappNumber: "916200267880",
   whatsappMessage: "Hello Prakash Electronics, I need assistance with a repair of home appliances or buy products.",
-  email: "support@prakashshop.in",
+  email: "Business@prakashelectronics.in",
   address: "Chitarpur, main road - 825101",
   shortAddress: "Chitarpur - 825101",
 };
 
 const LEGACY_PHONE_DIGITS = new Set(["9006608566", "919006608566"]);
-const LEGACY_EMAILS = new Set(["", "prakashelectronics10@gmail.com"]);
+const LEGACY_EMAILS = new Set(["", "prakashelectronics10@gmail.com", "support@prakashshop.in", DEFAULT_PUBLIC_CONTACT.email.toLowerCase()]);
 const LEGACY_WHATSAPP_MESSAGES = new Set([
   "",
   "Hello Prakash Electronics, I need assistance with a repair.",

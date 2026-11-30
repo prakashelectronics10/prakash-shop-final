@@ -9,7 +9,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { useSiteData } from "../../context/SiteDataContext";
-import { getWhatsappHref } from "../../utils/contactDefaults";
+import { getWhatsappHref, REPAIR_WHATSAPP_NUMBER } from "../../utils/contactDefaults";
 import { getSeedImageAspectRatio } from "../../utils/media";
 import { getServiceBookingHref } from "../../utils/routes";
 import { getServiceWhatsAppDraft } from "../../utils/serviceWhatsAppDraft";
@@ -22,11 +22,13 @@ export function LearnMore() {
   const params = new URLSearchParams(window.location.search);
   const slugs = params.getAll("service");
   const service = slugs.length === 1 ? slugs[0].trim() : "";
-  const { products, contact, loading, error } = useSiteData();
+  const { products, loading, error } = useSiteData();
   const product = service ? products.find((item) => item.slug === service && item.isActive !== false) : null;
   const detail = product?.detail || {};
   const title = product?.title;
-  const whatsappHref = product ? getWhatsappHref(contact, getServiceWhatsAppDraft(product)) : "";
+  const whatsappHref = product
+    ? getWhatsappHref({ whatsappNumber: REPAIR_WHATSAPP_NUMBER }, getServiceWhatsAppDraft(product))
+    : "";
   const imageUrl = product?.imageUrl;
   // An uncropped seed photo may need more pixels across to fill a portrait frame.
   const imageScale = Math.max(1, getSeedImageAspectRatio(imageUrl) * 4 / 3);

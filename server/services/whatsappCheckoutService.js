@@ -4,7 +4,7 @@ const env = require("../config/env");
 const Order = require("../models/Order");
 const AppError = require("../utils/AppError");
 const WhatsAppAISettings = require("../models/WhatsAppAISettings");
-const { createPaymentLink, findPaymentLinks, getPaymentLink, getRazorpayPayment, cancelPaymentLink } = require("./razorpayService");
+const { createPaymentLink, findPaymentLinks, getPaymentLink, getRazorpayPayment, getRazorpayOrderPayments, cancelPaymentLink } = require("./razorpayService");
 const { enqueueOrderPaidNotification } = require("./orderNotificationService");
 
 const orderPatchSchema = z.object({
@@ -164,7 +164,7 @@ function checkoutOrderReply(order, token, conversation) {
 }
 
 function validLinkPayment(order, link, payment) {
-  return Boolean(order && order.source === "whatsapp" && order.paymentMethod === "online"
+  return Boolean(order && ["whatsapp", "website"].includes(order.source) && order.paymentMethod === "online"
     && link?.id === order.razorpayPaymentLinkId && link.reference_id === order.orderId
     && link.status === "paid" && link.currency === "INR"
     && Number(link.amount) === Math.round(order.total * 100) && Number(link.amount_paid) === Number(link.amount)
@@ -181,8 +181,13 @@ async function confirmLinkPayment(order, link, payment) {
     paymentStatus: { $in: ["pending", "failed"] }, orderStatus: "awaiting_payment",
   }, { $set: { paymentStatus: "paid", orderStatus: "confirmed", razorpayPaymentId: payment.id,
     razorpayOrderId: payment.order_id, paidAt: now, statusUpdatedAt: now,
-    invoiceWhatsAppNextAttemptAt: now } }, { new: true });
-  if (updated) enqueueOrderPaidNotification(updated);
+    invoiceWhatsAppNextAttemptAt: now,
+    ...(order.source === "website" && { websiteWhatsAppNextAttemptAt: now }),
+  } }, { new: true });
+  if (updated) {
+    enqueueOrderPaidNotification(updated);
+    if (updated.source === "website") require("./websiteCheckoutWhatsAppService").wakeWebsiteCheckoutWhatsApp();
+  }
   return Boolean(updated);
 }
 
@@ -304,10 +309,11 @@ async function handlePaymentLinkWebhook(event) {
   const link = event.payload?.payment_link?.entity;
   const payment = event.payload?.payment?.entity;
   if (!link?.id || !link.reference_id) return;
-  const order = await Order.findOne({ orderId: link.reference_id, source: "whatsapp", paymentMethod: "online" });
+  const order = await Order.findOne({ orderId: link.reference_id, source: { $in: ["whatsapp", "website"] }, paymentMethod: "online" });
   if (!order) return;
   // Payment could arrive immediately after provider creation but before the link ID is saved.
   if (!order.razorpayPaymentLinkId) {
+    if (order.source !== "whatsapp") return;
     const verifiedLink = await getPaymentLink(link.id);
     if (verifiedLink.reference_id !== order.orderId || Number(verifiedLink.amount) !== Math.round(order.total * 100)) return;
     order.razorpayPaymentLinkId = verifiedLink.id;
@@ -323,14 +329,21 @@ async function resumeHostedPayment(order) {
   if (link.id !== order.razorpayPaymentLinkId || link.reference_id !== order.orderId || Number(link.amount) !== Math.round(order.total * 100) || link.currency !== "INR") {
     throw new AppError("This payment link could not be verified.", 409);
   }
-  if (link.status === "paid" && link.payments?.length) {
+  if (link.status === "paid" && link.payments?.[0]?.payment_id) {
     const payment = await getRazorpayPayment(link.payments[0].payment_id);
-    await confirmLinkPayment(order, link, payment);
+    await confirmLinkPayment(order, { ...link, order_id: link.order_id || payment.order_id }, payment);
     const current = await Order.findById(order._id);
     return { order: current, processing: current.paymentStatus !== "paid" };
   }
   if (["expired", "cancelled"].includes(link.status) && Number(link.amount_paid || 0) === 0) return { order, expired: true };
-  if (link.status !== "created") return { order, processing: true };
+  if (link.status !== "created" || Number(link.amount_paid || 0) > 0) return { order, processing: true };
+  if (order.source === "website" && link.order_id) {
+    const attempts = await getRazorpayOrderPayments(link.order_id);
+    if (!Array.isArray(attempts.items)) return { order, processing: true };
+    if (attempts.items.some((payment) => ["created", "authorized", "captured"].includes(payment.status))) {
+      return { order, processing: true };
+    }
+  }
   const url = new URL(link.short_url);
   if (url.protocol !== "https:" || url.username || url.password || !["rzp.io", "rzpy.in", "razorpay.me"].includes(url.hostname)) {
     throw new AppError("This payment link could not be verified.", 409);

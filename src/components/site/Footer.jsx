@@ -16,8 +16,6 @@ import { DEFAULT_PUBLIC_CONTACT } from "../../utils/contactDefaults";
 import { getSafeGoogleMapEmbedUrl } from "../../utils/maps";
 import { OptimizedImage } from "./OptimizedImage";
 
-const BUSINESS_EMAIL = "business@prakashelectronics.in";
-
 const socialIconMap = {
   Facebook,
   Globe,
@@ -114,10 +112,7 @@ export function Footer() {
   const [brandFirst, ...brandRest] = String(footer.brandName || "").split(" ");
   const gridClass = socialLinks.length ? "md:grid-cols-5" : "md:grid-cols-4";
   const googleMapEmbedUrl = getSafeGoogleMapEmbedUrl(contact?.googleMapEmbedUrl);
-  const contactEmail = contact?.email?.trim();
-  const footerEmail = contactEmail && contactEmail.toLowerCase() !== DEFAULT_PUBLIC_CONTACT.email
-    ? contactEmail
-    : BUSINESS_EMAIL;
+  const footerEmail = contact?.email?.trim() || DEFAULT_PUBLIC_CONTACT.email;
 
   return (
     <footer className="relative mt-12 border-t border-border py-12">

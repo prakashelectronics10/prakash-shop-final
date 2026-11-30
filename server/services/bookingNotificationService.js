@@ -2,6 +2,7 @@ const Admin = require("../models/Admin");
 const Booking = require("../models/Booking");
 const NotificationEmail = require("../models/NotificationEmail");
 const WebSetting = require("../models/WebSetting");
+const WhatsAppAccount = require("../models/WhatsAppAccount");
 const env = require("../config/env");
 const { logger } = require("../utils/logger");
 const { normalizeSettings } = require("../utils/webSettings");
@@ -795,6 +796,19 @@ async function processEmailQueue() {
   }
 }
 
+async function deliverVoiceBookingWhatsApp(booking) {
+  const phoneNumberId = booking.voiceWhatsAppPhoneNumberId;
+  if (!phoneNumberId || booking.voiceWhatsAppSentAt) return true;
+  if (!env.whatsapp.enabled) return false;
+  const account = await WhatsAppAccount.findOne({ phoneNumberId, isActive: true }).lean();
+  if (!account) return false;
+  const voice = env.pulseVoice;
+  const accessToken = phoneNumberId === voice.phoneNumberId && voice.accessToken ? voice.accessToken : account.accessToken;
+  const { sendBookingConfirmationWhatsApp } = require("./whatsappTransactionalService");
+  const result = await sendBookingConfirmationWhatsApp({ booking, senderAccount: { ...account, accessToken } });
+  return result.ok;
+}
+
 async function deliverNextVoiceBookingNotification(now = new Date()) {
   const claimUntil = new Date(+now + 5 * 60_000);
   const booking = await Booking.findOneAndUpdate({ bookingSource: "whatsapp-voice",
@@ -804,15 +818,18 @@ async function deliverNextVoiceBookingNotification(now = new Date()) {
   { new: true, sort: { voiceNotificationNextAttemptAt: 1 }, timestamps: false });
   if (!booking) return false;
 
-  const [appResult, emailResult] = await Promise.allSettled([
+  const [appResult, emailResult, whatsappResult] = await Promise.allSettled([
     booking.voiceAppNotifiedAt ? undefined : notifyMobileBookingCreated(booking),
     sendBookingAdminNotification(booking, { resumeDelivery: true }),
+    deliverVoiceBookingWhatsApp(booking),
   ]);
   const emailComplete = emailResult.status === "fulfilled" && (emailResult.value.delivered
     || ["email_not_configured", "no_recipients"].includes(emailResult.value.reason));
-  const complete = appResult.status === "fulfilled" && emailComplete;
+  const whatsappComplete = whatsappResult.status === "fulfilled" && whatsappResult.value === true;
+  const complete = appResult.status === "fulfilled" && emailComplete && whatsappComplete;
   const update = { $unset: { voiceNotificationClaimUntil: 1 }, $set: {} };
   if (appResult.status === "fulfilled" && !booking.voiceAppNotifiedAt) update.$set.voiceAppNotifiedAt = now;
+  if (whatsappComplete && booking.voiceWhatsAppPhoneNumberId && !booking.voiceWhatsAppSentAt) update.$set.voiceWhatsAppSentAt = now;
   if (complete || booking.voiceNotificationAttempts >= 5) {
     update.$unset.voiceNotificationNextAttemptAt = 1;
     if (!complete) logger.warn("booking.voice_notification_exhausted");

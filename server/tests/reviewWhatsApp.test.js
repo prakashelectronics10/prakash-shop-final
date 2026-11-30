@@ -51,10 +51,14 @@ test("alert delivery matches the Meta template and skips work queued before a se
   const settings = { enabled: true, generation, recipients: [recipient] };
   t.mock.method(ReviewWhatsAppSettings, "findById", () => ({ lean: async () => settings }));
   t.mock.method(WhatsAppAccount, "findOne", () => ({ sort: async () => account }));
-  t.mock.method(ProductReview, "findOneAndUpdate", async (_filter, update) => ({
-    ...review,
-    whatsappDeliveries: [{ ...delivery, attempts: 1, claim: update.$set["whatsappDeliveries.$.claim"] }],
-  }));
+  t.mock.method(ProductReview, "findOneAndUpdate", async (filter, update) => {
+    assert.equal(filter.status, "pending");
+    assert.equal(filter.whatsappAction, null);
+    return {
+      ...review,
+      whatsappDeliveries: [{ ...delivery, attempts: 1, claim: update.$set["whatsappDeliveries.$.claim"] }],
+    };
+  });
   const save = t.mock.method(ProductReview, "updateOne", async () => ({ modifiedCount: 1 }));
   const send = t.mock.method(whatsapp, "sendTemplateMessage", async () => ({ messages: [{ id: "wamid.test" }] }));
   assert.equal(await service.deliverNextReviewAlert(), true);
@@ -94,26 +98,50 @@ test("admin alerts stay queued when Meta has not approved the template", async (
   assert.equal(delivered.$set["whatsappDeliveries.$.messageId"], "wamid.approved");
 });
 
-test("moderation buttons require the intended WhatsApp sender and affect only pending reviews", async (t) => {
+test("each first WhatsApp action locks all three buttons across admin recipients", async (t) => {
   enableProvider(t);
-  t.mock.method(ProductReview, "findById", () => ({ select() { return this; }, lean: async () => review }));
-  const settings = { recipients: [recipient] };
+  const other = { _id: new Types.ObjectId(), whatsappNumber: "9876543211" };
+  const otherDelivery = { ...delivery, _id: new Types.ObjectId(), messageId: "wamid.other", recipientId: other._id };
+  const deliveries = [delivery, otherDelivery];
+  const settings = { recipients: [recipient, other] };
+  let stored;
+  t.mock.method(ProductReview, "findById", () => ({ select() { return this; }, lean: async () => ({ ...stored }) }));
+  t.mock.method(ProductReview, "findOne", () => ({ select() { return this; }, lean: async () => ({ ...stored }) }));
   t.mock.method(ReviewWhatsAppSettings, "findById", () => ({ lean: async () => settings }));
-  const update = t.mock.method(ProductReview, "updateOne", async () => ({ modifiedCount: 1 }));
-  const [, approve, decline, later] = service.templateComponents(review, delivery, recipient.whatsappNumber, account.phoneNumberId);
+  const update = t.mock.method(ProductReview, "updateOne", async (filter, ops) => {
+    assert.deepEqual(filter, { _id: review._id, status: "pending", whatsappAction: null });
+    assert.equal(ops.$unset["whatsappDeliveries.$[].nextAttemptAt"], 1);
+    if (stored.status !== filter.status || stored.whatsappAction != null) return { modifiedCount: 0 };
+    Object.assign(stored, ops.$set);
+    return { modifiedCount: 1 };
+  });
+  const [, ...buttons] = service.templateComponents(review, delivery, recipient.whatsappNumber, account.phoneNumberId);
   const event = { type: "button", customerWaId: "919876543210", raw: { context: { id: delivery.messageId } } };
   const reply = (button, overrides = {}) => service.handleReviewAction({ account, event: { ...event, ...overrides, buttonReplyId: button.parameters[0].payload } });
-  await reply(approve, { customerWaId: "919000000000" });
+  const otherReply = (text) => service.handleReviewAction({ account, event: {
+    type: "button", text, customerWaId: "919876543211", raw: { context: { id: otherDelivery.messageId } },
+  } });
+  const expected = [
+    { action: "approve", status: "approved", first: /approved and published/, later: /already approved/ },
+    { action: "decline", status: "declined", first: /Review declined/, later: /already declined/ },
+    { action: "later", status: "pending", first: /manage this review in the admin panel/, later: /already moved to the admin panel/ },
+  ];
+  stored = { ...review, status: "pending", whatsappDeliveries: deliveries };
+  assert.equal(await reply(buttons[0], { customerWaId: "919000000000" }), undefined);
   assert.equal(update.mock.callCount(), 0);
-  assert.match((await reply(approve)).text, /approved and published/);
-  await reply(decline);
-  assert.deepEqual(update.mock.calls[0].arguments[0], { _id: review._id, status: "pending" });
-  assert.deepEqual(update.mock.calls.map(({ arguments: args }) => args[1].$set.status), ["approved", "declined"]);
-  assert.match((await reply(later)).text, /admin panel/);
-  assert.equal(update.mock.callCount(), 2);
-  settings.recipients = [];
-  await reply(approve);
-  assert.equal(update.mock.callCount(), 2);
+  for (const [index, result] of expected.entries()) {
+    stored = { ...review, status: "pending", whatsappDeliveries: deliveries };
+    const [first, second] = await Promise.all([reply(buttons[index]), otherReply(index === 0 ? "Decline" : "Approve")]);
+    assert.match(first.text, result.first);
+    assert.match(second.text, result.later);
+    for (const label of ["Approve", "Decline", "Manage Later"]) {
+      assert.match((await otherReply(label)).text, result.later);
+    }
+    assert.match((await reply(buttons[index])).text, result.later);
+    assert.equal(stored.whatsappAction, result.action);
+    assert.equal(stored.status, result.status);
+  }
+  assert.equal(stored.moderatedAt, undefined);
 });
 
 async function postQuickReply(message) {
@@ -138,7 +166,7 @@ test("Meta can retry a signed approval when saving fails, even before the outbou
   const inFlightReview = { ...review, whatsappDeliveries: [{ _id: delivery._id, recipientId: recipient._id }] };
   t.mock.method(WhatsAppAccount, "findOne", async () => account);
   t.mock.method(ProductReview, "findById", () => ({ select: (field) => ({
-    lean: async () => field === "status" ? { status } : inFlightReview,
+    lean: async () => field.startsWith("status") ? { status } : inFlightReview,
   }) }));
   t.mock.method(ReviewWhatsAppSettings, "findById", () => ({ lean: async () => ({ recipients: [recipient] }) }));
   const write = t.mock.method(ProductReview, "updateOne", async (filter, { $set }) => {

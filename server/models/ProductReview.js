@@ -22,6 +22,7 @@ const productReviewSchema = new mongoose.Schema({
   moderatedAt: Date,
   moderatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin" },
   moderatedByWhatsAppRecipient: mongoose.Schema.Types.ObjectId,
+  whatsappAction: { type: String, enum: ["approve", "decline", "later"] },
   whatsappGeneration: mongoose.Schema.Types.ObjectId,
   whatsappDeliveries: { type: [reviewDeliverySchema], default: undefined },
 }, { timestamps: true });

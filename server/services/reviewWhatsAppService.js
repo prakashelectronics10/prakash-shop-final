@@ -57,6 +57,8 @@ async function deliverNextReviewAlert(now = new Date()) {
   const claim = new Types.ObjectId();
   const leaseUntil = new Date(now.getTime() + Math.max(120_000, env.whatsapp.requestTimeoutMs + 30_000));
   const review = await ProductReview.findOneAndUpdate({
+    status: "pending",
+    whatsappAction: null,
     whatsappDeliveries: { $elemMatch: { nextAttemptAt: { $lte: now } } },
   }, {
     $set: { "whatsappDeliveries.$.claim": claim, "whatsappDeliveries.$.nextAttemptAt": leaseUntil },
@@ -113,6 +115,10 @@ function getContextReviewAction(event) {
   return undefined;
 }
 
+function adminReviewUrl() {
+  return new URL("/prakash-control-panel@1999/productReviews", env.frontendUrl).href;
+}
+
 async function handleReviewAction({ account, event }) {
   if (!env.metaApp.appSecret || !env.jwtSecret || !["button", "interactive"].includes(event.type)) return;
   const phoneNumberId = String(account.phoneNumberId);
@@ -150,23 +156,24 @@ async function handleReviewAction({ account, event }) {
     && toWhatsAppE164(item.whatsappNumber) === sender);
   if (!recipient) return;
 
+  const status = action === "later" ? undefined : action === "approve" ? "approved" : "declined";
+  const now = new Date();
+  // One atomic write across all recipients. Manage Later closes WhatsApp actions and leaves the review pending.
+  const update = await ProductReview.updateOne({ _id: review._id, status: "pending", whatsappAction: null }, {
+    $set: { whatsappAction: action, ...(status && { status, readAt: now, moderatedAt: now, moderatedByWhatsAppRecipient: recipient._id }) },
+    $unset: { "whatsappDeliveries.$[].nextAttemptAt": 1, ...(status && { moderatedBy: 1 }) },
+  });
   let text;
-  if (action === "later") {
-    const url = new URL("/prakash-control-panel@1999/productReviews", env.frontendUrl);
-    text = `You can manage this review in the admin panel: ${url.href}`;
+  if (update.modifiedCount) {
+    if (status === "approved") text = "Review approved and published on the product page.";
+    else if (status === "declined") text = "Review declined.";
+    else text = `You can manage this review in the admin panel: ${adminReviewUrl()}`;
   } else {
-    const status = action === "approve" ? "approved" : "declined";
-    const now = new Date();
-    const update = await ProductReview.updateOne({ _id: review._id, status: "pending" }, {
-      $set: { status, readAt: now, moderatedAt: now, moderatedByWhatsAppRecipient: recipient._id },
-      $unset: { moderatedBy: 1 },
-    });
-    if (update.modifiedCount) {
-      text = status === "approved" ? "Review approved and published on the product page." : "Review declined.";
-    } else {
-      const current = await ProductReview.findById(review._id).select("status").lean();
-      text = current ? `This review is already ${current.status}.` : "This review is no longer available.";
-    }
+    const current = await ProductReview.findById(review._id).select("status whatsappAction").lean();
+    if (!current) text = "This review is no longer available.";
+    else if (current.status === "approved" || current.status === "declined") text = `This review is already ${current.status}.`;
+    else if (current.whatsappAction === "later") text = `This review was already moved to the admin panel: ${adminReviewUrl()}`;
+    else text = `These WhatsApp review actions have already been used. Manage the review in the admin panel: ${adminReviewUrl()}`;
   }
   return { phoneNumberId, accessToken: account.accessToken, to: sender, text };
 }

@@ -22,6 +22,7 @@ export function WhatsAppOtpModal({
   const [masked, setMasked] = useState("");
   const [error, setError] = useState("");
   const [delivery, setDelivery] = useState("");
+  const overlayRef = useRef(null);
   const inputsRef = useRef([]);
   const sentForOpenRef = useRef(false);
 
@@ -48,6 +49,27 @@ export function WhatsAppOtpModal({
     }, 1000);
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  useEffect(() => {
+    const overlay = overlayRef.current;
+    const viewport = window.visualViewport;
+    if (!open || !overlay || !viewport) return undefined;
+
+    const fitViewport = () => {
+      overlay.style.setProperty("--wa-otp-viewport-top", `${viewport.offsetTop}px`);
+      overlay.style.setProperty("--wa-otp-viewport-left", `${viewport.offsetLeft}px`);
+      overlay.style.setProperty("--wa-otp-viewport-width", `${viewport.width}px`);
+      overlay.style.setProperty("--wa-otp-viewport-height", `${viewport.height}px`);
+    };
+
+    fitViewport();
+    viewport.addEventListener("resize", fitViewport);
+    viewport.addEventListener("scroll", fitViewport);
+    return () => {
+      viewport.removeEventListener("resize", fitViewport);
+      viewport.removeEventListener("scroll", fitViewport);
+    };
   }, [open]);
 
   useEffect(() => {
@@ -187,7 +209,7 @@ export function WhatsAppOtpModal({
   if (!open) return null;
 
   return (
-    <div className="wa-otp-overlay" role="presentation" onMouseDown={(e) => {
+    <div ref={overlayRef} className="wa-otp-overlay" role="presentation" onMouseDown={(e) => {
       if (e.target === e.currentTarget && !verifying && !sending) onClose?.();
     }}>
       <div className="wa-otp-dialog" role="dialog" aria-modal="true" aria-labelledby="wa-otp-title">

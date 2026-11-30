@@ -165,11 +165,12 @@ async function handleRepairBooking({ account, conversation, customerMessage, med
   ].filter(Boolean).join("\n\n");
 }
 
-async function createRepairBooking({ id, data, images = [], source = "whatsapp" }) {
+async function createRepairBooking({ id, data, images = [], source = "whatsapp", voicePhoneNumberId }) {
   try {
     const booking = await Booking.create({ _id: id, ...data, images,
       imageUrl: images[0]?.url, imagePublicId: images[0]?.publicId, bookingSource: source,
-      ...(source === "whatsapp-voice" && { voiceNotificationNextAttemptAt: new Date(), emailNotification: { status: "queued" } }) });
+      ...(source === "whatsapp-voice" && { voiceNotificationNextAttemptAt: new Date(),
+        voiceWhatsAppPhoneNumberId: voicePhoneNumberId, emailNotification: { status: "queued" } }) });
     if (source !== "whatsapp-voice") enqueueBookingNotification(booking);
     return booking;
   } catch (error) {

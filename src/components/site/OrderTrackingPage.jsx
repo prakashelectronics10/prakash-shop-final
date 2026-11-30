@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, Clock3, Download, MapPin, PackageCheck, Phone, Search, Truck, UserRound, WalletCards } from "lucide-react";
+import { Check, ChevronDown, Clock3, Download, MapPin, PackageCheck, Phone, Search, Truck, UserRound, WalletCards } from "lucide-react";
 import { apiRequest, apiUrl } from "../../api/client";
 import { invoiceThemePresets } from "../../admin/invoiceUtils";
 import { formatINR } from "../../utils/productPricing";
@@ -19,6 +19,12 @@ const STEPS = [
   { key: "out_for_delivery", title: "Out for delivery", detail: "Your order is with the delivery partner", icon: Truck },
   { key: "delivered", title: "Delivered", detail: "Order delivered successfully", icon: Check },
 ];
+
+const INVOICE_THEMES = invoiceThemePresets.map((preset) => ({
+  value: preset.name.toLowerCase().replace("neon ", ""),
+  label: preset.name === "Neon Blue" ? "Neon Blue (Default)" : preset.name,
+  swatchStyle: { "--invoice-theme-swatch": `linear-gradient(135deg, ${preset.primaryColor}, ${preset.accentColor})` },
+}));
 
 function formatDate(value) {
   if (!value) return "";
@@ -74,6 +80,25 @@ function CustomerDetails({ customer }) {
         ) : null}
       </dl>
     </section>
+  );
+}
+
+function InvoiceThemeSelector({ id, value, onChange }) {
+  const selected = INVOICE_THEMES.find((theme) => theme.value === value) || INVOICE_THEMES[0];
+
+  return (
+    <>
+      <label htmlFor={id}>Invoice theme</label>
+      <div className="tracking-invoice-picker" style={selected.swatchStyle}>
+        <select id={id} value={value} onChange={(event) => onChange(event.target.value)}>
+          {INVOICE_THEMES.map((theme) => (
+            <option key={theme.value} value={theme.value} style={theme.swatchStyle}>{theme.label}</option>
+          ))}
+        </select>
+        <span className="tracking-invoice-swatch" aria-hidden="true" />
+        <ChevronDown className="tracking-invoice-chevron" size={17} aria-hidden="true" />
+      </div>
+    </>
   );
 }
 
@@ -169,10 +194,11 @@ function OrderResult({ order, invoiceTheme, onInvoiceThemeChange, inSheet = fals
           {!unpaid && <small><Check size={15} /> {order.paymentMethod === "cod" ? "Cash on delivery — payment due" : order.paymentStatus === "refunded" ? "Refund processed" : "Payment verified"}</small>}
           {order.invoiceDownloadUrl && (
             <div className="tracking-invoice-actions">
-              <label htmlFor={inSheet ? "history-invoice-template" : "tracking-invoice-template"}>Invoice theme</label>
-              <select id={inSheet ? "history-invoice-template" : "tracking-invoice-template"} value={invoiceTheme} onChange={(event) => onInvoiceThemeChange(event.target.value)}>
-                {invoiceThemePresets.map((preset) => <option key={preset.name} value={preset.name.toLowerCase().replace("neon ", "")}>{preset.name}{preset.name === "Neon Blue" ? " (Default)" : ""}</option>)}
-              </select>
+              <InvoiceThemeSelector
+                id={inSheet ? "history-invoice-template" : "tracking-invoice-template"}
+                value={invoiceTheme}
+                onChange={onInvoiceThemeChange}
+              />
               <a href={`${apiUrl(order.invoiceDownloadUrl)}?theme=${encodeURIComponent(invoiceTheme)}`} download={`Invoice-${order.orderId}.pdf`}>
                 <Download size={16} /> Download invoice
               </a>

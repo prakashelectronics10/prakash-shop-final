@@ -1,5 +1,6 @@
 import { ArrowLeft, Mail, ShieldCheck } from "lucide-react";
 import { useSiteData } from "../../context/SiteDataContext";
+import { DEFAULT_PUBLIC_CONTACT } from "../../utils/contactDefaults";
 import { Footer } from "./Footer";
 import { Navbar } from "./Navbar";
 
@@ -7,7 +8,7 @@ const LAST_UPDATED = "10 September 2026";
 
 function LegalPage({ eyebrow, title, intro, children }) {
   const { contact } = useSiteData();
-  const email = String(contact?.email || "support@prakashshop.in").trim();
+  const email = contact?.email?.trim() || DEFAULT_PUBLIC_CONTACT.email;
 
   return (
     <div className="App legal-page">

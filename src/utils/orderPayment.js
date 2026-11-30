@@ -28,6 +28,7 @@ export function loadRazorpayCheckout() {
 export function savePaymentRecovery(payment, options = {}) {
   const recovery = {
     orderId: payment.orderId, razorpayOrderId: payment.razorpayOrderId, keyId: payment.keyId,
+    ...(payment.paymentLinkId && { paymentLinkId: payment.paymentLinkId }),
     amount: payment.amount, currency: payment.currency, ...options,
   };
   try { window.sessionStorage.setItem(RECOVERY_KEY, JSON.stringify(recovery)); } catch (_error) { /* Live verification still works. */ }
@@ -35,13 +36,21 @@ export function savePaymentRecovery(payment, options = {}) {
 }
 
 export function readPaymentRecovery() {
-  if (new URLSearchParams(window.location.search).get("payment") !== "resume") return null;
+  const params = new URLSearchParams(window.location.search);
+  if (params.get("payment") !== "resume") return null;
+  let stored;
   try {
-    const recovery = JSON.parse(window.sessionStorage.getItem(RECOVERY_KEY));
-    return recovery?.orderId && recovery?.razorpayOrderId ? recovery : null;
-  } catch (_error) {
-    return null;
+    stored = JSON.parse(window.sessionStorage.getItem(RECOVERY_KEY));
+  } catch (_error) { /* A gateway return can be recovered without session storage. */ }
+  const paymentLinkId = params.get("razorpay_payment_link_id") || "";
+  const orderId = params.get("razorpay_payment_link_reference_id") || "";
+  if (/^plink_[A-Za-z0-9]+$/.test(paymentLinkId) && /^PE[A-Z0-9]{10}$/.test(orderId)) {
+    if (stored?.orderId === orderId && stored.paymentLinkId === paymentLinkId) {
+      return { ...stored, awaitingConfirmation: true };
+    }
+    return { orderId, paymentLinkId, awaitingConfirmation: true };
   }
+  return stored?.orderId && (stored.razorpayOrderId || stored.paymentLinkId) ? stored : null;
 }
 
 function paymentRequest(path, payment, fields = {}) {
@@ -49,11 +58,14 @@ function paymentRequest(path, payment, fields = {}) {
     method: "POST",
     timeout: 26000,
     cache: "no-store",
-    body: JSON.stringify({ orderId: payment.orderId, razorpayOrderId: payment.razorpayOrderId, ...fields }),
+    body: JSON.stringify({ orderId: payment.orderId, razorpayOrderId: payment.razorpayOrderId,
+      paymentLinkId: payment.paymentLinkId, ...fields }),
   }).then((response) => response.data);
 }
 
-export const getPaymentStatus = (payment, resume = false) => paymentRequest("status", payment, { resume });
+export const getPaymentStatus = (payment, resume = false, reportIncomplete = false) => paymentRequest("status", payment, {
+  resume, ...(reportIncomplete && { reportIncomplete }),
+});
 export const reportFailedPayment = (payment) => paymentRequest("failed", payment);
 export function verifyCheckoutPayment(payment, response) {
   return paymentRequest("verify", payment, {

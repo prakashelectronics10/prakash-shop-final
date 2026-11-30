@@ -59,6 +59,8 @@ async function notifyOrderPaid(orderOrId) {
     return { queued: false, skipped: true };
   }
 
+  const websiteConfirmation = order.source === "website" && (order.websiteWhatsAppNextAttemptAt || order.websiteWhatsAppConfirmationSentAt);
+
   try {
     await sendOrderAdminEmails(order);
   } catch (error) {
@@ -78,7 +80,9 @@ async function notifyOrderPaid(orderOrId) {
   }
 
   try {
-    if (order.paymentStatus === "paid") await sendPaymentReceivedWhatsApp({ order });
+    if (order.paymentStatus === "paid" && !websiteConfirmation) {
+      await sendPaymentReceivedWhatsApp({ order });
+    }
   } catch (error) {
     logger.error("Order WhatsApp payment_received failed", {
       orderId: order.orderId,
@@ -87,7 +91,7 @@ async function notifyOrderPaid(orderOrId) {
   }
 
   try {
-    await sendOrderConfirmationWhatsApp({ order });
+    if (!websiteConfirmation) await sendOrderConfirmationWhatsApp({ order });
   } catch (error) {
     logger.error("Order WhatsApp confirmation failed", {
       orderId: order.orderId,

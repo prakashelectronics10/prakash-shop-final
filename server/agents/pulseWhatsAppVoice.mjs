@@ -63,10 +63,10 @@ export default defineAgent({
       }, { $set: { workerClaim } }, { new: true }).lean();
       if (!call) return ctx.shutdown("call unavailable");
       timer = setTimeout(() => void finish("failed", "connection_timeout"), Math.max(0, +call.deadline - Date.now()));
-      const [storedAccount, knowledge] = await Promise.all([
+      const [storedAccount, instructionText] = await Promise.all([
         Account.findOne({ phoneNumberId: call.phoneNumberId, businessAccountId: config.businessAccountId, isActive: true })
           .select("_id phoneNumberId businessAccountId").lean(),
-        knowledgeService.getPulseAIKnowledge(),
+        knowledgeService.loadVoiceInstructionText().catch(() => ""),
         ctx.connect().then(() => ctx.waitForParticipant(identity)),
       ]);
       if (ended) return;
@@ -106,7 +106,7 @@ export default defineAgent({
       if (runtime.onSpeechBoundary) session.on("user_state_changed", runtime.onSpeechBoundary);
       usageTracker = audio.createUsageTracker(call.provider);
       audio.bindVoiceSession(session, finish, usageTracker.record);
-      const agent = new voice.Agent({ instructions: audio.voiceInstructions(call, knowledge), tools });
+      const agent = new voice.Agent({ instructions: audio.voiceInstructions(call, instructionText), tools });
       await session.start({
         agent,
         room: ctx.room,

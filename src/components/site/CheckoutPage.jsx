@@ -132,22 +132,28 @@ export function CheckoutPage() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }, [clearCart]);
 
-  const checkPayment = useCallback(async (payment, resume = false) => {
-    if (checking.current || finished.current) return false;
+  const checkPayment = useCallback(async (payment, resume = false, reportIncomplete = false) => {
+    if (checking.current || finished.current) return null;
     checking.current = true;
     setPaymentState("checking");
     try {
-      const status = await getPaymentStatus(payment, resume);
-      if (finished.current) return false;
+      const status = await getPaymentStatus(payment, resume, reportIncomplete);
+      if (finished.current) return null;
       if (status.order) completePayment(status.order, payment);
+      else if (status.expired) setPaymentState("expired");
       else if (status.processing || captureReported.current) setPaymentState("processing");
       else setPaymentState("unpaid");
-      return !status.order && !status.processing && !captureReported.current;
+      if (payment.paymentLinkId && status.amount && payment.amount !== status.amount) {
+        setRecovery(savePaymentRecovery({ ...payment, amount: status.amount }, {
+          clearCart: payment.clearCart, awaitingConfirmation: payment.awaitingConfirmation,
+        }));
+      }
+      return !status.order && !status.expired && !status.processing && !captureReported.current ? status : null;
     } catch (error) {
-      if (finished.current) return false;
+      if (finished.current) return null;
       if (resume) toast.error(error.message || "Unable to resume payment");
       setPaymentState("unavailable");
-      return false;
+      return null;
     } finally {
       checking.current = false;
     }
@@ -158,6 +164,18 @@ export function CheckoutPage() {
     const timer = window.setTimeout(() => { void checkPayment(recovery); }, 8000);
     return () => window.clearTimeout(timer);
   }, [recovery, confirmedOrder, paymentState, checkPayment]);
+
+  useEffect(() => {
+    if (!recovery?.paymentLinkId || confirmedOrder) return undefined;
+    const onPageShow = (event) => {
+      if (event.persisted) {
+        setBusy(false);
+        void checkPayment(recovery, false, !recovery.awaitingConfirmation);
+      }
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, [recovery, confirmedOrder, checkPayment]);
 
   const focusFirstInvalidField = (errors) => {
     const firstKey = REQUIRED_FIELD_ORDER.find((key) => errors[key]);
@@ -191,11 +209,15 @@ export function CheckoutPage() {
   };
 
   const launchPayment = useCallback(async (payment, clearCartOnSuccess) => {
-    await loadRazorpayCheckout();
+    if (!payment.paymentLinkId) await loadRazorpayCheckout();
     const saved = savePaymentRecovery(payment, { clearCart: clearCartOnSuccess });
     window.history.replaceState(window.history.state, "", PAYMENT_RECOVERY_URL);
     setRecovery(saved);
     setPaymentState("opening");
+    if (payment.paymentLinkId) {
+      window.location.assign(payment.paymentUrl);
+      return;
+    }
     let callbackReceived = false;
     try {
       openRazorpayCheckout(payment, {
@@ -231,15 +253,19 @@ export function CheckoutPage() {
     if (booted.current || !initialRecovery.current) return;
     booted.current = true;
     const payment = initialRecovery.current;
+    if (payment.paymentLinkId) {
+      savePaymentRecovery(payment, { clearCart: payment.clearCart, awaitingConfirmation: payment.awaitingConfirmation });
+      window.history.replaceState(window.history.state, "", PAYMENT_RECOVERY_URL);
+    }
     if (!payment.startPayment) {
-      void checkPayment(payment);
+      void checkPayment(payment, false, Boolean(payment.paymentLinkId && !payment.awaitingConfirmation));
       return;
     }
     const saved = savePaymentRecovery(payment);
     setRecovery(saved);
     setBusy(true);
-    void checkPayment(saved).then((canPay) => {
-      if (canPay) return launchPayment(saved, false);
+    void checkPayment(saved, true).then((status) => {
+      if (status) return launchPayment({ ...saved, paymentUrl: status.paymentUrl }, false);
       setBusy(false);
       return undefined;
     }).catch((error) => {
@@ -253,7 +279,6 @@ export function CheckoutPage() {
     if (!items.length || chargesLoading || chargesError || !quote || !validate() || busy) return;
     setBusy(true);
     try {
-      await loadRazorpayCheckout();
       const created = await apiRequest("/orders/payment", {
         method: "POST",
         cache: "no-store",
@@ -271,7 +296,8 @@ export function CheckoutPage() {
     if (busy || recovery.awaitingConfirmation) return;
     setBusy(true);
     try {
-      if (await checkPayment(recovery, true)) await launchPayment(recovery, recovery.clearCart);
+      const status = await checkPayment(recovery, true);
+      if (status) await launchPayment({ ...recovery, paymentUrl: status.paymentUrl }, recovery.clearCart);
       else setBusy(false);
     } catch (error) {
       setBusy(false);
@@ -285,7 +311,7 @@ export function CheckoutPage() {
 
   if (recovery) {
     const canRetry = paymentState === "unpaid" && !recovery.awaitingConfirmation;
-    const canCheck = !["checking", "opening", "refunded"].includes(paymentState);
+    const canCheck = !["checking", "opening", "refunded", "expired"].includes(paymentState);
     return (
       <div className="App order-page">
         <Navbar />
@@ -295,19 +321,21 @@ export function CheckoutPage() {
             <p className="order-kicker">Order {recovery.orderId}</p>
             <h1>{{
               checking: "Checking payment", opening: "Secure payment", processing: "Payment confirmation pending",
-              unpaid: "Continue your payment", unavailable: "Payment status unavailable", refunded: "Payment refunded",
+              unpaid: "Continue your payment", unavailable: "Payment status unavailable", refunded: "Payment refunded", expired: "Payment link expired",
             }[paymentState]}</h1>
             <p>{{
               checking: "We’re checking the payment status with Razorpay.",
-              opening: "Complete your payment in the Razorpay window.",
+              opening: "Complete your payment securely with Razorpay.",
               processing: "Razorpay is confirming your payment. You can refresh this page without losing your order.",
               unpaid: "You can pay for this same order without creating another one.",
               unavailable: "We couldn’t check your payment right now. If you were charged, check the status again before paying.",
               refunded: "This order has been refunded. View your order for details.",
+              expired: "Start a new checkout to get a fresh payment link.",
             }[paymentState]}</p>
             <div className="order-success-actions order-recovery-actions">
               {canRetry && <button type="button" disabled={busy} onClick={retryPayment}>Pay {formatINR(recovery.amount / 100)}</button>}
               {canCheck && <button type="button" disabled={busy} onClick={() => checkPayment(recovery)}>Check payment status</button>}
+              {paymentState === "expired" && <a href={items.length ? "/checkout" : "/products"}>Start a new checkout</a>}
               <a href={paymentState === "refunded" ? `/orders?id=${encodeURIComponent(recovery.orderId)}` : "/orders"} className="secondary">Track orders</a>
             </div>
           </section>
@@ -369,7 +397,7 @@ export function CheckoutPage() {
               <label className="checkout-whatsapp-opt-in checkout-field-wide">
                 <input type="checkbox" checked={whatsappOrderGreetingOptIn}
                   onChange={(event) => setWhatsAppOrderGreetingOptIn(event.target.checked)} />
-                <span>I agree to receive a welcome message and updates for this order from Prakash Electronics on WhatsApp.</span>
+                <span>I agree to receive a welcome message, a payment reminder if needed, and order updates from Prakash Electronics on WhatsApp.</span>
               </label>
               <label className="checkout-field checkout-field-wide">
                 <span>Complete address *</span>

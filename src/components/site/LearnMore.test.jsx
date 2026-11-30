@@ -45,7 +45,7 @@ test.each([
     const dialog = document.querySelector("dialog[open]");
     expect(dialog.querySelector("h2").textContent).toBe("Connect with us on WhatsApp");
     const href = new URL(dialog.querySelector("a").href);
-    expect(href.origin + href.pathname).toBe("https://wa.me/919111111111");
+    expect(href.origin + href.pathname).toBe("https://wa.me/916203526614");
     const draft = href.searchParams.get("text");
     if (slug === "tv-repair") expect(draft).toBe(message);
     else expect(draft).toContain(message);

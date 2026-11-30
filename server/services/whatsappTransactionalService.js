@@ -197,8 +197,12 @@ async function sendBookingConfirmationWhatsApp({ booking, senderAccount, templat
   const account = senderAccount || await withAccount();
   if (!account) return { ok: false, reason: "whatsapp_disabled" };
 
-  const whatsappNumber = booking.whatsappNumber || booking.phoneNumber;
+  const fromVoice = booking.bookingSource === "whatsapp-voice";
+  const whatsappNumber = booking.whatsappNumber || (!fromVoice ? booking.phoneNumber : "");
   const bookingId = String(booking._id || "");
+  if (fromVoice && (!bookingId || !/^91[6-9]\d{9}$/.test(toWhatsAppE164(whatsappNumber)))) {
+    return { ok: false, reason: "verified_caller_required" };
+  }
   const { conversation, customerWaId } = await prepareConversation(
     account,
     whatsappNumber,
@@ -214,7 +218,8 @@ async function sendBookingConfirmationWhatsApp({ booking, senderAccount, templat
   const customerName = String(booking.fullName || "").trim();
   const bodyText = [
     `Namaste${customerName ? ` ${customerName}` : ""},`,
-    "Prakash Electronics mein aapki booking request receive ho gayi hai.",
+    fromVoice ? "Congratulations! Prakash Electronics mein aapki repair booking confirm ho gayi hai."
+      : "Prakash Electronics mein aapki booking request receive ho gayi hai.",
     "",
     `*Booking ID:* ${bookingId}`,
     "",
@@ -223,7 +228,10 @@ async function sendBookingConfirmationWhatsApp({ booking, senderAccount, templat
   ].join("\n");
 
   const templates = env.whatsapp.templates || {};
-  const { result, usedTemplate } = await tryTemplateThenFallback({
+  const { result, usedTemplate } = fromVoice ? {
+    result: await sendTextMessage({ phoneNumberId: account.phoneNumberId, accessToken: account.accessToken, to: customerWaId, text: bodyText }),
+    usedTemplate: false,
+  } : await tryTemplateThenFallback({
     account,
     customerWaId,
     templateName: templates.bookingConfirm,
@@ -264,17 +272,21 @@ async function sendBookingConfirmationWhatsApp({ booking, senderAccount, templat
     },
   });
 
-  if (templateOnly && !result?.messages?.[0]?.id) return { ok: false, reason: "template_unavailable" };
-  await recordOutbound({
+  const waMessageId = result?.messages?.[0]?.id || "";
+  if (fromVoice && !waMessageId) return { ok: false, reason: "message_not_acknowledged" };
+  if (templateOnly && !waMessageId) return { ok: false, reason: "template_unavailable" };
+  const record = recordOutbound({
     account,
     conversation,
     customerWaId,
-    type: usedTemplate ? "text" : "interactive",
+    type: fromVoice || usedTemplate ? "text" : "interactive",
     text: bodyText,
-    buttons: usedTemplate ? [] : [{ type: "copy_code", label: "Copy Booking ID", code: bookingId }],
-    waMessageId: result?.messages?.[0]?.id || "",
+    buttons: fromVoice || usedTemplate ? [] : [{ type: "copy_code", label: "Copy Booking ID", code: bookingId }],
+    waMessageId,
     meta: { kind: "booking_confirmation", bookingId, templateSent: usedTemplate },
   });
+  if (fromVoice) await record.catch(() => logger.warn("booking.voice_whatsapp_history_failed", { bookingId }));
+  else await record;
 
   return { ok: true };
 }
@@ -962,6 +974,9 @@ async function sendCopyCodeReply({ account, conversation, code, label = "Code" }
 }
 
 module.exports = {
+  prepareConversation,
+  recordOutbound,
+  greetBeforeOrderUpdate,
   sendOtpWhatsApp,
   sendBookingConfirmationWhatsApp,
   sendOrderConfirmationWhatsApp,

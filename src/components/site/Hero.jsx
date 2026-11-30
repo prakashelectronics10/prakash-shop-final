@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Phone, Sparkles } from "lucide-react";
 import { useSiteData } from "../../context/SiteDataContext";
 import { useSwipeNavigation } from "../../hooks/useSwipeNavigation";
-import { getPhoneHref, getWhatsappHref, contactDigits } from "../../utils/contactDefaults";
+import { getPhoneHref, getWhatsappHref, contactDigits, REPAIR_WHATSAPP_NUMBER } from "../../utils/contactDefaults";
 import { ArrowFillButton } from "../ui/ArrowFillButton";
 import { ShinyButton } from "../ui/ShinyButton";
 import { OptimizedImage } from "./OptimizedImage";
@@ -180,7 +180,7 @@ export function Hero() {
   const callHref = !secondaryHref || secondaryHref === "#contact" || isLegacyPhoneHref
     ? getPhoneHref(contact)
     : secondaryHref;
-  const repairChatHref = getWhatsappHref({ whatsappNumber: "6203526614" }, "REPAIR");
+  const repairChatHref = getWhatsappHref({ whatsappNumber: REPAIR_WHATSAPP_NUMBER }, "REPAIR");
 
   return (
     <section id="home" className="relative overflow-hidden pt-32 pb-20 md:pt-40 md:pb-28">
