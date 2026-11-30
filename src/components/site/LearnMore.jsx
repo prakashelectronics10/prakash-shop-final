@@ -11,25 +11,22 @@ import {
 import { useSiteData } from "../../context/SiteDataContext";
 import { getWhatsappHref } from "../../utils/contactDefaults";
 import { getSeedImageAspectRatio } from "../../utils/media";
+import { getServiceBookingHref } from "../../utils/routes";
 import { getServiceWhatsAppDraft } from "../../utils/serviceWhatsAppDraft";
 import { SectionFallback } from "./SectionFallback";
 import { OptimizedImage } from "./OptimizedImage";
 import { WhatsAppSuggestionButton } from "./WhatsAppSuggestionButton";
 import "./LearnMore.css";
 
-function slugToTitle(slug) {
-  if (!slug) return "Service Details";
-  return slug.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
-}
-
 export function LearnMore() {
   const params = new URLSearchParams(window.location.search);
-  const service = params.get("service");
-  const { products, contact, loading } = useSiteData();
-  const product = products.find((item) => item.slug === service);
+  const slugs = params.getAll("service");
+  const service = slugs.length === 1 ? slugs[0].trim() : "";
+  const { products, contact, loading, error } = useSiteData();
+  const product = service ? products.find((item) => item.slug === service && item.isActive !== false) : null;
   const detail = product?.detail || {};
-  const title = product?.title || slugToTitle(service);
-  const whatsappHref = getWhatsappHref(contact, getServiceWhatsAppDraft({ title: service ? title : "", slug: service, detail }));
+  const title = product?.title;
+  const whatsappHref = product ? getWhatsappHref(contact, getServiceWhatsAppDraft(product)) : "";
   const imageUrl = product?.imageUrl;
   // An uncropped seed photo may need more pixels across to fill a portrait frame.
   const imageScale = Math.max(1, getSeedImageAspectRatio(imageUrl) * 4 / 3);
@@ -40,6 +37,24 @@ export function LearnMore() {
       <div className="min-h-screen bg-background text-foreground">
         <SectionFallback />
       </div>
+    );
+  }
+
+  if (!product) {
+    const missing = service || slugs.length > 1;
+    return (
+      <main className="storefront-initial-content">
+        <h1>{missing ? "Service unavailable" : "Browse services"}</h1>
+        {missing && <p>{error ? "Please try again shortly." : "This service is currently unavailable."}</p>}
+        {!missing && (
+          <ul>
+            {products.filter((item) => item.slug && item.title && item.isActive !== false).map((item) => (
+              <li key={item.slug}><a href={`/learn-more?service=${encodeURIComponent(item.slug)}`}>${item.title}</a></li>
+            ))}
+          </ul>
+        )}
+        <a href="/#services">Back to services</a>
+      </main>
     );
   }
 
@@ -73,7 +88,7 @@ export function LearnMore() {
             </ul>
 
             <div className="mt-6 flex flex-wrap items-center gap-3">
-              <a href="/booking" className="inline-flex items-center gap-2 rounded-xl bg-gradient-primary px-6 py-3.5 text-sm font-semibold text-primary-foreground shadow-glow transition-transform hover:scale-105">
+              <a href={getServiceBookingHref(product?.slug)} className="inline-flex items-center gap-2 rounded-xl bg-gradient-primary px-6 py-3.5 text-sm font-semibold text-primary-foreground shadow-glow transition-transform hover:scale-105">
                 <CalendarCheck className="h-4 w-4" />
                 Book this service
               </a>

@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import whatsappImage from "../../assets/whatsapp.webp";
-import { SuggestionSheet } from "./FirstVisitSuggestions";
 import "./WhatsAppSuggestionButton.css";
 
-export function WhatsAppSuggestionButton({ href }) {
+const SuggestionSheet = lazy(() => import("./FirstVisitSuggestions").then((module) => ({ default: module.SuggestionSheet })));
+
+export function WhatsAppSuggestionButton({ href, label = "WhatsApp" }) {
   const [open, setOpen] = useState(false);
   if (!href) return null;
 
@@ -16,9 +17,13 @@ export function WhatsAppSuggestionButton({ href }) {
         onClick={() => setOpen(true)}
       >
         <img src={whatsappImage} alt="" width={28} height={28} />
-        WhatsApp
+        {label}
       </button>
-      {open && <SuggestionSheet suggestion="whatsapp" whatsappHref={href} onDismiss={() => setOpen(false)} />}
+      {open && (
+        <Suspense fallback={null}>
+          <SuggestionSheet suggestion="whatsapp" whatsappHref={href} onDismiss={() => setOpen(false)} />
+        </Suspense>
+      )}
     </>
   );
 }

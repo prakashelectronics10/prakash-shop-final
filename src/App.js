@@ -14,6 +14,7 @@ const ProjectPartDetailPage = lazy(() => import('./components/site/ProjectsParts
 const ScienceAIPage = lazy(() => import('./components/site/ScienceAIPage').then((module) => ({ default: module.ScienceAIPage })));
 const ShopProductsPage = lazy(() => import('./components/site/ShopProductsPage').then((module) => ({ default: module.ShopProductsPage })));
 const ProductDetailPage = lazy(() => import('./components/site/ShopProductsPage').then((module) => ({ default: module.ProductDetailPage })));
+const PromotionPage = lazy(() => import('./components/site/PromotionPage').then((module) => ({ default: module.PromotionPage })));
 const CartPage = lazy(() => import('./components/site/CartPage').then((module) => ({ default: module.CartPage })));
 const CheckoutPage = lazy(() => import('./components/site/CheckoutPage').then((module) => ({ default: module.CheckoutPage })));
 const OrderTrackingPage = lazy(() => import('./components/site/OrderTrackingPage').then((module) => ({ default: module.OrderTrackingPage })));
@@ -178,22 +179,8 @@ function upsertMeta(selector, attributeName, attributeValue, content) {
 
 function updateAmpHtmlLink(pathname) {
   const cleanPath = String(pathname || '/').replace(/\/+$/, '') || '/';
-  const productMatch = cleanPath.match(/^\/(?:product|product-detail)\/([^/?#]+)/i);
-  let productIdentifier = '';
-  if (productMatch) {
-    try {
-      productIdentifier = encodeURIComponent(decodeURIComponent(productMatch[1]));
-    } catch (_error) {
-      productIdentifier = encodeURIComponent(productMatch[1]);
-    }
-  }
-  const ampPath = productMatch
-    ? `/amp/product/${productIdentifier}`
-    : cleanPath === '/products'
-      ? '/amp/products'
-      : cleanPath === CANONICAL_WIRING_PARTS_PATH
-        ? '/amp/wiring-parts'
-        : '';
+  const ampPath = cleanPath === '/products' ? '/amp/products'
+    : cleanPath === CANONICAL_WIRING_PARTS_PATH ? '/amp/wiring-parts' : '';
   let ampLink = document.head.querySelector('link[rel="amphtml"]');
   if (!ampPath) {
     ampLink?.remove();
@@ -208,6 +195,7 @@ function updateAmpHtmlLink(pathname) {
 }
 
 function updateRouteMeta(pathname, search = '') {
+  if (document.head.querySelector('link[rel="canonical"][data-server-detail-seo]')) return;
   const normalizedPath = pathname === '/science-ai' ? '/pulse-ai' : pathname;
   const meta = routeMeta.find((item) => item.match(normalizedPath)) || defaultMeta;
   const canonicalPath = normalizedPath === '/' ? '/' : normalizedPath.replace(/\/$/, '');
@@ -349,7 +337,7 @@ function App() {
     );
   }
 
-  if (window.location.pathname === '/learn-more' || params.get('page') === 'learn-more') {
+  if (/^\/learn-more\/?$/.test(window.location.pathname) || (window.location.pathname === '/' && params.get('page') === 'learn-more')) {
     return (
       <PublicShell>
         <LazyScreen>
@@ -364,6 +352,16 @@ function App() {
       <PublicShell showVisitorSuggestions={false}>
         <LazyScreen>
           <Booking />
+        </LazyScreen>
+      </PublicShell>
+    );
+  }
+
+  if (/^\/(?:highlights|updates)\/[a-f0-9]{24}\/?$/.test(window.location.pathname)) {
+    return (
+      <PublicShell>
+        <LazyScreen>
+          <PromotionPage path={window.location.pathname.replace(/\/$/, '')} />
         </LazyScreen>
       </PublicShell>
     );
@@ -485,7 +483,7 @@ function App() {
     );
   }
 
-  if (window.location.pathname.startsWith('/product/') || window.location.pathname.startsWith('/product-detail/')) {
+  if (/^\/(?:product|product-detail)\/[^/]+\/?$/.test(window.location.pathname)) {
     return (
       <PublicShell>
         <LazyScreen>

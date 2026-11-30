@@ -21,3 +21,5 @@
 }
 
 .product-rating-badge svg { flex: 0 0 auto; }
+
+.shop-product-image .product-rating-badge { background: #31B300; }

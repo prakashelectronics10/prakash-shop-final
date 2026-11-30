@@ -149,6 +149,7 @@ function applyProductStructuredData(product, { description, image, url, publicOf
 
 export function applyProductPageMeta(product = {}, publicOffers = []) {
   if (typeof document === "undefined" || !product?.name) return;
+  if (document.head.querySelector('link[rel="canonical"][data-server-detail-seo]')) return;
   const title = `${product.seoTitle || product.name} | Prakash Electronics`;
   const description = getProductShareText(product);
   const url = getProductShareUrl(product);

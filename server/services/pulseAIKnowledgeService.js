@@ -3,6 +3,8 @@ const BrandSlider = require("../models/BrandSlider");
 const ProjectPartSlider = require("../models/ProjectPartSlider");
 const AutoSliderBanner = require("../models/AutoSliderBanner");
 const { getSitePayload } = require("./siteService");
+const { productDetailPath } = require("./productMetadataService");
+const { publishedServices, servicePath } = require("./storefrontSeoService");
 
 const CORE_ROUTES = [
   { title: "Home", url: "/", description: "Homepage and the latest shop overview" },
@@ -97,7 +99,7 @@ function productKnowledge(product) {
     isFeatured: product.isFeatured,
     showInHeroSlider: product.showInHeroSlider,
     viewCount: product.viewCount,
-    url: `/product/${encodeURIComponent(product.slug || product._id)}`,
+    url: productDetailPath(product),
     catalog: product.sourceCollection,
     updatedAt: product.updatedAt,
     publicCoupons: (product.publicCoupons || []).map((coupon) => ({
@@ -133,9 +135,28 @@ function buildAllowedLinks(site, catalogProducts) {
       ? { ...link, imageUrl: homeOgImage }
       : link
   ));
-  (site.products || []).forEach((service) => {
-    if (service.slug) links.push({ title: service.title || "Service Details", url: `/learn-more?service=${encodeURIComponent(service.slug)}`, description: "Service details", imageUrl: service.imageUrl });
-  });
+  for (const service of publishedServices(site)) {
+    links.push({
+      title: service.title,
+      url: servicePath(service.slug),
+      description: "Service details",
+      kind: "service",
+      imageUrl: service.iconImageUrl || service.iconUrl,
+    });
+  }
+  for (const product of catalogProducts) {
+    const url = productDetailPath(product);
+    if (!url || !product.name || product.isActive === false) continue;
+    links.push({
+      title: product.name,
+      url,
+      kind: "product",
+      description: "Product details",
+      imageUrl: product.imageUrl || product.images?.find((image) => image?.url)?.url,
+      modelNumber: product.modelNumber,
+      sku: product.sku,
+    });
+  }
   const socialLinks = [
     ...(site.contact?.socialLinks || []),
     ...(site.content?.footer?.socialLinks || []),

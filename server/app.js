@@ -34,7 +34,12 @@ const { upload } = require("./controllers/uploadController");
 const { getSitePayload, getHtmlShellSiteMeta } = require("./services/siteService");
 const { isEmailConfigured } = require("./services/mailService");
 const { configureCloudinary } = require("./config/cloudinary");
-const { findProductForMetadata, absoluteUrl } = require("./services/productMetadataService");
+const { findProductForMetadata, absoluteUrl, productDetailPath } = require("./services/productMetadataService");
+const {
+  breadcrumbData, productCatalog, promotionMetadata, publishedServices, renderProductDetails, renderProductDirectory, renderPromotion, renderPublicPage,
+  renderServiceDetails, renderServiceDirectory, renderUnavailable, serviceMetadata, servicePath,
+} = require("./services/storefrontSeoService");
+const { STOREFRONT_ORIGIN, currentOffers, promotionSlides, publishedPromotions } = require("./services/promotionService");
 const { buildGoogleMerchantFeed } = require("./services/googleMerchantFeedService");
 const { handleRazorpayWebhook } = require("./controllers/orderController");
 const {
@@ -49,7 +54,7 @@ const {
   renderAmpProductPage,
 } = require("./services/ampPageService");
 
-const CANONICAL_ORIGIN = "https://prakashshop.in";
+const CANONICAL_ORIGIN = STOREFRONT_ORIGIN;
 
 const app = express();
 const writeLimiter = rateLimit({
@@ -184,8 +189,18 @@ const LEGACY_PAGE_ROUTES = new Map([
   ["cart", "/cart"],
 ]);
 
+function redirectLegacyPart(req, res) {
+  const slug = typeof req.query.slug === "string" ? req.query.slug.trim() : "";
+  if (!slug) return res.redirect(301, "/wiring-parts");
+  const query = new URL(req.originalUrl, CANONICAL_ORIGIN).searchParams;
+  query.delete("slug");
+  query.delete("page");
+  return res.redirect(301, `/product/${encodeURIComponent(slug)}${query.size ? `?${query}` : ""}`);
+}
+
 app.get("/", (req, res, next) => {
   const page = String(req.query.page || "").trim().toLowerCase();
+  if (page === "project-part-detail") return redirectLegacyPart(req, res);
   const destination = LEGACY_PAGE_ROUTES.get(page);
   if (!destination) return next();
   const service = page === "learn-more" ? String(req.query.service || "").trim() : "";
@@ -200,9 +215,7 @@ app.get(["/projects-parts", "/projects-parts/"], (_req, res) => {
   res.redirect(301, "/wiring-parts");
 });
 
-app.get(["/projects-parts/product-detail", "/projects-parts/product-detail/"], (_req, res) => {
-  res.redirect(301, "/wiring-parts/product-detail");
-});
+app.get(["/projects-parts/product-detail", "/wiring-parts/product-detail"], redirectLegacyPart);
 
 app.get(["/amp/products", "/amp/products/"], async (_req, res, next) => {
   try {
@@ -349,19 +362,6 @@ function dedupeSitemapImages(images = []) {
   });
 }
 
-function isCurrentOfferForSitemap(offer, now = Date.now()) {
-  if (!offer || offer.isActive === false) return false;
-  if (offer.startsAt) {
-    const startsAt = new Date(offer.startsAt).getTime();
-    if (Number.isFinite(startsAt) && startsAt > now) return false;
-  }
-  if (offer.endsAt) {
-    const endsAt = new Date(offer.endsAt).getTime();
-    if (Number.isFinite(endsAt) && endsAt < now) return false;
-  }
-  return true;
-}
-
 function currentGallerySitemapImages(site, origin) {
   const galleryItems = Array.isArray(site?.content?.gallery?.items) ? site.content.gallery.items : [];
   return dedupeSitemapImages(galleryItems
@@ -387,10 +387,7 @@ function currentShopHighlightSitemapImages(site, origin) {
 }
 
 function currentOfferSitemapImages(site, origin) {
-  const offers = Array.isArray(site?.offers) ? site.offers : [];
-  const now = Date.now();
-  return dedupeSitemapImages(offers
-    .filter((offer) => isCurrentOfferForSitemap(offer, now))
+  return dedupeSitemapImages(currentOffers(site)
     .map((offer, index) => toSitemapImageEntry(
       offer.imageUrl || offer.image || offer.src,
       offer.title
@@ -444,26 +441,31 @@ function productSitemapImages(product, origin) {
 app.get("/sitemap.xml", async (req, res, next) => {
   try {
     const origin = CANONICAL_ORIGIN;
-    const site = await getSitePayload().catch(() => null);
+    const connected = isConnected();
+    const site = await getSitePayload({ fresh: true });
+    if ((connected || env.nodeEnv === "production") && site.serviceCatalogueUnavailable) {
+      throw new AppError("The sitemap is temporarily unavailable", 503);
+    }
     const ShopProduct = require("./models/ShopProduct");
     const ProjectPart = require("./models/ProjectPart");
 
     const [shopProducts, projectParts] = await Promise.all([
-      isConnected()
+      connected
         ? ShopProduct.find({ isActive: true })
           .select("slug _id name updatedAt imageUrl images")
           .sort({ updatedAt: -1 })
           .lean()
-          .catch(() => [])
+          .catch(() => { throw new AppError("The sitemap is temporarily unavailable", 503); })
         : [],
-      isConnected()
+      connected
         ? ProjectPart.find({ isActive: true })
           .select("slug _id name updatedAt imageUrl images")
           .sort({ updatedAt: -1 })
           .lean()
-          .catch(() => [])
+          .catch(() => { throw new AppError("The sitemap is temporarily unavailable", 503); })
         : [],
     ]);
+    const promotions = await publishedPromotions(site, { origin, catalogue: [...projectParts, ...shopProducts] });
 
     const staticPaths = [
       { path: "/", priority: "1.0", changefreq: "daily" },
@@ -474,7 +476,6 @@ app.get("/sitemap.xml", async (req, res, next) => {
       { path: "/about", priority: "0.75", changefreq: "monthly" },
       { path: "/contact", priority: "0.75", changefreq: "monthly" },
       { path: "/gallery", priority: "0.7", changefreq: "weekly" },
-      { path: "/learn-more", priority: "0.8", changefreq: "monthly" },
       { path: "/privacy-policy", priority: "0.35", changefreq: "yearly" },
       { path: "/terms-and-conditions", priority: "0.35", changefreq: "yearly" },
       { path: "/shipping-policy", priority: "0.45", changefreq: "monthly" },
@@ -495,6 +496,7 @@ app.get("/sitemap.xml", async (req, res, next) => {
     const homeImages = dedupeSitemapImages([
       ...shopHighlightImages,
       ...offerImages,
+      ...promotionImages(promotions.filter((item) => item.kind === "banner"), origin),
       ...aboutImages,
     ]);
 
@@ -512,18 +514,22 @@ app.get("/sitemap.xml", async (req, res, next) => {
               ? aboutImages
               : [],
       })),
-      ...((site?.products || []).filter((service) => service?.slug).map((service) => ({
-        loc: `${origin}/learn-more?service=${encodeURIComponent(String(service.slug))}`,
+      ...promotions.map((item) => ({
+        loc: `${origin}${item.path}`,
+        lastmod: item.updatedAt ? new Date(item.updatedAt).toISOString().slice(0, 10) : "",
+        images: promotionImages([item], origin),
+      })),
+      ...(publishedServices(site).map((service) => ({
+        loc: `${origin}${servicePath(service.slug)}`,
         lastmod: service.updatedAt ? new Date(service.updatedAt).toISOString().slice(0, 10) : "",
         changefreq: "monthly",
         priority: "0.8",
         images: productSitemapImages(service, origin),
       }))),
       ...shopProducts.map((product) => {
-        const id = product.slug || product._id;
         const updated = product.updatedAt ? new Date(product.updatedAt).toISOString().slice(0, 10) : "";
         return {
-          loc: `${origin}/product/${encodeURIComponent(String(id))}`,
+          loc: `${origin}${productDetailPath(product)}`,
           lastmod: updated,
           changefreq: "weekly",
           priority: "0.85",
@@ -531,10 +537,9 @@ app.get("/sitemap.xml", async (req, res, next) => {
         };
       }),
       ...projectParts.map((product) => {
-        const id = product.slug || product._id;
         const updated = product.updatedAt ? new Date(product.updatedAt).toISOString().slice(0, 10) : "";
         return {
-          loc: `${origin}/product/${encodeURIComponent(String(id))}`,
+          loc: `${origin}${productDetailPath(product)}`,
           lastmod: updated,
           changefreq: "weekly",
           priority: "0.8",
@@ -553,6 +558,7 @@ app.get("/sitemap.xml", async (req, res, next) => {
     res.set("Cache-Control", "no-cache");
     res.type("application/xml").send(xml);
   } catch (error) {
+    if (error.statusCode === 503) res.set({ "Cache-Control": "no-store", "Retry-After": "60" });
     next(error);
   }
 });
@@ -562,7 +568,7 @@ const clientIndexPath = path.join(clientBuildPath, "index.html");
 let clientIndexCache = "";
 
 function escapeAttribute(value) {
-  return String(value || "")
+  return String(value ?? "")
     .replace(/&/g, "&amp;")
     .replace(/"/g, "&quot;")
     .replace(/</g, "&lt;")
@@ -570,7 +576,7 @@ function escapeAttribute(value) {
 }
 
 function replaceTag(html, pattern, replacement) {
-  return pattern.test(html) ? html.replace(pattern, replacement) : html.replace("</head>", `${replacement}\n</head>`);
+  return pattern.test(html) ? html.replace(pattern, () => replacement) : html.replace("</head>", () => `${replacement}\n</head>`);
 }
 
 function cacheBustedAssetUrl(url, version) {
@@ -585,15 +591,15 @@ function replaceHeadLinksByRel(html, relPattern, replacements = []) {
     relPattern.test(tag) ? "" : tag
   ));
   return replacements.length
-    ? withoutOldLinks.replace("</head>", `${replacements.join("\n")}\n</head>`)
+    ? withoutOldLinks.replace("</head>", () => `${replacements.join("\n")}\n</head>`)
     : withoutOldLinks;
 }
 
 function replaceTitle(html, title) {
   const safeTitle = escapeAttribute(title);
   return /<title>.*?<\/title>/i.test(html)
-    ? html.replace(/<title>.*?<\/title>/i, `<title>${safeTitle}</title>`)
-    : html.replace("</head>", `<title>${safeTitle}</title>\n</head>`);
+    ? html.replace(/<title>.*?<\/title>/i, () => `<title>${safeTitle}</title>`)
+    : html.replace("</head>", () => `<title>${safeTitle}</title>\n</head>`);
 }
 
 function injectAmpHtmlLink(html, ampUrl = "") {
@@ -647,6 +653,7 @@ function heroDataAttributes(heroImage = {}) {
   ];
   if (heroImage.title) attributes.push(`data-hero-title="${escapeAttribute(heroImage.title)}"`);
   if (heroImage.link) attributes.push(`data-hero-link="${escapeAttribute(heroImage.link)}"`);
+  if (heroImage.detailPath) attributes.push(`data-hero-detail-path="${escapeAttribute(heroImage.detailPath)}"`);
   return attributes.join(" ");
 }
 
@@ -740,7 +747,7 @@ const ROUTE_SHARE_META = [
     canonicalPath: "/pulse-ai",
   },
   {
-    match: (pathname) => pathname === "/products" || pathname.startsWith("/products/"),
+    match: (pathname) => pathname === "/products",
     title: "Electronics Shop Products in Chitarpur | Prakash Electronics",
     description: "Browse electronics shop products, wiring accessories, RGB lights, electrical parts, and accessories from Prakash Electronics and Electricals in Chitarpur.",
     keywords: "Electronics shop in Chitarpur, Prakash shop, Prakash Electronics, electronics products Chitarpur, electrical products, home appliances",
@@ -753,12 +760,7 @@ const ROUTE_SHARE_META = [
     ampPath: "/amp/products",
   },
   {
-    match: (pathname) => (
-      pathname === "/wiring-parts"
-      || pathname === "/projects-parts"
-      || pathname.startsWith("/wiring-parts/")
-      || pathname.startsWith("/projects-parts/")
-    ),
+    match: (pathname) => pathname === "/wiring-parts",
     title: "Wiring Accessories in Chitarpur | Prakash Electronics",
     description: "Buy wiring accessories, switches, sockets, wires, MCBs, and electrical fittings by category and brand from Prakash Electronics in Chitarpur.",
     keywords: "wiring accessories Chitarpur, Prakash Electronics, Prakash shop, switches, sockets, wires, MCB, electrical fittings",
@@ -884,33 +886,6 @@ function getRouteShareMeta(pathname = "") {
   return ROUTE_SHARE_META.find((item) => item.match(clean)) || null;
 }
 
-function compactMetaText(value, fallback, maxLength) {
-  const text = String(value || fallback || "").replace(/\s+/g, " ").trim();
-  return text.length > maxLength ? `${text.slice(0, maxLength - 1).trim()}…` : text;
-}
-
-function getServiceRouteShareMeta(req, site = {}) {
-  if (req.path !== "/learn-more") return null;
-  const serviceSlug = String(req.query.service || "").trim();
-  if (!serviceSlug) return null;
-  const service = (site.products || []).find((item) => String(item?.slug || "") === serviceSlug);
-  if (!service) return null;
-  const serviceName = compactMetaText(service.title, "Electronics Repair Service", 80);
-  const description = compactMetaText(
-    service.shortDescription || service.description || service.detail?.overview,
-    `Explore ${serviceName} from Prakash Electronics in Chitarpur and book trusted repair support.`,
-    160,
-  );
-  return {
-    title: `${serviceName} in Chitarpur | Prakash Electronics`,
-    description,
-    keywords: [serviceName, "electronics repair Chitarpur", "Prakash Electronics"].join(", "),
-    ogImage: service.imageUrl || "/og-image.jpg",
-    ogImageAlt: serviceName,
-    canonicalPath: `/learn-more?service=${encodeURIComponent(serviceSlug)}`,
-  };
-}
-
 function injectRouteMetadata(html, routeMeta, origin, options = {}) {
   if (!routeMeta) return html;
 
@@ -922,12 +897,14 @@ function injectRouteMetadata(html, routeMeta, origin, options = {}) {
   const robots = routeMeta.robots || "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1";
 
   let output = replaceTitle(html, title);
-  output = replaceTag(output, /<link rel="canonical" href="[^"]*"\s*\/?>/i, `<link rel="canonical" href="${escapeAttribute(url)}" />`);
+  output = replaceHeadLinksByRel(output, /\brel=["']canonical["']/i, [
+    `<link rel="canonical" href="${escapeAttribute(url)}"${options.detailPage ? " data-server-detail-seo" : ""} />`,
+  ]);
   output = replaceTag(output, /<meta\s+name="description"\s+content="[^"]*"\s*\/?>/i, `<meta name="description" content="${escapeAttribute(description)}" />`);
   output = replaceTag(output, /<meta\s+name="keywords"\s+content="[^"]*"\s*\/?>/i, `<meta name="keywords" content="${escapeAttribute(routeMeta.keywords || "Prakash Electronics")}" />`);
   output = replaceTag(output, /<meta\s+name="robots"\s+content="[^"]*"\s*\/?>/i, `<meta name="robots" content="${escapeAttribute(robots)}" />`);
   output = replaceTag(output, /<meta\s+name="googlebot"\s+content="[^"]*"\s*\/?>/i, `<meta name="googlebot" content="${escapeAttribute(robots)}" />`);
-  output = replaceTag(output, /<meta property="og:type" content="[^"]*"\s*\/?>/i, '<meta property="og:type" content="website" />');
+  output = replaceTag(output, /<meta property="og:type" content="[^"]*"\s*\/?>/i, `<meta property="og:type" content="${escapeAttribute(routeMeta.ogType || "website")}" />`);
   output = replaceTag(output, /<meta property="og:title" content="[^"]*"\s*\/?>/i, `<meta property="og:title" content="${escapeAttribute(title)}" />`);
   output = replaceTag(output, /<meta property="og:description" content="[^"]*"\s*\/?>/i, `<meta property="og:description" content="${escapeAttribute(description)}" />`);
   output = replaceTag(output, /<meta property="og:url" content="[^"]*"\s*\/?>/i, `<meta property="og:url" content="${escapeAttribute(url)}" />`);
@@ -957,8 +934,8 @@ function injectProductMetadata(html, productMeta) {
   const url = productMeta.url;
   const imageAlt = productMeta.imageAlt || productMeta.title;
   const imageType = !image.includes("f_jpg") && /\.png(?:$|\?)/i.test(image) ? "image/png" : "image/jpeg";
-  const bestPublicOffer = (productMeta.publicOffers || []).find((offer) => offer?.visibility === "public" && Number.isFinite(Number(offer.finalPrice)));
-  const effectivePrice = bestPublicOffer ? Number(bestPublicOffer.finalPrice) : productMeta.price;
+  const effectivePrice = productMeta.price;
+  const catalog = productCatalog(productMeta);
   const productJsonLd = JSON.stringify({
     "@context": "https://schema.org",
     "@graph": [
@@ -983,38 +960,17 @@ function injectProductMetadata(html, productMeta) {
             availability: productMeta.availability,
             itemCondition: `https://schema.org/${productMeta.condition === "used" ? "UsedCondition" : productMeta.condition === "refurbished" ? "RefurbishedCondition" : "NewCondition"}`,
             seller: { "@type": "Organization", name: "Prakash Electronics" },
-            ...(bestPublicOffer ? {
-              name: bestPublicOffer.title,
-              description: bestPublicOffer.description || undefined,
-              identifier: bestPublicOffer.code,
-              validFrom: bestPublicOffer.startsAt || undefined,
-              priceValidUntil: bestPublicOffer.endsAt ? String(bestPublicOffer.endsAt).slice(0, 10) : undefined,
-              image: bestPublicOffer.bannerImageUrl || undefined,
-              priceSpecification: {
-                "@type": "UnitPriceSpecification",
-                price: String(effectivePrice),
-                priceCurrency: "INR",
-                name: bestPublicOffer.title,
-                validFrom: bestPublicOffer.startsAt || undefined,
-                validThrough: bestPublicOffer.endsAt || undefined,
-              },
-            } : {}),
           },
         }),
       },
-      {
-        "@type": "BreadcrumbList",
-        itemListElement: [
-          { "@type": "ListItem", position: 1, name: "Home", item: `${new URL(url).origin}/` },
-          { "@type": "ListItem", position: 2, name: productMeta.category || "Products", item: `${new URL(url).origin}/products` },
-          { "@type": "ListItem", position: 3, name: productMeta.name || productMeta.title, item: url },
-        ],
-      },
+      breadcrumbData(new URL(url).origin, productMeta.name || productMeta.title, url, catalog),
     ],
   }).replace(/</g, "\\u003c");
 
   let output = replaceTitle(html, title);
-  output = replaceTag(output, /<link rel="canonical" href="[^"]*"\s*\/?>/i, `<link rel="canonical" href="${escapeAttribute(url)}" />`);
+  output = replaceHeadLinksByRel(output, /\brel=["']canonical["']/i, [
+    `<link rel="canonical" href="${escapeAttribute(url)}" data-server-detail-seo />`,
+  ]);
   output = replaceTag(output, /<meta\s+name="description"\s+content="[^"]*"\s*\/?>/i, `<meta name="description" content="${escapeAttribute(description)}" />`);
   output = replaceTag(output, /<meta\s+name="keywords"\s+content="[^"]*"\s*\/?>/i, `<meta name="keywords" content="${escapeAttribute([productMeta.title, productMeta.category, ...productMeta.tags, "Prakash Electronics", "Prakash shop", "Electronics shop in Chitarpur", "electronics shop Chitarpur"].filter(Boolean).join(", "))}" />`);
   output = replaceTag(output, /<meta\s+name="robots"\s+content="[^"]*"\s*\/?>/i, '<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />');
@@ -1038,7 +994,6 @@ function injectProductMetadata(html, productMeta) {
     output = replaceTag(output, /<meta property="product:price:amount" content="[^"]*"\s*\/?>/i, `<meta property="product:price:amount" content="${escapeAttribute(effectivePrice)}" />`);
     output = replaceTag(output, /<meta property="product:price:currency" content="[^"]*"\s*\/?>/i, '<meta property="product:price:currency" content="INR" />');
   }
-  output = injectAmpHtmlLink(output, `${new URL(url).origin}/amp/product/${encodeURIComponent(productMeta.identifier)}`);
   return replaceTag(
     output,
     /<script type="application\/ld\+json" data-product-share>[\s\S]*?<\/script>/i,
@@ -1087,10 +1042,15 @@ function injectGalleryStructuredData(html, site, origin) {
   });
 }
 
-function injectHomeImageStructuredData(html, site, origin) {
+function promotionImages(promotions, origin) {
+  return promotions.map(({ imageUrl, alt, description }) => toSitemapImageEntry(imageUrl, alt, description, origin)).filter(Boolean);
+}
+
+function injectHomeImageStructuredData(html, site, origin, promotions) {
   const images = dedupeSitemapImages([
     ...currentShopHighlightSitemapImages(site, origin),
     ...currentOfferSitemapImages(site, origin),
+    ...promotionImages(promotions.filter((item) => item.kind === "banner"), origin),
     ...currentAboutSitemapImages(site, origin),
   ]);
   return injectImageCollectionStructuredData(html, {
@@ -1113,8 +1073,13 @@ function injectAboutImageStructuredData(html, site, origin) {
 }
 
 function productDetailIdentifier(reqPath = "") {
-  const match = String(reqPath || "").match(/^\/(?:product|product-detail)\/([^/?#]+)/i);
-  return match ? decodeURIComponent(match[1]) : "";
+  const match = String(reqPath || "").match(/^\/(?:product|product-detail)\/([^/?#]+)\/?$/);
+  if (!match) return "";
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return "";
+  }
 }
 
 app.use(express.static(clientBuildPath, {
@@ -1159,46 +1124,79 @@ app.get("*", async (req, res, next) => {
     if (!clientIndexCache || env.nodeEnv !== "production") {
       clientIndexCache = await fs.readFile(clientIndexPath, "utf8");
     }
+    const pathname = req.path.replace(/\/+$/, "") || "/";
     const identifier = productDetailIdentifier(req.path);
     const origin = CANONICAL_ORIGIN;
-    const staticRouteMeta = getRouteShareMeta(req.path);
-    const needsServiceMetadata = req.path === "/learn-more" && Boolean(String(req.query.service || "").trim());
+    const staticRouteMeta = getRouteShareMeta(pathname);
+    const needsPromotion = /^\/(?:highlights|updates)\/[a-f0-9]{24}$/.test(pathname);
+    const needsContact = pathname === "/contact" || pathname === "/booking";
+    const needsServiceMetadata = pathname === "/learn-more";
+    const serviceSlug = typeof req.query.service === "string" ? req.query.service.trim() : "";
+    const hasServiceQuery = Boolean(serviceSlug || Array.isArray(req.query.service));
     const needsGalleryMetadata = req.path === "/gallery";
     const needsHomeImageMetadata = req.path === "/";
     const needsAboutImageMetadata = req.path === "/about";
+    const catalogSource = pathname === "/products" ? "shop-product" : pathname === "/wiring-parts" ? "project-part" : "";
     const needsFullSitePayload = needsServiceMetadata
       || needsGalleryMetadata
       || needsHomeImageMetadata
-      || needsAboutImageMetadata;
-    const [html, site, productMeta] = await Promise.all([
-      Promise.resolve(clientIndexCache),
-      (needsFullSitePayload ? getSitePayload() : getHtmlShellSiteMeta()).catch(() => ({ webSettings: {} })),
-      identifier ? findProductForMetadata(identifier, origin).catch((error) => {
-        logger.warn("product.metadata_lookup_failed", { identifier, error: error.message });
-        return null;
-      }) : Promise.resolve(null),
+      || needsAboutImageMetadata
+      || needsPromotion
+      || needsContact;
+    const variant = req.query.v || req.query.variant;
+    const [site, productResult, catalogProducts] = await Promise.all([
+      (needsFullSitePayload ? getSitePayload({ fresh: needsPromotion }) : getHtmlShellSiteMeta())
+        .catch(() => ({ webSettings: {}, serviceCatalogueUnavailable: true })),
+      identifier && isConnected()
+        ? findProductForMetadata(identifier, origin, {
+          variantId: typeof variant === "string" ? variant : "",
+          includePublicOffers: false,
+        }).then((data) => ({ data })).catch((error) => {
+          logger.warn("product.metadata_lookup_failed", { identifier, error: error.message });
+          return { unavailable: true };
+        })
+        : { unavailable: Boolean(identifier) },
+      catalogSource ? listAmpProducts(catalogSource, origin).catch(() => []) : [],
     ]);
-    if (identifier && !productMeta) {
-      res.set("Cache-Control", "no-store");
-      return res.redirect(302, "/products");
+    let promotionLookupFailed = false;
+    const promotions = needsHomeImageMetadata || needsPromotion
+      ? await publishedPromotions(site, { origin, path: needsPromotion ? pathname : undefined }).catch((error) => {
+        logger.warn("promotions.lookup_failed", { error: error.message });
+        promotionLookupFailed = true;
+        return [];
+      }) : [];
+    const promotion = needsPromotion ? promotions[0] : null;
+    const productMeta = productResult.data;
+    if (productMeta) {
+      const canonicalPath = new URL(productMeta.url).pathname;
+      if (req.path !== canonicalPath) {
+        const search = new URL(req.originalUrl, origin).search;
+        return res.redirect(301, `${canonicalPath}${search}`);
+      }
     }
-    const serviceRouteMeta = getServiceRouteShareMeta(req, site);
-    const routeMeta = serviceRouteMeta || staticRouteMeta;
-    const isMissingPage = !routeMeta && !productMeta;
-    const responseRouteMeta = isMissingPage
+    const services = publishedServices(site);
+    const service = needsServiceMetadata && serviceSlug ? services.find((item) => item.slug === serviceSlug) : null;
+    const serviceRouteMeta = service ? serviceMetadata(service, origin) : null;
+    const serviceMissing = needsServiceMetadata && hasServiceQuery && !service;
+    const unavailable = productResult.unavailable || (serviceMissing && serviceSlug && site.serviceCatalogueUnavailable)
+      || (needsPromotion && !promotion && (promotionLookupFailed || site.serviceCatalogueUnavailable));
+    const missing = !unavailable && (serviceMissing || (!staticRouteMeta && !productMeta && !promotion));
+    const responseRouteMeta = unavailable || missing
       ? {
-          title: "Page not found | Prakash Electronics",
-          description: "The requested Prakash Electronics page could not be found.",
-          keywords: "Prakash Electronics",
-          ogImage: "/og-image.jpg",
-          canonicalPath: req.path,
-          robots: "noindex, nofollow",
+        title: unavailable ? "Temporarily unavailable | Prakash Electronics" : "Page not found | Prakash Electronics",
+        description: unavailable ? "The catalogue is temporarily unavailable. Please try again shortly." : "The requested Prakash Electronics page could not be found.",
+        ogImage: "/og-image.jpg",
+        canonicalPath: needsServiceMetadata && serviceSlug ? servicePath(serviceSlug) : pathname,
+        robots: missing ? "noindex, nofollow" : undefined,
         }
-      : routeMeta;
-    res.set("Cache-Control", "no-cache");
+      : serviceRouteMeta || (promotion ? promotionMetadata(promotion)
+        : needsServiceMetadata ? { ...staticRouteMeta, robots: "noindex, follow" } : staticRouteMeta);
+    res.set("Cache-Control", unavailable || missing ? "no-store" : "no-cache");
+    if (unavailable) res.set("Retry-After", "60");
     const useGlobalOgImage = req.path === "/" && Boolean(site.webSettings?.ogImage?.url);
-    let htmlWithSettings = injectWebSettings(html, {
+    let htmlWithSettings = injectWebSettings(clientIndexCache, {
       ...site,
+      ...(needsHomeImageMetadata && { heroSlider: promotionSlides(site.heroSlider, promotions) }),
       webSettings: {
         ...(site.webSettings || {}),
         ogImage: site.webSettings?.ogImage?.url
@@ -1214,13 +1212,37 @@ app.get("*", async (req, res, next) => {
     // retain the dedicated image defined by their route or product metadata.
     htmlWithSettings = injectRouteMetadata(htmlWithSettings, responseRouteMeta, origin, {
       preserveOgImage: useGlobalOgImage,
+      detailPage: needsServiceMetadata || needsPromotion || Boolean(identifier) || missing || unavailable,
     });
     if (needsGalleryMetadata) htmlWithSettings = injectGalleryStructuredData(htmlWithSettings, site, origin);
-    if (needsHomeImageMetadata) htmlWithSettings = injectHomeImageStructuredData(htmlWithSettings, site, origin);
+    if (needsHomeImageMetadata) htmlWithSettings = injectHomeImageStructuredData(htmlWithSettings, site, origin, promotions);
     if (needsAboutImageMetadata) htmlWithSettings = injectAboutImageStructuredData(htmlWithSettings, site, origin);
-    res.status(isMissingPage ? 404 : 200).type("html").send(injectProductMetadata(htmlWithSettings, productMeta));
-  } catch (_error) {
-    next();
+    if (unavailable || missing) {
+      const catalog = needsServiceMetadata ? { path: "/#services", name: "Browse services" }
+        : identifier ? { path: "/products", name: "Browse products" }
+          : { path: "/", name: "Back to home" };
+      htmlWithSettings = renderUnavailable(htmlWithSettings, responseRouteMeta.title.split(" | ")[0], responseRouteMeta.description, catalog);
+    } else if (productMeta) {
+      htmlWithSettings = renderProductDetails(injectProductMetadata(htmlWithSettings, productMeta), productMeta, origin);
+    } else if (service) {
+      htmlWithSettings = renderServiceDetails(htmlWithSettings, service, serviceRouteMeta, origin);
+    } else if (promotion) {
+      htmlWithSettings = renderPromotion(htmlWithSettings, promotion, origin);
+    } else if (needsHomeImageMetadata || needsServiceMetadata) {
+      htmlWithSettings = renderServiceDirectory(htmlWithSettings, services, origin, {
+        home: needsHomeImageMetadata,
+        promotions,
+        featuredProducts: (site.heroSlider || []).filter((slide) => slide.source === "product" && slide.link),
+      });
+    } else if (catalogSource) {
+      htmlWithSettings = renderProductDirectory(htmlWithSettings, catalogProducts, responseRouteMeta, catalogSource);
+    } else if (staticRouteMeta && !staticRouteMeta.robots) {
+      htmlWithSettings = renderPublicPage(htmlWithSettings, staticRouteMeta, site, origin);
+    }
+    res.status(unavailable ? 503 : missing ? 404 : 200).type("html").send(htmlWithSettings);
+  } catch (error) {
+    if (error.code === "ENOENT") return next();
+    next(error);
   }
 });
 

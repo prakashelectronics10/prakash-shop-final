@@ -27,8 +27,11 @@ exports.listAutoSliderBanners = asyncHandler(async (_req, res) => {
 
 exports.createAutoSliderBanner = asyncHandler(async (req, res) => {
   const banner = await AutoSliderBanner.create(req.body);
-  await normalizeOrders(banner);
-  clearSitePayloadCache();
+  try {
+    await normalizeOrders(banner);
+  } finally {
+    clearSitePayloadCache();
+  }
   res.status(201).json({ success: true, data: banner });
 });
 
@@ -36,17 +39,21 @@ exports.updateAutoSliderBanner = asyncHandler(async (req, res) => {
   const previous = await AutoSliderBanner.findById(req.params.id);
   if (!previous) throw new AppError("Banner not found", 404);
   const banner = await AutoSliderBanner.findByIdAndUpdate(req.params.id, req.body, { new: true, runValidators: true });
-  await normalizeOrders(banner);
+  if (!banner) throw new AppError("Banner not found", 404);
+  try {
+    await normalizeOrders(banner);
+  } finally {
+    clearSitePayloadCache();
+  }
   const nextIds = new Set(imageIds(banner));
   await deleteImagesStrict(imageIds(previous).filter((id) => !nextIds.has(id)));
-  clearSitePayloadCache();
   res.json({ success: true, data: banner });
 });
 
 exports.deleteAutoSliderBanner = asyncHandler(async (req, res) => {
   const banner = await AutoSliderBanner.findByIdAndDelete(req.params.id);
   if (!banner) throw new AppError("Banner not found", 404);
-  await deleteImagesStrict(imageIds(banner));
   clearSitePayloadCache();
+  await deleteImagesStrict(imageIds(banner));
   res.json({ success: true });
 });

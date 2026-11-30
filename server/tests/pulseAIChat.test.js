@@ -1,6 +1,9 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const env = require("../config/env");
+const ShopProduct = require("../models/ShopProduct");
+const ProjectPart = require("../models/ProjectPart");
+const Coupon = require("../models/Coupon");
 const { chatWithScienceAI } = require("../controllers/scienceAIController");
 
 function runChat(body) {
@@ -104,4 +107,36 @@ test("returns verified chips for multiline metadata and links embedded in the re
     conversationHistory: [{ role: "user", text: "How do I book a repair?" }],
   })).at(-1).payload.data;
   assert.deepEqual(third.linkCards.map(({ url }) => url), ["/booking"]);
+});
+
+test("returns chips for live product details, even when a named product is out of stock", async (t) => {
+  const originalKey = env.geminiApiKey;
+  const originalDb = ShopProduct.db;
+  env.geminiApiKey = "test-key";
+  ShopProduct.db = { readyState: 1 };
+  t.after(() => { env.geminiApiKey = originalKey; ShopProduct.db = originalDb; });
+  const catalog = {
+    _id: "fixture-speaker", slug: "mini-pocket-speaker", name: "Mini Pocket Speaker",
+    sku: "MZ-S1", price: 297, quantity: 0, availability: "Out of Stock", imageUrl: "/mini-pocket-speaker.webp",
+  };
+  const query = (entries) => ({ sort() { return this; }, limit() { return this; }, lean: async () => entries });
+  t.mock.method(ShopProduct, "find", () => query([catalog]));
+  t.mock.method(ProjectPart, "find", () => query([]));
+  t.mock.method(Coupon, "find", () => query([]));
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    candidates: [{ content: { parts: [{ text: [
+      "The Mini Pocket Speaker is out of stock.",
+      'WEBSITE_LINKS: [{"title":"Fake","url":"/product/unknown"},{"title":"Off-site","url":"https://example.com/product/mini-pocket-speaker"},{"title":"Open","url":"/product/mini-pocket-speaker"}]',
+    ].join("\n") }] } }],
+  }));
+
+  const first = (await runChat({ message: "Can you tell me more about it?" })).at(-1).payload.data;
+  assert.deepEqual(first.linkCards.map(({ kind, title, url, imageUrl }) => [kind, title, url, imageUrl]), [
+    ["product", catalog.name, "/product/mini-pocket-speaker", catalog.imageUrl],
+  ]);
+  assert.deepEqual(first.suggestions, []);
+
+  env.geminiApiKey = "";
+  const local = (await runChat({ message: "Link bhejo", conversationHistory: [{ role: "user", text: "What about MZ-S1?" }] })).at(-1).payload.data;
+  assert.equal(local.linkCards[0].url, "/product/mini-pocket-speaker");
 });

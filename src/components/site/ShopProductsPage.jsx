@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import toast from "react-hot-toast";
 import { ArrowLeft, ArrowUpRight, BadgePercent, Ban, Check, Expand, Filter, PackageSearch, ShoppingBag, ShoppingCart, Tag, X } from "lucide-react";
 import { apiRequest } from "../../api/client";
+import couponImage from "../../assets/product-coupon.webp";
 import { requestCatalogResults } from "../../api/catalogSearch";
 import { isWiringAccessoriesCategory, cartStockMessage, getCartStockLimit, useCart, useCartActions, useCartQuantity } from "../../context/CartContext";
 import { Navbar } from "./Navbar";
@@ -12,6 +13,7 @@ import { OptimizedImage } from "./OptimizedImage";
 import { ProductShareButton } from "./ProductShareButton";
 import { ProductPriceDisplay } from "./ProductPriceDisplay";
 import { ProductRatingBadge } from "./ProductRatingBadge";
+import { ProductTagStrip } from "./ProductTagStrip";
 import { ProductVariantSelector } from "./ProductVariantSelector";
 import { CatalogInfiniteLoader } from "./CatalogInfiniteLoader";
 import { CatalogSearchField, CatalogSearchStatus } from "./CatalogSearchField";
@@ -22,12 +24,7 @@ import { SuccessCelebrationOverlay } from "./BookingSuccessOverlay";
 import { CatalogGridSkeleton, EmptyProductsState, ProductDetailSkeleton } from "./StateLottie";
 import { applyProductPageMeta, getProductSharePath } from "../../utils/productShare";
 import { trackProductPageView } from "../../utils/productViews";
-import {
-  formatTagQuery,
-  getTagSearchHref,
-  normalizeTag,
-  readSearchQueryFromLocation,
-} from "../../utils/productSearch";
+import { readSearchQueryFromLocation } from "../../utils/productSearch";
 import { formatINR, resolveProductPricing } from "../../utils/productPricing";
 import { notifyCartResult } from "../../utils/cartToast";
 import { getAppliedCouponCode, setAppliedCouponCode } from "../../utils/coupons";
@@ -112,24 +109,15 @@ const ProductCard = memo(function ProductCard({ product, onAddToCart, eager = fa
       <div className="part-card-foot cart-card-foot">
         <ProductPriceDisplay product={product} size="card" />
         <div className="product-card-actions">
-          <a href={detailUrl}>.</a>
           {requiresVariantChoice ? (
             <a
               className="cart-icon-button"
               href={detailUrl}
               aria-label={`Choose options for ${product.name}`}
-              title="Choose options"
-              style={{
-                color: buttonTextColor,
-                opacity: 1,
-                WebkitTextFillColor: buttonTextColor,
-                textDecoration: "none",
-              }}
+              title="Choose options and add to cart"
             >
               <ShoppingCart size={17} />
-              <span style={{ color: buttonTextColor, opacity: 1, WebkitTextFillColor: buttonTextColor }}>
-                Choose options
-              </span>
+              <span>Choose options</span>
             </a>
           ) : (
             <button
@@ -213,47 +201,42 @@ function ProductGallery({ product, featuredImageUrl = "" }) {
   const [activeIndex, setActiveIndex] = useState(0);
   const [lightboxIndex, setLightboxIndex] = useState(null);
   const viewportRef = useRef(null);
+  const thumbnailsRef = useRef(null);
   const thumbnailRefs = useRef([]);
   const activeIndexRef = useRef(0);
   const scrollFrameRef = useRef(0);
   const scrollSettleTimerRef = useRef(0);
   const pointerStartRef = useRef(null);
   const suppressOpenRef = useRef(false);
-  const previousFeaturedRef = useRef(featuredImageUrl);
-  const active = items[activeIndex];
+  const active = items[activeIndex] || items[0];
 
   useEffect(() => {
-    activeIndexRef.current = activeIndex;
-    thumbnailRefs.current[activeIndex]?.scrollIntoView({
-      behavior: "smooth",
-      block: "nearest",
-      inline: "center",
-    });
+    const rail = thumbnailsRef.current;
+    const thumbnail = thumbnailRefs.current[activeIndex];
+    if (!rail || !thumbnail) return;
+
+    const railBox = rail.getBoundingClientRect();
+    const buttonBox = thumbnail.getBoundingClientRect();
+    if (buttonBox.left < railBox.left + 4 || buttonBox.right > railBox.right - 4) {
+      const offset = (buttonBox.left + buttonBox.right - railBox.left - railBox.right) / 2;
+      rail.scrollTo({ left: rail.scrollLeft + offset });
+    }
   }, [activeIndex]);
 
-  useEffect(() => {
-    const featuredChanged = featuredImageUrl !== previousFeaturedRef.current;
-    previousFeaturedRef.current = featuredImageUrl;
-    setActiveIndex(0);
-    activeIndexRef.current = 0;
-    viewportRef.current?.scrollTo({
-      left: 0,
-      behavior: featuredChanged ? "smooth" : "auto",
-    });
-  }, [product?._id, product?.slug, featuredImageUrl]);
+  const showImage = useCallback((nextIndex) => {
+    const safeIndex = Math.max(0, Math.min(items.length - 1, nextIndex));
+    activeIndexRef.current = safeIndex;
+    setActiveIndex(safeIndex);
+    const viewport = viewportRef.current;
+    if (viewport) viewport.scrollTo({ left: safeIndex * viewport.getBoundingClientRect().width, behavior: "instant" });
+  }, [items.length]);
+
+  useEffect(() => { showImage(0); }, [product?._id, product?.slug, featuredImageUrl, showImage]);
 
   useEffect(() => () => {
     window.cancelAnimationFrame(scrollFrameRef.current);
     window.clearTimeout(scrollSettleTimerRef.current);
   }, []);
-
-  const showImage = useCallback((nextIndex, behavior = "smooth") => {
-    const safeIndex = Math.max(0, Math.min(items.length - 1, nextIndex));
-    setActiveIndex(safeIndex);
-    activeIndexRef.current = safeIndex;
-    const viewport = viewportRef.current;
-    if (viewport) viewport.scrollTo({ left: safeIndex * viewport.clientWidth, behavior });
-  }, [items.length]);
 
   const syncActiveImage = () => {
     suppressOpenRef.current = true;
@@ -264,8 +247,9 @@ function ProductGallery({ product, featuredImageUrl = "" }) {
     window.cancelAnimationFrame(scrollFrameRef.current);
     scrollFrameRef.current = window.requestAnimationFrame(() => {
       const viewport = viewportRef.current;
-      if (!viewport?.clientWidth) return;
-      const nextIndex = Math.max(0, Math.min(items.length - 1, Math.round(viewport.scrollLeft / viewport.clientWidth)));
+      const width = viewport?.getBoundingClientRect().width;
+      if (!width) return;
+      const nextIndex = Math.max(0, Math.min(items.length - 1, Math.round(viewport.scrollLeft / width)));
       if (nextIndex !== activeIndexRef.current) {
         activeIndexRef.current = nextIndex;
         setActiveIndex(nextIndex);
@@ -334,7 +318,7 @@ function ProductGallery({ product, featuredImageUrl = "" }) {
         </button>
       </div>
       {items.length > 1 && (
-        <div className="product-gallery-thumbnails" aria-label="Product images">
+        <div ref={thumbnailsRef} className="product-gallery-thumbnails" aria-label="Product images">
           {items.map((item, index) => (
             <button
               ref={(node) => { thumbnailRefs.current[index] = node; }}
@@ -350,7 +334,7 @@ function ProductGallery({ product, featuredImageUrl = "" }) {
           ))}
         </div>
       )}
-      <Lightbox items={items} index={lightboxIndex} onClose={() => setLightboxIndex(null)} onIndexChange={(index) => { setLightboxIndex(index); setActiveIndex(index); }} />
+      <Lightbox items={items} index={lightboxIndex} onClose={() => setLightboxIndex(null)} onIndexChange={(index) => { setLightboxIndex(index); showImage(index); }} />
     </div>
   );
 }
@@ -382,19 +366,24 @@ function ProductInformation({ product }) {
     ["Delivery estimate", product.shipping?.deliveryEstimate],
     ["Delivery charges", product.shipping?.chargeNote],
   ].filter(([, value]) => value);
-  const specifications = Array.isArray(product.specifications)
-    ? product.specifications.filter((item) => item?.value != null && item.value !== "")
-    : [];
-  if (!merchantFacts.length && !shippingFacts.length && !specifications.length) return null;
+  const specifications = Array.isArray(product.specifications) ? product.specifications.filter(Boolean) : [];
+  const specificationFacts = specifications.filter(({ value }) => value != null && value !== "");
+  const specificationNotes = specifications.filter(({ label, value }) => label && (value == null || value === ""));
+  if (!merchantFacts.length && !shippingFacts.length && !specificationFacts.length && !specificationNotes.length) return null;
   return (
     <section className="product-information-panel" aria-labelledby="product-information-title">
       <h2 id="product-information-title">Complete information</h2>
-      {specifications.length > 0 && (
+      {specificationFacts.length > 0 && (
         <dl className="product-information-grid">
-          {specifications.map((item) => (
+          {specificationFacts.map((item) => (
             <DetailFact key={`${item.label}-${item.value}`} label={item.label || "Specification"} value={item.value} />
           ))}
         </dl>
+      )}
+      {specificationNotes.length > 0 && (
+        <ul className="product-information-notes">
+          {specificationNotes.map(({ label }, index) => <li key={`${label}-${index}`}>{label}</li>)}
+        </ul>
       )}
       {merchantFacts.length > 0 && (
         <div className="product-information-group">
@@ -451,7 +440,7 @@ function ProductCouponOffers({ offers, appliedCoupon, onApply, privateCode, onPr
   return (
     <section className="product-coupon-area" aria-labelledby="product-offers-title">
       <div className="product-coupon-heading">
-        <span><BadgePercent size={24} /></span>
+        <img className="product-coupon-heading-image" src={couponImage} alt="" width={48} height={36} loading="lazy" decoding="async" />
         <div><p>Coupons &amp; offers</p><h2 id="product-offers-title">Save more on this product</h2></div>
       </div>
       {hasOffers && <div className="public-offer-grid">{offers.map((offer) => {
@@ -847,14 +836,18 @@ export function ProductDetailPage() {
         if (!mounted) return;
         setProduct(response.data || null);
         setSource(response.data?.sourceType === "project-part" ? "project-part" : "shop");
-      } catch (_shopError) {
+      } catch (shopError) {
+        if (shopError.status === 404) {
+          if (mounted) setError("This product is no longer available.");
+          return;
+        }
         try {
           const fallback = await apiRequest(`/project-parts/public/parts/${encodeURIComponent(id)}`);
           if (!mounted) return;
           setProduct(fallback.data || null);
           setSource("project-part");
-        } catch (_err) {
-          if (mounted) window.location.replace("/products");
+        } catch (partError) {
+          if (mounted) setError(partError.status === 404 ? "This product is no longer available." : "This product could not load. Please try again shortly.");
         }
       } finally {
         if (mounted) setLoading(false);
@@ -1151,61 +1144,10 @@ export function ProductDetailPage() {
               </div>
               {product.shortDescription && <p className="detail-lead" style={{marginLeft:"6px", fontWeight:"800"}}>{product.shortDescription}</p>}
               <ExpandableDescription text={product.description} />
-              {Array.isArray(product.specifications) && product.specifications.length > 0 && (
-                <div className="part-tags product-detail-spec-tags">
-                  {product.specifications.map((item) => (
-                    <div key={`${item.label}-${item.value}`}>
-                      <span>{item.label}</span>
-                      <strong>{item.value}</strong>
-                    </div>
-                  ))}
-                </div>
-              )}
-              {Array.isArray(product.tags) && product.tags.length > 0 && (
-                <div
-                  className="detail-tags"
-                  style={{
-                    display: "flex",
-                    flexWrap: "wrap",
-                    gap: "8px",
-                    margin: "10px 0 0 0",
-                  }}
-                >
-                  {product.tags.map((tag) => {
-                    const catalog = source === "project-part" || product.sourceType === "project-part"
-                      ? "wiring-parts"
-                      : "products";
-                    const href = getTagSearchHref(tag, { catalog });
-                    const label = formatTagQuery(tag) || `#${normalizeTag(tag)}`;
-                    return (
-                      <a
-                        key={tag}
-                        href={href}
-                        className="detail-tag-link"
-                        aria-label={`Search products with tag ${label}`}
-                        style={{
-                          background: "linear-gradient(95deg,#fde066 60%,#ffd09c 100%)",
-                          color: "#473c0c",
-                          borderRadius: "16px",
-                          fontSize: "0.92em",
-                          fontWeight: "500",
-                          padding: "3px 12px",
-                          margin: 0,
-                          letterSpacing: "0.4px",
-                          border: "1px solid #fbe08d",
-                          userSelect: "none",
-                          cursor: "pointer",
-                          textDecoration: "none",
-                          display: "inline-flex",
-                          alignItems: "center",
-                        }}
-                      >
-                        {label}
-                      </a>
-                    );
-                  })}
-                </div>
-              )}
+              <ProductTagStrip
+                tags={product.tags}
+                catalog={source === "project-part" || product.sourceType === "project-part" ? "wiring-parts" : "products"}
+              />
 
               <ProductVariantSelector
                 product={product}

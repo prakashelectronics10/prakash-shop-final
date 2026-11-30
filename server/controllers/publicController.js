@@ -8,6 +8,7 @@ const mongoose = require("mongoose");
 const { uploadBuffer } = require("../services/cloudinaryService");
 const { availableStockQuantity } = require("../utils/inventory");
 const { getSitePayload, incrementFormSubmission } = require("../services/siteService");
+const { currentOffers, promotionSlides, publishedPromotions } = require("../services/promotionService");
 const { enqueueBookingNotification, getAdminNotificationRecipients } = require("../services/bookingNotificationService");
 const { enqueueEmail, isEmailConfigured } = require("../services/email");
 const { renderContactAdminEmail } = require("../services/email/templates/contactTemplate");
@@ -114,6 +115,24 @@ function summarizeProducts(products) {
   };
 }
 
+async function resolveBookingService(rawSlug) {
+  if (rawSlug == null || rawSlug === "") return undefined;
+  if (typeof rawSlug !== "string" || !rawSlug.trim() || rawSlug.length > 500) {
+    throw new AppError("Invalid selected service", 400);
+  }
+
+  const slug = rawSlug.trim();
+  const { products } = await getSitePayload();
+  const service = products.find((product) => product.slug === slug && product.isActive !== false);
+  if (!service?.title) throw new AppError("This service is no longer available. Choose another service.", 400);
+
+  return {
+    slug: service.slug,
+    title: service.title,
+    category: service.category?.name || service.categoryName || "",
+  };
+}
+
 function bookingProductSource(item = {}) {
   const type = String(item.sourceType || "").toLowerCase();
   if (type.includes("project")) return "project-part";
@@ -177,8 +196,13 @@ async function validateBookingStock(products) {
 
 const getSite = asyncHandler(async (_req, res) => {
   const data = await getSitePayload();
+  const offers = currentOffers(data);
+  const promotions = await publishedPromotions({ ...data, offers }).catch((error) => {
+    logger.warn("promotions.lookup_failed", { error: error.message });
+    return [];
+  });
   res.set("Cache-Control", "public, no-cache");
-  res.json({ success: true, data });
+  res.json({ success: true, data: { ...data, offers, promotions, heroSlider: promotionSlides(data.heroSlider, promotions) } });
 });
 
 const getProducts = asyncHandler(async (req, res) => {
@@ -325,15 +349,16 @@ const validateBookingAddress = asyncHandler(async (req, res) => {
 });
 
 const createBooking = asyncHandler(async (req, res) => {
-  const bookingProducts = parseBookingProducts(req.body.products || req.body.cartProducts);
-  const productSummary = summarizeProducts(bookingProducts);
-  if (!req.body.repairType && productSummary.repairType) {
-    req.body.repairType = productSummary.repairType;
-  }
-
-  const requiredFields = ["fullName", "customerEmail", "phoneNumber", "whatsappNumber", "address", "pincode", "repairType"];
+  const requiredFields = ["fullName", "customerEmail", "phoneNumber", "whatsappNumber", "address", "pincode"];
   const missing = requiredFields.find((field) => !String(req.body[field] || "").trim());
   if (missing) throw new AppError(`${missing} is required`, 400);
+
+  const bookingProducts = parseBookingProducts(req.body.products || req.body.cartProducts);
+  const service = await resolveBookingService(req.body.serviceSlug);
+  if (service && bookingProducts.length) throw new AppError("Book the selected service separately from products", 400);
+  const productSummary = summarizeProducts(bookingProducts);
+  const repairType = String(req.body.repairType || "").trim() || service?.title || productSummary.repairType || "";
+  if (!repairType) throw new AppError("repairType is required", 400);
   const customerEmail = String(req.body.customerEmail || "").trim().toLowerCase();
   const emailCheck = await validateEmailDeliverability(customerEmail);
   if (!emailCheck.valid) throw new AppError(emailCheck.reason || "Invalid email address", 400);
@@ -353,7 +378,7 @@ const createBooking = asyncHandler(async (req, res) => {
 
   let images = [];
   let singleImage = {};
-  const productImageUrl = String(req.body.productImageUrl || productSummary.productImageUrl || "").trim();
+  const productImageUrl = service ? "" : String(req.body.productImageUrl || productSummary.productImageUrl || "").trim();
 
   // Handle multiple images (new functionality)
   if (req.files && req.files.length > 0) {
@@ -404,16 +429,17 @@ const createBooking = asyncHandler(async (req, res) => {
     address: submittedAddress,
     pincode,
     landmark,
-    repairType: req.body.repairType,
+    repairType,
+    ...(service ? { service } : {}),
     message: req.body.message || "",
-    productId: req.body.productId || productSummary.productId || "",
-    productSlug: req.body.productSlug || productSummary.productSlug || "",
-    productName: req.body.productName || productSummary.productName || "",
-    productCategory: req.body.productCategory || productSummary.productCategory || "",
+    productId: service ? "" : req.body.productId || productSummary.productId || "",
+    productSlug: service ? "" : req.body.productSlug || productSummary.productSlug || "",
+    productName: service ? "" : req.body.productName || productSummary.productName || "",
+    productCategory: service ? "" : req.body.productCategory || productSummary.productCategory || "",
     productImage: productImageUrl,
     productImageUrl,
     products: bookingProducts,
-    bookingSource: req.body.bookingSource || (bookingProducts.length > 1 ? "cart" : productImageUrl ? "product-detail" : "manual"),
+    bookingSource: service ? "service" : req.body.bookingSource || (bookingProducts.length > 1 ? "cart" : productImageUrl ? "product-detail" : "manual"),
     requestedAt: new Date(),
     images: images.length > 0 ? images : [],
     ...singleImage,

@@ -12,7 +12,7 @@ function readSnapTrack(track) {
   const paddingRight = padding(style.scrollPaddingRight);
   const center = (track.clientWidth + paddingLeft - paddingRight) / 2;
   const firstSlide = track.firstElementChild;
-  const centered = firstSlide && (window.getComputedStyle(firstSlide).scrollSnapAlign || "").includes("center");
+  const centered = Boolean(firstSlide && (window.getComputedStyle(firstSlide).scrollSnapAlign || "").includes("center"));
 
   const points = Array.from(track.children, (slide, index) => {
     const box = slide.getBoundingClientRect();
@@ -20,7 +20,7 @@ function readSnapTrack(track) {
     const aligned = centered ? start + box.width / 2 - center : start - paddingLeft;
     return { index, left: Math.min(max, Math.max(0, aligned)) };
   });
-  return { max, points };
+  return { centered, max, points };
 }
 
 function nearestPoint(points, left) {
@@ -72,11 +72,15 @@ export function useSnapTrack({ count, loop = false, activeIndex, onActiveIndexCh
   const settle = useCallback(() => {
     const track = trackRef.current;
     if (!track) return;
-    const { points, max } = geometryRef.current;
+    const { centered, points, max } = geometryRef.current;
     const pending = pendingRef.current;
-    let point = pending && Math.abs(track.scrollLeft - pending.left) <= SNAP_TOLERANCE
-      ? pending : nearestPoint(points, track.scrollLeft);
+    const arrived = pending && Math.abs(track.scrollLeft - pending.left) <= SNAP_TOLERANCE;
     pendingRef.current = null;
+    let point = arrived ? pending : nearestPoint(points, track.scrollLeft);
+    if (pending && centered && !loop && !arrived) {
+      point = pending;
+      track.scrollTo({ left: point.left, behavior: "instant" });
+    }
     if (loop && max > SNAP_TOLERANCE && point && (point.index < count || point.index >= count * 2)) {
       point = points[count + logicalIndex(point.index, count)];
       track.scrollTo({ left: point.left, behavior: "instant" });
@@ -93,7 +97,9 @@ export function useSnapTrack({ count, loop = false, activeIndex, onActiveIndexCh
     const moving = behavior === "smooth" && hasDistance;
     pendingRef.current = moving ? point : null;
     publish(point);
-    if (hasDistance || wasMoving) track.scrollTo({ left: point.left, behavior: hasDistance ? behavior : "instant" });
+    if (hasDistance || wasMoving || (behavior === "smooth" && geometryRef.current.centered)) {
+      track.scrollTo({ left: point.left, behavior: hasDistance ? behavior : "instant" });
+    }
     if (moving) settleRef.current = window.setTimeout(settle, 450);
   }, [publish, settle]);
 
@@ -102,8 +108,9 @@ export function useSnapTrack({ count, loop = false, activeIndex, onActiveIndexCh
     if (!track || count < 2) return;
     const geometry = readSnapTrack(track);
     geometryRef.current = geometry;
-    const { points } = geometry;
-    const left = pendingRef.current?.left ?? track.scrollLeft;
+    const { centered, points } = geometry;
+    const activePoint = centered && !loop ? points[reportedRef.current] : null;
+    const left = pendingRef.current?.left ?? activePoint?.left ?? track.scrollLeft;
     let next = nextSnapPoint(points, left, direction);
     if (!next && loop) {
       const position = nearestPoint(points, left);

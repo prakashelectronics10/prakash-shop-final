@@ -4,6 +4,7 @@ const ProjectPart = require("../models/ProjectPart");
 const { isConnected } = require("../config/db");
 const { resolveProductPricing } = require("../utils/productPricing");
 const { availableStockQuantity } = require("../utils/inventory");
+const { resolveSelectedCombination, resolveVariantPricing, resolveVariantStock, resolveVariantImage, resolveVariantSku } = require("../utils/productVariants");
 const { listPublicCouponsForProduct } = require("./couponService");
 
 const DEFAULT_SITE_NAME = "Prakash Electronics and Electricals";
@@ -44,9 +45,14 @@ function productIdentifier(product = {}) {
   return String(product.slug || product._id || "").trim();
 }
 
-function serializeProductMeta(product, { origin, sourceType }) {
+function productDetailPath(product) {
   const identifier = productIdentifier(product);
-  const url = `${origin}/product/${encodeURIComponent(identifier)}`;
+  return identifier ? `/product/${encodeURIComponent(identifier)}` : "";
+}
+
+function serializeProductMeta(product, { origin, sourceType, variantId }) {
+  const identifier = productIdentifier(product);
+  const url = `${origin}${productDetailPath(product)}`;
   const name = trimText(product.name, DEFAULT_SITE_NAME, 150);
   const title = trimText(product.seoTitle || product.name, DEFAULT_SITE_NAME, 90);
   const description = trimText(
@@ -54,11 +60,13 @@ function serializeProductMeta(product, { origin, sourceType }) {
     `${title} is available at Prakash Electronics.`,
     220,
   );
-  const rawImage = product.imageUrl || product.images?.find((item) => item?.url)?.url || "/og-image.jpg";
+  const variant = resolveSelectedCombination(product, { combinationId: variantId });
+  const rawImage = (variant && resolveVariantImage(product, variant)) || product.imageUrl || product.images?.find((item) => item?.url)?.url || "/og-image.jpg";
   const image = absoluteUrl(cloudinaryOgImage(rawImage), origin);
-  const price = resolveProductPricing(product).price;
-  const pricing = resolveProductPricing(product);
-  const stockQuantity = availableStockQuantity(product, sourceType === "project-part" ? "stock" : "quantity");
+  const pricing = variant ? resolveVariantPricing(product, variant) : resolveProductPricing(product);
+  const { price } = pricing;
+  const stockQuantity = variant ? resolveVariantStock(product, variant)
+    : availableStockQuantity(product, sourceType === "project-part" ? "stock" : "quantity");
   const unavailable = stockQuantity < 1
     || /out of stock|not available/i.test(String(product.availability || ""));
   const images = [rawImage, ...(product.images || []).map((item) => item?.url)]
@@ -81,7 +89,7 @@ function serializeProductMeta(product, { origin, sourceType }) {
     url,
     type: "product",
     sourceType,
-    sku: String(product.sku || product._id || identifier),
+    sku: String((variant && resolveVariantSku(product, variant)) || product.sku || product._id || identifier),
     brand: trimText(product.brand, "", 80),
     gtin: String(product.gtin || "").trim(),
     mpn: String(product.mpn || "").trim(),
@@ -93,7 +101,7 @@ function serializeProductMeta(product, { origin, sourceType }) {
     price: Number.isFinite(price) && price >= 0 ? price : null,
     discountPercent: pricing.discountPercent,
     stockQuantity,
-    availabilityLabel: unavailable ? "Out of Stock" : String(product.availability || "In Stock"),
+    availabilityLabel: unavailable ? "Out of Stock" : variant && stockQuantity <= 3 ? "Low Stock" : String(product.availability || "In Stock"),
     availability: unavailable ? "https://schema.org/OutOfStock" : "https://schema.org/InStock",
     manufacturer: trimText(product.manufacturer, "", 100),
     warranty: trimText(product.warranty, "", 180),
@@ -115,7 +123,7 @@ function serializeProductMeta(product, { origin, sourceType }) {
   };
 }
 
-async function findProductForMetadata(identifier, origin) {
+async function findProductForMetadata(identifier, origin, { variantId, includePublicOffers = true } = {}) {
   const safeIdentifier = String(identifier || "").trim();
   if (!safeIdentifier) return null;
   if (!isConnected()) return null;
@@ -123,26 +131,27 @@ async function findProductForMetadata(identifier, origin) {
   const query = mongoose.Types.ObjectId.isValid(safeIdentifier)
     ? { _id: safeIdentifier, isActive: true }
     : { slug: safeIdentifier, isActive: true };
+  const fields = "name slug shortDescription description seoTitle seoDescription category mrp discountPercent price quantity stock availability imageUrl images tags specifications isActive sku brand gtin mpn manufacturer modelNumber condition warranty shipping hasVariants variantGroups variantCombinations";
 
   const [shopProduct, projectPart] = await Promise.all([
     ShopProduct.findOne(query)
-      .select("name slug shortDescription description seoTitle seoDescription category mrp discountPercent price quantity availability imageUrl images tags specifications isActive sku brand gtin mpn manufacturer modelNumber condition warranty shipping")
+      .select(fields)
       .maxTimeMS(5000)
       .lean(),
     ProjectPart.findOne(query)
-      .select("name slug shortDescription description seoTitle seoDescription category subCategory mrp discountPercent price stock availability imageUrl images tags specifications isActive sku brand gtin mpn manufacturer modelNumber condition warranty shipping")
+      .select(fields)
       .maxTimeMS(5000)
       .lean(),
   ]);
 
   if (shopProduct) {
-    const metadata = serializeProductMeta(shopProduct, { origin, sourceType: "shop-product" });
-    metadata.publicOffers = Number.isFinite(metadata.price)
+    const metadata = serializeProductMeta(shopProduct, { origin, sourceType: "shop-product", variantId });
+    metadata.publicOffers = includePublicOffers && Number.isFinite(metadata.price)
       ? await listPublicCouponsForProduct(shopProduct, metadata.price).catch(() => [])
       : [];
     return metadata;
   }
-  if (projectPart) return serializeProductMeta(projectPart, { origin, sourceType: "project-part" });
+  if (projectPart) return serializeProductMeta(projectPart, { origin, sourceType: "project-part", variantId });
   return null;
 }
 
@@ -150,6 +159,8 @@ module.exports = {
   DEFAULT_DESCRIPTION,
   DEFAULT_SITE_NAME,
   absoluteUrl,
+  cloudinaryOgImage,
   findProductForMetadata,
+  productDetailPath,
   serializeProductMeta,
 };

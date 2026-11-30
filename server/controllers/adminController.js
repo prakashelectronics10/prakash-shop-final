@@ -732,9 +732,9 @@ const updateOffer = asyncHandler(async (req, res) => {
   if (!existing) throw new AppError("Offer not found", 404);
   const offer = await Offer.findByIdAndUpdate(req.params.id, req.body, { new: true, runValidators: true });
   if (!offer) throw new AppError("Offer not found", 404);
+  clearSitePayloadCache();
   const nextIds = new Set(collectPublicIdsFromSources(offer.imagePublicId, offer.imageUrl));
   await deleteCloudinaryImages(collectPublicIdsFromSources(existing.imagePublicId, existing.imageUrl).filter((id) => !nextIds.has(id)));
-  clearSitePayloadCache();
   res.json({ success: true, data: offer });
 });
 
@@ -743,8 +743,8 @@ const deleteOffer = asyncHandler(async (req, res) => {
   if (!offer) throw new AppError("Offer not found", 404);
 
   await offer.deleteOne();
-  await deleteCloudinaryImages(collectPublicIdsFromSources(offer.imagePublicId, offer.imageUrl));
   clearSitePayloadCache();
+  await deleteCloudinaryImages(collectPublicIdsFromSources(offer.imagePublicId, offer.imageUrl));
   res.json({ success: true });
 });
 

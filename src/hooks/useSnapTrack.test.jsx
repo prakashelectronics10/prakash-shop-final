@@ -2,7 +2,7 @@ import { act, useCallback } from "react";
 import { createRoot } from "react-dom/client";
 import { useSnapTrack } from "./useSnapTrack";
 
-function mountTrack({ count = 5, loop = false, initialIndex, width = 650, scrollWidth = 1400 } = {}) {
+function mountTrack({ count = 5, loop = false, centered = false, initialIndex, width = 650, scrollWidth = 1400 } = {}) {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
@@ -29,7 +29,11 @@ function mountTrack({ count = 5, loop = false, initialIndex, width = 650, scroll
       node.scrollTo = scrollTo;
       node.getBoundingClientRect = () => ({ left: 0 });
       [...node.children].forEach((slide, index) => {
-        slide.getBoundingClientRect = () => ({ left: index * 280 - node.scrollLeft, width: 264 });
+        if (centered) slide.style.scrollSnapAlign = "center";
+        slide.getBoundingClientRect = () => ({
+          left: index * 280 - node.scrollLeft + (centered ? (viewportWidth - 264) / 2 : 0),
+          width: 264,
+        });
       });
     }, []);
     return <div ref={ref}>{Array.from({ length: loop ? count * 3 : count }, (_, index) => <div key={index} />)}</div>;
@@ -42,6 +46,7 @@ function mountTrack({ count = 5, loop = false, initialIndex, width = 650, scroll
     scrollTo,
     next: () => nav.go(1),
     previous: () => nav.go(-1),
+    setOffset(left) { track.scrollLeft = left; },
     resize(nextWidth) {
       viewportWidth = nextWidth;
       act(() => window.dispatchEvent(new Event("resize")));
@@ -82,6 +87,36 @@ test("finite tracks disable both directions when every card fits", () => {
     expect(fixture.state.next).toBe(false);
     act(() => { fixture.next(); fixture.previous(); });
     expect(fixture.scrollTo).not.toHaveBeenCalled();
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+test("centered arrows advance one card from the active slide during a scroll", () => {
+  const fixture = mountTrack({ centered: true, initialIndex: 1, width: 397, scrollWidth: 1517 });
+  try {
+    fixture.setOffset(566);
+    act(() => fixture.next());
+    expect(fixture.scrollTo).toHaveBeenLastCalledWith({ left: 560, behavior: "smooth" });
+    expect(fixture.state.index).toBe(2);
+    fixture.finish(560);
+    fixture.setOffset(280);
+    act(() => fixture.previous());
+    expect(fixture.scrollTo).toHaveBeenLastCalledWith({ left: 280, behavior: "instant" });
+    expect(fixture.state.index).toBe(1);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+test("centered tracks settle on the requested card when native scrolling overshoots", () => {
+  const fixture = mountTrack({ centered: true, width: 397, scrollWidth: 1517 });
+  try {
+    act(() => fixture.next());
+    fixture.finish(560);
+    act(() => jest.advanceTimersByTime(450));
+    expect(fixture.scrollTo).toHaveBeenLastCalledWith({ left: 280, behavior: "instant" });
+    expect(fixture.state.index).toBe(1);
   } finally {
     fixture.cleanup();
   }

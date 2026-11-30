@@ -108,7 +108,10 @@ function normalizeLinkCards(cards) {
     try { destination = new URL(url, window.location.origin); } catch (_error) { return safe; }
     const valid = /^https?:\/\//i.test(url)
       || (url.startsWith("/") && !url.startsWith("//") && destination.origin === window.location.origin);
-    if (!valid || /^\/(?:product|product-detail)(?:\/|$)/i.test(destination.pathname) || safe.some((item) => item.url === url)) return safe;
+    const productPath = /^\/(?:product|product-detail)(?:\/|$)/i.test(destination.pathname);
+    const isCatalogLink = card?.kind === "product" && url.startsWith("/product/")
+      && destination.origin === window.location.origin && /^\/product\/[^/]+$/.test(destination.pathname);
+    if (!valid || (productPath && !isCatalogLink) || safe.some((item) => item.url === url)) return safe;
     const type = ["internal", "external"].includes(card?.type)
       ? card.type
       : url.startsWith("/")
@@ -118,6 +121,7 @@ function normalizeLinkCards(cards) {
       id: String(card?.id || `link:${url}`),
       title: String(card?.title || "").trim().slice(0, 120) || "Open link",
       imageUrl: String(card?.imageUrl || "").trim(),
+      kind: isCatalogLink ? "product" : card?.kind === "service" ? "service" : undefined,
       url,
       type,
       openInNewTab: type === "external" && card?.openInNewTab !== false,
@@ -141,27 +145,35 @@ function faviconUrlForLink(link = {}) {
   }
 }
 
-function previewImageForLink(link) {
+function serviceSlugForLink(link) {
+  if (link.type !== "internal") return "";
+  const destination = new URL(link.url, window.location.origin);
+  return /^\/learn-more\/?$/.test(destination.pathname) ? destination.searchParams.get("service") || "" : "";
+}
+
+function previewImageForLink(link, serviceIcons) {
   try {
     const destination = new URL(link.url, window.location.origin);
-    const image = link.imageUrl
-      || (link.type === "internal" && getSiteOgImage(destination.pathname));
+    const serviceSlug = serviceSlugForLink(link);
+    const image = serviceSlug
+      ? link.kind === "service" ? link.imageUrl : serviceIcons?.get(serviceSlug)
+      : link.imageUrl || (link.type === "internal" && getSiteOgImage(destination.pathname));
     if (!image) return "";
-    const url = new URL(image, link.imageUrl ? destination : window.location.origin);
+    const url = new URL(image, destination);
     return /^https?:$/.test(url.protocol) ? url.href : "";
   } catch (_error) {
     return "";
   }
 }
 
-function WebsiteLinkThumbnail({ imageUrl, faviconUrl }) {
+function WebsiteLinkThumbnail({ imageUrl, faviconUrl, isService }) {
   const [failedImages, setFailedImages] = useState([]);
   const source = [imageUrl, faviconUrl].find((url) => url && !failedImages.includes(url));
   return (
     <span className="ai-website-link-thumbnail" aria-hidden="true">
       {source ? (
         <OptimizedImage
-          className={source === imageUrl ? undefined : "is-favicon"}
+          className={source !== imageUrl ? "is-favicon" : isService ? "is-service-icon" : undefined}
           src={source}
           alt=""
           width={36}
@@ -171,7 +183,7 @@ function WebsiteLinkThumbnail({ imageUrl, faviconUrl }) {
           referrerPolicy="no-referrer"
           onError={() => setFailedImages((current) => [...current, source])}
         />
-      ) : <Link2 size={14} />}
+      ) : isService ? <Wrench size={14} /> : <Link2 size={14} />}
     </span>
   );
 }
@@ -407,14 +419,34 @@ function inlineMarkdownParts(text) {
   return parts;
 }
 
+const priceToken = String.raw`(?:₹|Rs\.?|INR)[ \t]*\d+(?:,\d{2,3})*(?:\.\d{1,2})?(?:\/-)?`;
+const codePricePattern = new RegExp(`^${priceToken}$`, "i");
+const inlinePricePattern = new RegExp(`(^|[^\\p{L}\\p{N}_])(${priceToken})(?![\\p{L}\\p{N}_]|[.,]\\d)`, "giu");
+
+function renderInlinePrices(text, key) {
+  const parts = [];
+  let cursor = 0;
+  for (const match of text.matchAll(inlinePricePattern)) {
+    const [, before, price] = match;
+    const start = match.index + before.length;
+    parts.push(text.slice(cursor, start), <span className="ai-md-price" key={`${key}-price-${start}`}>{price}</span>);
+    cursor = start + price.length;
+  }
+  return parts.length ? [...parts, text.slice(cursor)] : text;
+}
+
 function renderInlineMarkdown(text, keyPrefix) {
   return inlineMarkdownParts(text).map((part, index) => {
     const key = `${keyPrefix}-${index}`;
     if (part.type === "strong") return <strong key={key}>{renderInlineMarkdown(part.content, key)}</strong>;
     if (part.type === "em") return <em key={key}>{renderInlineMarkdown(part.content, key)}</em>;
-    if (part.type === "code") return <code key={key}>{part.content}</code>;
+    if (part.type === "code") {
+      return codePricePattern.test(part.content.trim())
+        ? <span className="ai-md-price" key={key}>{part.content}</span>
+        : <code key={key}>{part.content}</code>;
+    }
     if (part.type === "link") return renderMessageLink(part, key);
-    return part.content;
+    return renderInlinePrices(part.content, key);
   });
 }
 
@@ -464,18 +496,18 @@ function FormattedMessage({ text }) {
         const trimmed = line.trim();
         const key = `line-${index}`;
         const heading = trimmed.match(/^(#{1,3})\s+(.+)$/);
-        const bullet = trimmed.match(/^[-*]\s+(.+)$/);
+        const bullet = trimmed.match(/^[-*•]\s+(.+)$/);
         const numbered = trimmed.match(/^(\d+)[.)]\s+(.+)$/);
 
         if (!trimmed) return <div className="ai-md-break" key={key} aria-hidden="true" />;
         if (heading) {
           const level = heading[1].length;
-          return <p className={`ai-md-heading level-${level}`} key={key}>{renderInlineMarkdown(heading[2], key)}</p>;
+          return <p className={`ai-md-heading level-${level}`} role="heading" aria-level={level + 1} key={key}>{renderInlineMarkdown(heading[2], key)}</p>;
         }
         if (bullet) {
           return (
             <div className="ai-md-list-item" key={key}>
-              <span aria-hidden="true">-</span>
+              <span aria-hidden="true">•</span>
               <p>{renderInlineMarkdown(bullet[1], key)}</p>
             </div>
           );
@@ -545,6 +577,7 @@ export function ScienceAIPage() {
   }));
   const [mediaMenuOpen, setMediaMenuOpen] = useState(false);
   const [mediaMenuPosition, setMediaMenuPosition] = useState({ left: -9999, top: -9999 });
+  const [serviceIcons, setServiceIcons] = useState(null);
   const endRef = useRef(null);
   const uploadButtonRef = useRef(null);
   const mediaMenuRef = useRef(null);
@@ -566,6 +599,20 @@ export function ScienceAIPage() {
     () => (hasStarted ? messages.filter((message) => message.text !== welcomeMessage.text) : []),
     [hasStarted, messages],
   );
+  const needsSavedServiceIcons = serviceIcons === null && visibleMessages.some((message) =>
+    message.linkCards?.some((link) => !link.kind && serviceSlugForLink(link)),
+  );
+  useEffect(() => {
+    if (!needsSavedServiceIcons) return undefined;
+    let active = true;
+    apiRequest("/public/site", { cacheTtl: 60_000 }).then((response) => {
+      if (!active) return;
+      setServiceIcons(new Map((response.data?.products || []).map((service) => [
+        service.slug, service.iconImageUrl || service.iconUrl,
+      ])));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [needsSavedServiceIcons]);
   const lastMessageId = visibleMessages[visibleMessages.length - 1]?.id || "";
   const revealEnd = replyReveal?.id === lastMessageId ? replyReveal.end : null;
   useEffect(() => {
@@ -1035,9 +1082,11 @@ export function ScienceAIPage() {
               aria-busy={message.id === replyReveal?.id || undefined}
               key={message.id || `${message.role}-${index}`}
             >
-              <div className={`ai-avatar${message.role === "user" ? "" : " ai-avatar--pulse"}`} aria-hidden="true">
-                {message.role === "user" ? "You" : <PulseOrbAnimation className="pulse-orb-animation--avatar" deferUntilVisible />}
-              </div>
+              {message.role === "ai" && (
+                <div className="ai-avatar ai-avatar--pulse" aria-hidden="true">
+                  <PulseOrbAnimation className="pulse-orb-animation--avatar" deferUntilVisible />
+                </div>
+              )}
               <div
                 className={message.role === "user" ? "ai-bubble-user" : "ai-reply"}
               >
@@ -1073,7 +1122,7 @@ export function ScienceAIPage() {
                   </div>
                 )}
                 {message.id !== replyReveal?.id && message.linkCards?.length > 0 && (
-                  <WebsiteLinkChips links={message.linkCards} />
+                  <WebsiteLinkChips links={message.linkCards} serviceIcons={serviceIcons} />
                 )}
               </div>
        
@@ -1367,10 +1416,11 @@ function SuggestionCards({ suggestions, theme, latest }) {
   );
 }
 
-function WebsiteLinkChips({ links }) {
+function WebsiteLinkChips({ links, serviceIcons }) {
   return (
     <div className="ai-website-links" role="group" aria-label="Helpful website links">
       {links.map((link) => {
+        const isService = Boolean(serviceSlugForLink(link));
         return (
           <a
             className="ai-website-link-chip"
@@ -1381,8 +1431,9 @@ function WebsiteLinkChips({ links }) {
             title={link.title}
           >
             <WebsiteLinkThumbnail
-              imageUrl={previewImageForLink(link)}
-              faviconUrl={faviconUrlForLink(link)}
+              imageUrl={previewImageForLink(link, serviceIcons)}
+              faviconUrl={isService ? "" : faviconUrlForLink(link)}
+              isService={isService}
             />
             <strong>{link.title}</strong>
             <ArrowUpRight className="ai-website-link-arrow" size={14} aria-hidden="true" />

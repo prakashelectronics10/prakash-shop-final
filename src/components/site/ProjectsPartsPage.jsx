@@ -10,6 +10,7 @@ import { Footer } from "./Footer";
 import { OptimizedImage } from "./OptimizedImage";
 import { ProductShareButton } from "./ProductShareButton";
 import { ProductPriceDisplay } from "./ProductPriceDisplay";
+import { ProductTagStrip } from "./ProductTagStrip";
 import { ProductRatingBadge } from "./ProductRatingBadge";
 import { CatalogInfiniteLoader } from "./CatalogInfiniteLoader";
 import { CatalogSearchField, CatalogSearchStatus } from "./CatalogSearchField";
@@ -19,12 +20,7 @@ import { ProductReviewsSection } from "./ProductReviewsSection";
 import { CatalogGridSkeleton, EmptyProductsState, ProductDetailSkeleton } from "./StateLottie";
 import { applyProductPageMeta, getProductSharePath } from "../../utils/productShare";
 import { trackProductPageView } from "../../utils/productViews";
-import {
-  formatTagQuery,
-  getTagSearchHref,
-  normalizeTag,
-  readSearchQueryFromLocation,
-} from "../../utils/productSearch";
+import { readSearchQueryFromLocation } from "../../utils/productSearch";
 import { CANONICAL_WIRING_PARTS_PATH } from "../../utils/routes";
 import {
   CATALOG_CACHE_TTL_MS,
@@ -480,7 +476,6 @@ export function ProjectsPartsPage() {
               <span>Back to home</span>
             </a>
             <div className="catalog-page-heading">
-              <p className="parts-kicker"><Zap size={16} /> Wiring accessories</p>
               <h1>Wiring Accessories</h1>
               <p>Browse switches, sockets, wires, MCBs, and electrical fittings by category and brand from Prakash Electronics.</p>
             </div>
@@ -744,23 +739,7 @@ export function ProjectPartDetailPage() {
               {part.shortDescription && <p className="detail-lead">{part.shortDescription}</p>}
               <p>{part.description || "This wiring accessory is available at Prakash Electronics."}</p>
 
-              {Array.isArray(part.tags) && part.tags.length > 0 && (
-                <div className="detail-tags">
-                  {part.tags.map((tag) => {
-                    const label = formatTagQuery(tag) || `#${normalizeTag(tag)}`;
-                    return (
-                      <a
-                        key={tag}
-                        href={getTagSearchHref(tag, { catalog: "wiring-parts" })}
-                        className="detail-tag-link"
-                        aria-label={`Search wiring products with tag ${label}`}
-                      >
-                        {label}
-                      </a>
-                    );
-                  })}
-                </div>
-              )}
+              <ProductTagStrip tags={part.tags} catalog="wiring-parts" />
 
               <div className="detail-action-bar">
                 <ProductPriceDisplay product={part} size="detail" showDiscountBadge />

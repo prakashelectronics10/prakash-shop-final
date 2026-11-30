@@ -3,10 +3,15 @@ const test = require("node:test");
 const express = require("express");
 const Booking = require("../models/Booking");
 
-test("the public repair booking route accepts a valid multipart form without WhatsApp OTP", async (t) => {
+test("public booking supports manual and catalogue service requests without WhatsApp OTP", async (t) => {
   t.mock.method(require("../utils/validateEmail"), "validateEmailDeliverability", async (email) => ({ valid: true, email }));
   t.mock.method(require("../services/siteService"), "incrementFormSubmission", async () => undefined);
-  const notify = t.mock.method(require("../services/bookingNotificationService"), "enqueueBookingNotification", () => {});
+  t.mock.method(require("../services/siteService"), "getSitePayload", async () => ({ products: [
+    { slug: "ac repair", title: "AC Repair", categoryName: "Cooling & ventilation" },
+    { slug: "retired repair", title: "Retired Repair", isActive: false },
+  ] }));
+  const bookingNotifications = require("../services/bookingNotificationService");
+  const notify = t.mock.method(bookingNotifications, "enqueueBookingNotification", () => {});
   const sendConfirmation = t.mock.method(require("../services/whatsappTransactionalService"), "sendBookingConfirmationWhatsApp", async () => ({ ok: true }));
   const create = t.mock.method(Booking, "create", async (fields) => ({ ...fields, _id: "test-booking" }));
   const { publicRouter } = require("../routes/publicRoutes");
@@ -39,12 +44,39 @@ test("the public repair booking route accepts a valid multipart form without Wha
   assert.equal(response.status, 201, result.message);
   assert.equal(result.data.whatsappNumber, "9876543210");
   assert.equal(result.data.repairType, "Fan repair");
+  assert.equal(result.data.service, undefined);
   await new Promise(setImmediate);
   assert.equal(notify.mock.callCount(), 1);
   assert.equal(sendConfirmation.mock.callCount(), 1);
 
+  form.delete("repairType");
+  form.set("serviceSlug", "ac repair");
+  form.set("productName", "Unrelated item");
+  const selectedResponse = await fetch(endpoint, { method: "POST", body: form });
+  const selectedResult = await selectedResponse.json();
+  assert.equal(selectedResponse.status, 201, selectedResult.message);
+  const booking = new Booking(selectedResult.data);
+  assert.deepEqual(booking.toObject().service, { slug: "ac repair", title: "AC Repair", category: "Cooling & ventilation" });
+  assert.equal(booking.repairType, "AC Repair");
+  assert.equal(booking.bookingSource, "service");
+  assert.equal(booking.productName, "");
+  assert.deepEqual(notify.mock.calls[1].arguments[0].service, selectedResult.data.service);
+
+  const email = bookingNotifications.renderAdminBookingEmail({ booking: selectedResult.data });
+  assert.match(email.subject, /AC Repair/);
+  assert.match(email.text, /Selected service: AC Repair/);
+  assert.match(email.html, /Selected service<\/div>\s*<div[^>]*>AC Repair<\/div>/);
+  assert.match(email.html, /Cooling &amp; ventilation/);
+  assert.doesNotMatch(email.html, /Unrelated item/);
+
+  form.set("serviceSlug", "retired repair");
+  const retiredResponse = await fetch(endpoint, { method: "POST", body: form });
+  assert.equal(retiredResponse.status, 400);
+
+  form.delete("serviceSlug");
+  form.set("repairType", "Fan repair");
   form.set("whatsappNumber", "1234567890");
   const invalidResponse = await fetch(endpoint, { method: "POST", body: form });
   assert.equal(invalidResponse.status, 400);
-  assert.equal(create.mock.callCount(), 1);
+  assert.equal(create.mock.callCount(), 2);
 });

@@ -1,6 +1,9 @@
 import { useState } from "react";
 import toast from "react-hot-toast";
-import { Phone, MessageCircle, MapPin, Mail, Send, Star } from "lucide-react";
+import { Phone, Send, Star } from "lucide-react";
+import emailImage from "../../assets/contact-mail.webp";
+import mapPinImage from "../../assets/contact-map-pin.webp";
+import whatsappImage from "../../assets/whatsapp.webp";
 import { useSiteData } from "../../context/SiteDataContext";
 import { apiRequest } from "../../api/client";
 import { getSafeGoogleMapEmbedUrl } from "../../utils/maps";
@@ -134,15 +137,20 @@ export function Contact({ sectionId = "contact", showHeading = true, requireRati
 
           <div className="mx-auto w-full max-w-[calc(100vw-2rem)] min-w-0 space-y-4 lg:col-span-2 lg:max-w-none">
             {contact?.phone && (
-              <InfoCard icon={Phone} title="Call Us" value={contact.phone} href={getPhoneHref(contact)} />
+              <InfoCard
+                icon={<Phone size={22} fill="currentColor" strokeWidth={1.25} className="text-green-700" />}
+                title="Call Us"
+                value={contact.phone}
+                href={getPhoneHref(contact)}
+              />
             )}
             {whatsappHref && (
-              <InfoCard icon={MessageCircle} title="WhatsApp" value="Chat instantly" href={whatsappHref} />
+              <InfoCard iconSrc={whatsappImage} title="WhatsApp" value="Chat instantly" href={whatsappHref} linkLabel="Chat with Prakash Electronics on WhatsApp" />
             )}
             {contact?.email && (
-              <InfoCard icon={Mail} title="Email" value={contact.email} href={`mailto:${contact.email}`} />
+              <InfoCard iconSrc={emailImage} title="Email" value={contact.email} href={`mailto:${contact.email}`} />
             )}
-            {contact?.address && <InfoCard icon={MapPin} title="Workshop" value={contact.address} />}
+            {contact?.address && <InfoCard iconSrc={mapPinImage} title="Workshop" value={contact.address} />}
             {googleMapEmbedUrl && (
               <div className="overflow-hidden rounded-2xl glass border-glow">
                 <iframe title="Map" className="h-56 w-full" src={googleMapEmbedUrl} loading="lazy" referrerPolicy="no-referrer-when-downgrade" allowFullScreen />
@@ -218,18 +226,21 @@ function StarRatingField({
 }
 
 function InfoCard({
-  icon: Icon, title, value, href,
+  icon, iconSrc, title, value, href, linkLabel,
 }) {
   const Tag = href ? "a" : "div";
   return (
     <Tag
       href={href}
+      aria-label={linkLabel}
       target={href?.startsWith("http") ? "_blank" : undefined}
       rel={href?.startsWith("http") ? "noreferrer" : undefined}
-      className="group flex w-full max-w-full items-start gap-4 overflow-hidden rounded-2xl glass border-glow p-4 transition-transform hover:-translate-y-0.5"
+      className="group flex w-full max-w-full items-center gap-4 overflow-hidden rounded-2xl glass border-glow p-4 transition-transform hover:-translate-y-0.5"
     >
-      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-primary shadow-glow">
-        <Icon className="h-5 w-5 text-primary-foreground" />
+      <div className="flex h-11 w-11 shrink-0 items-center justify-center" aria-hidden="true">
+        {iconSrc ? (
+          <img src={iconSrc} alt="" width={32} height={32} loading="lazy" decoding="async" className="h-8 w-8 object-contain" />
+        ) : icon}
       </div>
       <div className="min-w-0">
         <div className="text-xs uppercase tracking-wider text-muted-foreground">{title}</div>

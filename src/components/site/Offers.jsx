@@ -27,7 +27,7 @@ function offerSeoAlt(offer) {
   return "Recent products or repairing update at Prakash Electronics shop in Chitarpur";
 }
 
-function OfferCard({ offer, eager }) {
+function OfferCard({ offer, eager, update }) {
   return (
     <article className="offer-card">
       <div className="offer-card-media">
@@ -63,16 +63,18 @@ function OfferCard({ offer, eager }) {
           </span>
           {offer.code ? <span className="offer-card-code">{offer.code}</span> : null}
         </div>
-        <h3 className="offer-card-title font-display">{offer.title}</h3>
+        <h3 className="offer-card-title font-display">
+          {update ? <a href={update.path} tabIndex={eager ? 0 : -1} className="hover:underline">{offer.title}</a> : offer.title}
+        </h3>
         <p className="offer-card-description text-muted-foreground">{offer.description}</p>
         <div className="offer-card-action">
           <a
-            href={offer.ctaHref || "/booking"}
+            href={update ? update.destination || update.path : offer.ctaHref || "/booking"}
             className="offer-card-button"
             tabIndex={eager ? 0 : -1}
             aria-hidden={eager ? undefined : true}
           >
-            <span>{offer.ctaLabel || "Book now"}</span>
+            <span>{update && !update.destination ? "Read update" : offer.ctaLabel || "Book now"}</span>
             <ArrowRight className="h-4 w-4" />
           </a>
         </div>
@@ -82,8 +84,9 @@ function OfferCard({ offer, eager }) {
 }
 
 export function Offers({ sectionId = "offers" }) {
-  const { offers } = useSiteData();
+  const { offers, data } = useSiteData();
   const activeOffers = offers.filter((offer) => offer.isActive !== false);
+  const updates = new Map((data?.promotions || []).filter((item) => item.kind === "update").map((item) => [item.id, item]));
   const [activeIndex, setActiveIndex] = useState(0);
 
   if (!activeOffers.length) return null;
@@ -115,6 +118,7 @@ export function Offers({ sectionId = "offers" }) {
             <OfferCard
               key={offer._id || offer.title || index}
               offer={offer}
+              update={updates.get(String(offer._id))}
               eager={index === activeIndex}
             />
           ))}

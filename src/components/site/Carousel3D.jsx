@@ -2,6 +2,7 @@ import { memo, useMemo, useState } from "react";
 import { Plug } from "lucide-react";
 import { useSiteData } from "../../context/SiteDataContext";
 import { useViewportVisibility } from "../../hooks/useViewportVisibility";
+import { getServiceBookingHref } from "../../utils/routes";
 import { getIcon } from "./iconMap";
 import { OptimizedImage } from "./OptimizedImage";
 import { ProgressSliderDots } from "./ProgressSliderDots";
@@ -72,7 +73,7 @@ function FeaturedRepairCard({ card, eager = false }) {
         </p>
 
         <a
-          href="/booking"
+          href={getServiceBookingHref(card.slug)}
           className="mt-6 inline-flex items-center gap-2 rounded-xl bg-gradient-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground shadow-glow transition-transform duration-300 hover:scale-105"
           tabIndex={eager ? 0 : -1}
           aria-hidden={eager ? undefined : true}

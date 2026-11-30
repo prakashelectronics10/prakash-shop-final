@@ -16,6 +16,7 @@ const { normalizePublicContact } = require("../utils/contactDefaults");
 const SITE_CACHE_TTL = Number(process.env.SITE_CACHE_TTL_MS || 60 * 1000);
 let sitePayloadCache = null;
 let sitePayloadCacheExpiresAt = 0;
+let siteCacheRevision = 0;
 let htmlShellMetaCache = null;
 let htmlShellMetaExpiresAt = 0;
 
@@ -57,6 +58,8 @@ function bannerToHeroSlide(banner) {
     link: String(banner.link || "").trim(),
     displayOrder: banner.displayOrder,
     source: "banner",
+    createdAt: banner.createdAt,
+    updatedAt: banner.updatedAt,
   };
 }
 
@@ -235,14 +238,15 @@ function getFallbackSitePayload() {
   };
 }
 
-async function getSitePayload() {
+async function getSitePayload({ fresh = false } = {}) {
   const now = Date.now();
-  if (sitePayloadCache && now < sitePayloadCacheExpiresAt) {
+  if (!fresh && sitePayloadCache && now < sitePayloadCacheExpiresAt) {
     return sitePayloadCache;
   }
+  const revision = siteCacheRevision;
 
   if (!isConnected()) {
-    return getFallbackSitePayload();
+    return { ...getFallbackSitePayload(), serviceCatalogueUnavailable: true };
   }
 
   let docs;
@@ -258,17 +262,17 @@ async function getSitePayload() {
         .lean(),
       Category.find({ isActive: true }).select("name slug description imageUrl displayOrder updatedAt").sort({ displayOrder: 1, name: 1 }).lean(),
       Offer.find({ isActive: true })
-        .select("title description code imageUrl ctaLabel ctaHref startsAt endsAt displayOrder updatedAt")
+        .select("title description code imageUrl ctaLabel ctaHref startsAt endsAt displayOrder createdAt updatedAt")
         .sort({ displayOrder: 1, createdAt: -1 })
         .lean(),
       SiteContent.find({}).lean(),
       WebSetting.findOne({ key: "global" }).lean(),
-      AutoSliderBanner.find({ isActive: true }).select("imageUrl title alt link displayOrder").sort({ displayOrder: 1, createdAt: -1 }).lean(),
+      AutoSliderBanner.find({ isActive: true }).select("imageUrl title alt link displayOrder createdAt updatedAt").sort({ displayOrder: 1, createdAt: -1 }).lean(),
       ShopProduct.find({ isActive: true, showInHeroSlider: true }).select("name slug imageUrl shortDescription displayOrder").sort({ displayOrder: 1, name: 1 }).lean(),
     ]);
   } catch (error) {
     console.error("Unable to load site data from MongoDB, using fallback content:", error.message);
-    return getFallbackSitePayload();
+    return { ...getFallbackSitePayload(), serviceCatalogueUnavailable: true };
   }
 
   const [heroDoc, contactDoc, productDocs, categoryDocs, offerDocs, contentDocs, webSettingsDoc, bannerDocs, heroProductDocs] = docs;
@@ -287,9 +291,9 @@ async function getSitePayload() {
   const payload = {
     hero: heroDoc || hero,
     contact: normalizePublicContact(contactDoc || contact),
-    products: productDocs.length ? productDocs : products.map(stripSeedOnlyFields),
+    products: productDocs,
     categories: categoryDocs.length ? categoryDocs : categories,
-    offers: offerDocs.length ? offerDocs : offers,
+    offers: offerDocs,
     content: normalizeContentPayload(content),
     contentUpdatedAt: contentUpdatedAt ? new Date(contentUpdatedAt).toISOString() : "",
     webSettings: normalizeSettings(webSettingsDoc),
@@ -300,12 +304,15 @@ async function getSitePayload() {
     isFallback: !contentDocs.length,
   };
 
-  sitePayloadCache = payload;
-  sitePayloadCacheExpiresAt = now + SITE_CACHE_TTL;
+  if (revision === siteCacheRevision && !fresh) {
+    sitePayloadCache = payload;
+    sitePayloadCacheExpiresAt = now + SITE_CACHE_TTL;
+  }
   return payload;
 }
 
 function clearSitePayloadCache() {
+  siteCacheRevision += 1;
   sitePayloadCache = null;
   sitePayloadCacheExpiresAt = 0;
   htmlShellMetaCache = null;

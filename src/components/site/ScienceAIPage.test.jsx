@@ -10,7 +10,7 @@ jest.mock("../../api/client", () => ({
   apiRequest: jest.fn(),
 }));
 
-test("renders saved Pulse AI link chips without a SiteDataProvider", () => {
+test("renders shop, product and service link chips without a SiteDataProvider", async () => {
   const container = document.createElement("div");
   const root = createRoot(container);
   const storageKey = "prakash:pulse-ai-sessions:v2";
@@ -18,6 +18,9 @@ test("renders saved Pulse AI link chips without a SiteDataProvider", () => {
   const oldScrollIntoView = HTMLElement.prototype.scrollIntoView;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   HTMLElement.prototype.scrollIntoView = jest.fn();
+  apiRequest.mockResolvedValueOnce({ data: { products: [
+    { slug: "ac_repair", iconImageUrl: "/ac-icon.webp", imageUrl: "/ac-cover.webp" },
+  ] } });
   sessionStorage.setItem(storageKey, JSON.stringify({
     activeSessionId: "test-chat",
     sessions: [{
@@ -32,10 +35,15 @@ test("renders saved Pulse AI link chips without a SiteDataProvider", () => {
             "",
             "  ln=example%2Bvalue&source=chat)",
             "- Keep this as a separate bullet.",
+            "## Speaker prices",
+            "1. **Speaker** (`Rs. 849`) or ₹1,249.50. Model `MZ M12VP`, runtime 10 W.",
+            "2. **Microphone** (`Rs. 799`) or INR 899/-.",
           ].join("\n"),
           linkCards: [
             { title: "Shop Products", url: "/products" },
             { title: "Home", url: "/", imageUrl: "https://example.com/shop-og.jpg" },
+            { title: "AC Repair", url: "/learn-more?service=ac_repair", imageUrl: "/ac-cover.webp" },
+            { title: "Speaker", url: "/product/mini-pocket-speaker", kind: "product", imageUrl: "/speaker.webp" },
           ],
         },
       ],
@@ -43,17 +51,22 @@ test("renders saved Pulse AI link chips without a SiteDataProvider", () => {
   }));
 
   try {
-    act(() => root.render(<CartProvider><ScienceAIPage /></CartProvider>));
+    await act(async () => root.render(<CartProvider><ScienceAIPage /></CartProvider>));
 
     const chips = [...container.querySelectorAll(".ai-website-link-chip")];
     expect(chips.map((chip) => [chip.textContent, chip.getAttribute("href")])).toEqual([
       ["Shop Products", "/products"],
       ["Home", "/"],
+      ["AC Repair", "/learn-more?service=ac_repair"],
+      ["Speaker", "/product/mini-pocket-speaker"],
     ]);
     expect(chips[0].querySelector("img").getAttribute("src")).toBe(
       `${window.location.origin}/og-image-shop-products.jpg?v=20260910-mobile`,
     );
     expect(chips[1].querySelector("img").getAttribute("src")).toBe("https://example.com/shop-og.jpg");
+    expect(chips[2].querySelector("img.is-service-icon").getAttribute("src")).toBe(`${window.location.origin}/ac-icon.webp`);
+    expect(chips[3].querySelector("img").getAttribute("src")).toBe(`${window.location.origin}/speaker.webp`);
+    expect(container.querySelector(".ai-message.user .ai-avatar")).toBeNull();
     expect([...container.querySelectorAll(".ai-response-link")].map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
       ["Book Repair", "/booking"],
       ["Service details", "/learn-more?service=ac_repair"],
@@ -61,7 +74,12 @@ test("renders saved Pulse AI link chips without a SiteDataProvider", () => {
       ["/contact", "/contact"],
       ["Prakash Electronics Instagram", "https://www.instagram.com/prakash_electronics1?psln=example%2Bvalue&source=chat"],
     ]);
-    expect(container.querySelectorAll(".ai-md-list-item")).toHaveLength(2);
+    expect(container.querySelectorAll(".ai-md-list-item")).toHaveLength(4);
+    expect(container.querySelector(".ai-md-heading[role=heading]").textContent).toBe("Speaker prices");
+    expect([...container.querySelectorAll(".ai-md-price")].map((price) => price.textContent)).toEqual([
+      "Rs. 849", "₹1,249.50", "Rs. 799", "INR 899/-",
+    ]);
+    expect(container.querySelector(".ai-formatted-text code").textContent).toBe("MZ M12VP");
     expect(container.textContent).not.toContain("ln=example");
 
     const thumbnail = chips[1].querySelector(".ai-website-link-thumbnail");

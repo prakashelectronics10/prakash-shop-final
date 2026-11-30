@@ -19,6 +19,10 @@ export function getWiringPartsPath() {
   return CANONICAL_WIRING_PARTS_PATH;
 }
 
+export function getServiceBookingHref(slug) {
+  return slug ? `/booking?service=${encodeURIComponent(slug)}` : '/booking';
+}
+
 export function isWiringPartsPath(pathname = '') {
   return pathname === CANONICAL_WIRING_PARTS_PATH || pathname === `${CANONICAL_WIRING_PARTS_PATH}/product-detail`;
 }

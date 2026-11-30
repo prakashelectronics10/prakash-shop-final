@@ -54,11 +54,12 @@ test("unknown routes return a real noindex 404 document", async () => {
   });
 });
 
-test("unavailable product detail URLs redirect customers to the catalogue", async () => {
+test("product details return a retriable status when the catalogue database is disconnected", async () => {
   await withServer(async (baseUrl) => {
     const response = await fetch(`${baseUrl}/product/no-longer-available`, { redirect: "manual" });
-    assert.equal(response.status, 302);
-    assert.equal(response.headers.get("location"), "/products");
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get("retry-after"), "60");
+    assert.equal(response.headers.get("location"), null);
   });
 });
 

@@ -1,5 +1,6 @@
 const mongoose = require("mongoose");
 const ShopProduct = require("../models/ShopProduct");
+const { clearSitePayloadCache } = require("../services/siteService");
 const ProjectPart = require("../models/ProjectPart");
 const AppError = require("../utils/AppError");
 const catchAsync = require("../utils/asyncHandler");
@@ -576,6 +577,7 @@ exports.createShopProduct = catchAsync(async (req, res) => {
     specifications: req.body.specifications || [],
   });
   await normalizeShopDisplayOrders(product);
+  if (product.showInHeroSlider) clearSitePayloadCache();
   await enqueueProductSync("shop-product", product).catch((error) => {
     logger.error("meta_catalog.enqueue_failed", { sourceType: "shop-product", productId: product.id, error: error.message });
   });
@@ -619,6 +621,7 @@ exports.updateShopProduct = catchAsync(async (req, res) => {
     runValidators: true,
   });
   if (!product) throw new AppError("Shop product not found", 404);
+  if (product.showInHeroSlider || existing.showInHeroSlider) clearSitePayloadCache();
   const nextIds = new Set([
     ...collectPublicIdsFromSources(product.imagePublicId, product.imageUrl, product.images),
     ...collectVariantImagePublicIds(product),
@@ -641,6 +644,7 @@ exports.deleteShopProduct = catchAsync(async (req, res) => {
 
   await enqueueProductDelete("shop-product", product);
   await product.deleteOne();
+  if (product.showInHeroSlider) clearSitePayloadCache();
   await deleteCloudinaryImages([
     ...collectPublicIdsFromSources(product.imagePublicId, product.imageUrl, product.images),
     ...collectVariantImagePublicIds(product),

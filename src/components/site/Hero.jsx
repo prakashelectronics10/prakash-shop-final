@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Phone, ShieldCheck, Sparkles, Star } from "lucide-react";
+import { Phone, Sparkles } from "lucide-react";
 import { useSiteData } from "../../context/SiteDataContext";
 import { useSwipeNavigation } from "../../hooks/useSwipeNavigation";
-import { getPhoneHref, contactDigits } from "../../utils/contactDefaults";
+import { getPhoneHref, getWhatsappHref, contactDigits } from "../../utils/contactDefaults";
 import { ArrowFillButton } from "../ui/ArrowFillButton";
 import { ShinyButton } from "../ui/ShinyButton";
 import { OptimizedImage } from "./OptimizedImage";
 import { ProgressSliderDots } from "./ProgressSliderDots";
+import { WhatsAppSuggestionButton } from "./WhatsAppSuggestionButton";
 
 const HERO_IMAGE_SIZES = "(min-width: 1024px) min(512px, calc((100vw - 64px) / 2)), min(512px, calc(100vw - 32px))";
 
@@ -23,10 +24,6 @@ const fallbackHero = {
     url: "/seed-assets/optimized/hero-technician-960.webp",
     alt: "Expert electronics repair technician at work",
   },
-  trustBadges: [
-    { iconName: "ShieldCheck", label: "90-day warranty" },
-    { iconName: "Star", label: "4.9/5 (3,200 reviews)" },
-  ],
   floatingBadges: [
     { label: "Repairs today", value: "+128" },
     { label: "Satisfaction", value: "99%" },
@@ -53,6 +50,7 @@ function getShellHeroSlide() {
     alt: preload.getAttribute("data-hero-alt") || "Prakash Electronics product",
     title: preload.getAttribute("data-hero-title") || "",
     link: preload.getAttribute("data-hero-link") || "",
+    detailPath: preload.getAttribute("data-hero-detail-path") || "",
   };
 }
 
@@ -160,6 +158,11 @@ function HeroImageSlider({ slides, fallbackImage }) {
         className="hero-progress-dots"
         ariaLabel="Hero image slides"
       />
+      {items.some((slide) => slide.detailPath) && (
+        <div className="mt-2 min-h-4 text-center text-xs font-semibold text-accent">
+          {activeSlide?.detailPath && <a href={activeSlide.detailPath}>View banner details</a>}
+        </div>
+      )}
     </div>
   );
 }
@@ -177,7 +180,7 @@ export function Hero() {
   const callHref = !secondaryHref || secondaryHref === "#contact" || isLegacyPhoneHref
     ? getPhoneHref(contact)
     : secondaryHref;
-  const trustBadges = heroData.trustBadges || [];
+  const repairChatHref = getWhatsappHref({ whatsappNumber: "6203526614" }, "REPAIR");
 
   return (
     <section id="home" className="relative overflow-hidden pt-32 pb-20 md:pt-40 md:pb-28">
@@ -200,37 +203,15 @@ export function Hero() {
             We provides Repairing services, home wiring services and also sells electronics products like Ceiling fan, All wiring accessories, Home appliances, etc.
           </p>
 
-          <div className="mt-8 flex flex-wrap gap-4">
-            <ArrowFillButton href="/booking">{primaryCta.label || "Book Repair"}</ArrowFillButton>
-            <ShinyButton href={callHref} desktopAnimationOnly>
-              <Phone size={18} fill="currentColor" strokeWidth={1.25} className="shiny-button__icon text-green-700" aria-hidden="true" />
-              {secondaryCta.label || "Call Now"}
-            </ShinyButton>
-          </div>
-
-          <div className="mt-10 flex flex-wrap items-center gap-6 text-sm text-muted-foreground">
-            {trustBadges.map((badge, index) => {
-              const Icon = badge.iconName === "Star" || /star/i.test(String(badge.iconName || ""))
-                ? Star
-                : ShieldCheck;
-              const isRating = badge.iconName === "Star" || /star/i.test(String(badge.iconName || ""));
-              return (
-                <div className="flex items-center gap-2" key={`${badge.label}-${index}`}>
-                  {isRating ? (
-                    <div className="flex">
-                      {Array.from({ length: 5 }).map((_, i) => (
-                        <Star key={i} className="h-4 w-4 fill-accent text-accent" />
-                      ))}
-                        
-                    </div>
-                  ) : (
-                    <Icon className="h-5 w-5 text-accent" />
-                  )}
-                  {isRating ? "Top Rated Products" : badge.label}
-             
-                </div>
-              );
-            })}
+          <div className="mt-8 flex flex-col items-start gap-3">
+            <div className="flex flex-wrap gap-3 sm:gap-4">
+              <ArrowFillButton href="/booking">{primaryCta.label || "Book Repair"}</ArrowFillButton>
+              <ShinyButton href={callHref} desktopAnimationOnly>
+                <Phone size={18} fill="currentColor" strokeWidth={1.25} className="shiny-button__icon text-green-700" aria-hidden="true" />
+                {secondaryCta.label || "Call Now"}
+              </ShinyButton>
+            </div>
+            <WhatsAppSuggestionButton href={repairChatHref} label="Book a repair on WhatsApp" />
           </div>
         </div>
 

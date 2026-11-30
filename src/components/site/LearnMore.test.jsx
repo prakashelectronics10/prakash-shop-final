@@ -21,7 +21,7 @@ test.each([
   ["ac repair", "split or window AC"],
   ["tv-repair", mockServices[1].detail.whatsappDraft],
   ["water-purifier", "Slow water flow."],
-])("opens the shared WhatsApp card with the right draft for %s", (slug, message) => {
+])("opens the shared WhatsApp card with the right draft for %s", async (slug, message) => {
   const originalLocation = window.location.href;
   const previousActEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -38,9 +38,10 @@ test.each([
     act(() => root.render(<LearnMore />));
     const chips = container.querySelectorAll('ul[aria-label="Service benefits"] li');
     expect([...chips].map((chip) => chip.textContent)).toEqual(["Quick Check", "Fair Price", "Tested Work"]);
+    expect(container.querySelector('a[href^="/booking"]').getAttribute("href")).toBe(`/booking?service=${encodeURIComponent(slug)}`);
     expect(document.querySelector("dialog[open]")).toBeNull();
 
-    act(() => container.querySelector('button[aria-haspopup="dialog"]').click());
+    await act(async () => container.querySelector('button[aria-haspopup="dialog"]').click());
     const dialog = document.querySelector("dialog[open]");
     expect(dialog.querySelector("h2").textContent).toBe("Connect with us on WhatsApp");
     const href = new URL(dialog.querySelector("a").href);

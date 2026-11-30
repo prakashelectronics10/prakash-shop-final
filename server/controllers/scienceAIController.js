@@ -36,9 +36,12 @@ const {
 const {
   extractWantedComponents: extractWantedFromPrompt,
   formatProductMemoryLine,
+  isServiceOnlyRequest,
   rankProductsForDemand,
   stripCatalogMatchLine,
 } = require("./scienceAIProductMatch");
+const { productDetailPath } = require("../services/productMetadataService");
+const { servicePath } = require("../services/storefrontSeoService");
 const { buildOrderQuote } = require("./orderController");
 
 const GEMINI_COOLDOWN_MS = 65 * 1000;
@@ -124,7 +127,7 @@ async function fetchCatalogProducts() {
 
 function formatCatalogForGemini(products, deepSearch = false) {
   const catalog = (products || [])
-    .map((product) => formatProductMemoryLine(product))
+    .map((product) => `${formatProductMemoryLine(product)} | detail page:${productDetailPath(product)}`)
     .join("\n");
 
   if (!catalog) return "No verified available product catalog is loaded right now.";
@@ -143,7 +146,9 @@ function canonicalLink(value) {
     const url = new URL(raw, "https://prakashshop.in");
     if (url.username || url.password) return "";
     if (raw.startsWith("/") || SITE_HOSTS.includes(url.hostname) || /^(?:www\.)?prakashshop\.in$/i.test(url.hostname)) {
-      return (url.pathname.replace(/\/+$/, "") || "/") + url.search + url.hash;
+      const path = url.pathname.replace(/\/+$/, "") || "/";
+      const service = path === "/learn-more" && url.searchParams.get("service");
+      return service ? servicePath(service) : path + url.search + url.hash;
     }
     return url.href;
   } catch (_error) {
@@ -183,6 +188,7 @@ function genericLinkCard(item) {
     id: `website:${url}`,
     title: String(item?.title || "Open link").trim().slice(0, 120),
     description: String(item?.description || "").trim().slice(0, 240),
+    ...(item?.kind && { kind: item.kind }),
     ...(item?.imageUrl && { imageUrl: item.imageUrl }),
     url,
     type,
@@ -228,6 +234,24 @@ function linkRequestContext(message, history) {
   return previousPrompt || message;
 }
 
+function catalogProductLinkCards(promptText, allowedLinks, suggestions) {
+  if (isServiceOnlyRequest(promptText)) return [];
+  const prompt = ` ${normalize(promptText)} `;
+  const suggestedPaths = new Set(suggestions.map(({ slug, productId }) => productDetailPath({ slug, _id: productId })));
+  const exact = [];
+  const recommended = [];
+  for (const link of allowedLinks) {
+    if (link.kind !== "product") continue;
+    const matches = [link.title, link.modelNumber, link.sku].some((value) => {
+      const term = normalize(value);
+      return term.length >= 3 && prompt.includes(` ${term} `);
+    });
+    if (matches) exact.push(genericLinkCard(link));
+    else if (suggestedPaths.has(link.url)) recommended.push(genericLinkCard(link));
+  }
+  return [...exact, ...recommended];
+}
+
 function extractWebsiteLinkCards(rawText, allowedLinks, promptText) {
   const source = String(rawText || "");
   const match = source.match(WEBSITE_LINKS_FIELD);
@@ -254,10 +278,10 @@ function extractWebsiteLinkCards(rawText, allowedLinks, promptText) {
   const verified = requested.reduce((cards, item) => {
     const url = canonicalLink(item?.url);
     const allowed = url && allowedLinks.find((link) => canonicalLink(link.url) === url);
-    if (!allowed || isProductDetailLink(allowed.url) || cards.some((card) => card.url === allowed.url)) return cards;
+    if (!allowed || (isProductDetailLink(allowed.url) && allowed.kind !== "product") || cards.some((card) => card.url === allowed.url)) return cards;
     cards.push(genericLinkCard({
       ...allowed,
-      title: String(item.title || allowed.title).trim().slice(0, 90) || allowed.title,
+      title: allowed.kind ? allowed.title : String(item.title || allowed.title).trim().slice(0, 90) || allowed.title,
     }));
     return cards;
   }, []);
@@ -275,21 +299,24 @@ function combineLinkCards(actionCards = [], websiteCards = [], maxCards = 4) {
   const cards = [];
   const seenUrls = new Set();
   [...actionCards, ...websiteCards].forEach((card) => {
-    if (!card?.url || isProductDetailLink(card.url) || seenUrls.has(card.url) || cards.length >= maxCards) return;
+    if (!card?.url || (isProductDetailLink(card.url) && card.kind !== "product") || seenUrls.has(card.url) || cards.length >= maxCards) return;
     seenUrls.add(card.url);
     cards.push(card);
   });
   return cards;
 }
 
-function localLinkCards(promptText, knowledgeContext) {
+function localLinkCards(promptText, knowledgeContext, suggestions) {
   const actionCards = resolveVerifiedLinkCards({
     promptText,
     instructions: knowledgeContext.instructions,
     maxCards: 3,
     siteHosts: SITE_HOSTS,
   });
-  return combineLinkCards(actionCards, inferRelevantLinks(promptText, knowledgeContext.allowedLinks));
+  return combineLinkCards(actionCards, [
+    ...catalogProductLinkCards(promptText, knowledgeContext.allowedLinks, suggestions),
+    ...inferRelevantLinks(promptText, knowledgeContext.allowedLinks),
+  ]);
 }
 
 function suggestionFromProduct(product, component) {
@@ -643,14 +670,13 @@ async function runScienceAIChat(req, sendProgress, sendResult) {
 
   const sendLocalReply = async (warning) => {
     sendProgress("products");
-    const linkCards = localLinkCards(linkPrompt, knowledgeContext);
-    const aiResponse = linkPrompt !== message && linkCards.length
-      ? "Here are the links for your previous request."
-      : buildLocalResponse(message, imageInputs.length, "", availableCatalogProducts, cartContext, safeConversationMemory);
-    const memory = fallbackConversationMemory(safeConversationMemory, message, aiResponse);
-    const suggestions = await buildProductSuggestions(message, aiResponse, availableCatalogProducts, Boolean(deepSearch), {
+    const localResponse = buildLocalResponse(message, imageInputs.length, "", availableCatalogProducts, cartContext, safeConversationMemory);
+    const suggestions = await buildProductSuggestions(message, localResponse, availableCatalogProducts, Boolean(deepSearch), {
       hasImages: Boolean(imageInputs.length),
     });
+    const linkCards = localLinkCards(linkPrompt, knowledgeContext, suggestions);
+    const aiResponse = linkPrompt !== message && linkCards.length ? "Here are the links for your previous request." : localResponse;
+    const memory = fallbackConversationMemory(safeConversationMemory, message, aiResponse);
     return sendResult({
       success: true,
       data: {
@@ -779,7 +805,7 @@ ${knowledgeContext.linkActionText}
 
 WEBSITE LINK CARD OUTPUT:
 - When a website page, policy, contact method, social profile, booking route, service detail, or other useful website destination is relevant, do not print a raw URL in the prose.
-- Never request a /product or /product-detail link card. Products must appear only as verified product suggestion cards.
+- For catalog products the customer asks about or that you recommend, include their exact /product/{slug} detail page from the live catalog. Keep the CATALOG_MATCHES line for recommendations so suggestion cards can also be shown.
 - Add exactly one final single-line machine field in valid JSON: WEBSITE_LINKS: [{"title":"Short heading","url":"/allowed-route"}]
 - Use only URLs present in the live website knowledge. Return at most 4 highly relevant links. Omit the field when no link is useful.
 
@@ -878,7 +904,10 @@ ${formatCatalogForGemini(catalogProducts, Boolean(deepSearch))}`;
     siteHosts: SITE_HOSTS,
   });
   const websiteCards = extractWebsiteLinkCards(rawAiResponse, knowledgeContext.allowedLinks, linkPrompt);
-  const linkCards = combineLinkCards(actionCards, websiteCards);
+  const linkCards = combineLinkCards(actionCards, [
+    ...catalogProductLinkCards(linkPrompt, knowledgeContext.allowedLinks, suggestions),
+    ...websiteCards,
+  ]);
   const memory = extractedMemory
     ? mergeModelMemory(safeConversationMemory, extractedMemory)
     : fallbackConversationMemory(safeConversationMemory, message, aiResponse);

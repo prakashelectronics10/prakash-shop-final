@@ -10,6 +10,14 @@ const bookingSchema = new mongoose.Schema(
     pincode: { type: String, required: true, trim: true, match: [/^\d{6}$/, "Pincode must be exactly 6 digits"] },
     landmark: { type: String, default: "", trim: true },
     repairType: { type: String, required: true, trim: true },
+    service: {
+      type: new mongoose.Schema({
+        slug: { type: String, required: true, trim: true },
+        title: { type: String, required: true, trim: true },
+        category: { type: String, default: "", trim: true },
+      }, { _id: false }),
+      default: undefined,
+    },
     message: { type: String, default: "", trim: true },
     productId: { type: String, default: "", trim: true },
     productSlug: { type: String, default: "", trim: true },

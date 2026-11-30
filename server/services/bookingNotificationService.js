@@ -236,14 +236,30 @@ function imagePreviewBlock(booking) {
   `;
 }
 
+function serviceCardBlock(service) {
+  if (!service?.title) return "";
+
+  return `
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:18px;border:1px solid #bfdbfe;border-radius:14px;background:#f5f9ff;">
+      <tr>
+        <td style="padding:16px 18px;">
+          <div style="margin-bottom:5px;color:#1d4ed8;font-size:12px;font-weight:700;">Selected service</div>
+          <div style="color:#0f172a;font-size:17px;font-weight:700;line-height:1.35;">${escapeHtml(service.title)}</div>
+          ${service.category ? `<div style="margin-top:4px;color:#475569;font-size:13px;line-height:1.45;">${escapeHtml(service.category)}</div>` : ""}
+        </td>
+      </tr>
+    </table>
+  `;
+}
+
 function renderAdminBookingEmail({ booking, logoUrl }) {
   const bookingDate = formatDateTime(booking.requestedAt || booking.createdAt);
+  const service = booking.service?.title ? booking.service : null;
   const productName = productNameSummary(booking);
-  const productCategory = productCategorySummary(booking);
   const subjectLine = `New booking from ${booking.fullName || "customer"}`;
 
   return {
-    subject: `New Booking Request - ${productName}`,
+    subject: `New Booking Request - ${service?.title || productName}`,
     text: [
       subjectLine,
       `Customer: ${booking.fullName}`,
@@ -253,7 +269,9 @@ function renderAdminBookingEmail({ booking, logoUrl }) {
       `Address: ${booking.address}`,
       `Pincode: ${booking.pincode || "Not provided"}`,
       `Landmark: ${booking.landmark || "Not provided"}`,
-      `Repair/Product: ${productName}`,
+      ...(service
+        ? [`Selected service: ${service.title}`, ...(service.category ? [`Service category: ${service.category}`] : []), `Requested work: ${productName}`]
+        : [`Repair/Product: ${productName}`]),
       ...productTextLines(booking),
       `Message: ${booking.message || "No message"}`,
       `Booking date: ${bookingDate}`,
@@ -302,13 +320,14 @@ function renderAdminBookingEmail({ booking, logoUrl }) {
                       ${row("Location / Address", booking.address)}
                       ${row("Pincode", booking.pincode)}
                       ${row("Landmark", booking.landmark || "Not provided")}
-                      ${row("Product / Repair Name", productName)}
-                      ${row("Product Category", productCategory)}
+                      ${row(service ? "Requested Work" : "Product / Repair Name", productName)}
+                      ${service ? "" : row("Product Category", productCategorySummary(booking))}
                       ${row("Booking Message", booking.message || "No message")}
                       ${row("Booking Date / Time", bookingDate)}
                       ${row("Booking Source", booking.bookingSource || "manual")}
                     </table>
 
+                    ${serviceCardBlock(service)}
                     ${productCardsBlock(booking)}
                     ${imagePreviewBlock(booking)}
 
@@ -833,6 +852,7 @@ function startVoiceBookingNotifications() {
 module.exports = {
   enqueueBookingNotification,
   getAdminNotificationRecipients,
+  renderAdminBookingEmail,
   notifyBookingCreated,
   sendRepairCompletedNotification,
   sendBookingAdminNotification,

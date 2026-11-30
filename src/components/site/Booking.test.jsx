@@ -5,7 +5,10 @@ import { Booking } from "./Booking";
 
 jest.mock("../../api/client", () => ({ apiRequest: jest.fn() }));
 jest.mock("../../context/SiteDataContext", () => ({
-  useSiteData: () => ({ contact: { whatsappNumber: "919111111111" } }),
+  useSiteData: () => ({
+    contact: { whatsappNumber: "919111111111" },
+    products: [{ slug: "ac repair", title: "AC Repair" }],
+  }),
 }));
 jest.mock("../../context/CartContext", () => ({ useCart: () => ({ items: [] }) }));
 jest.mock("./Navbar", () => ({ Navbar: () => null }));
@@ -16,7 +19,9 @@ jest.mock("./BookingSuccessOverlay", () => ({
 }));
 jest.mock("react-hot-toast", () => ({ success: jest.fn(), error: jest.fn() }));
 
-function setup() {
+function setup(path = "/booking") {
+  const originalLocation = window.location.href;
+  window.history.replaceState(null, "", path);
   const rootElement = document.createElement("div");
   document.body.append(rootElement);
   const root = createRoot(rootElement);
@@ -41,6 +46,7 @@ function setup() {
     rootElement.remove();
     dialog.showModal = showModal;
     dialog.close = close;
+    window.history.replaceState(null, "", originalLocation);
     globalThis.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
     jest.useRealTimers();
   }
@@ -64,6 +70,37 @@ test("the repair chat button opens the shared WhatsApp card before offering a li
     expect(link.getAttribute("target")).toBe("_blank");
     expect(apiRequest).not.toHaveBeenCalled();
   } finally {
+    cleanup();
+  }
+});
+
+test("prefills and submits the selected service separately from a leftover product selection", async () => {
+  sessionStorage.setItem("selectedProjectPartBooking", JSON.stringify({ productName: "Spare part" }));
+  const { rootElement, fill, cleanup } = setup("/booking?service=ac%20repair");
+  apiRequest.mockResolvedValueOnce({ valid: true }).mockResolvedValueOnce({ success: true });
+  try {
+    expect(rootElement.querySelector("form").textContent).toContain("Selected serviceAC Repair");
+    expect(rootElement.querySelector('input[placeholder="Fan, induction, torch..."]').value).toBe("AC Repair");
+    expect(rootElement.textContent).not.toContain("Spare part");
+
+    act(() => {
+      fill("e.g. Rahul kumar", "Test customer");
+      fill("name@example.com", "customer@example.com");
+      fill("10 digit mobile number", "9876543210");
+      fill("10 digit WhatsApp number", "9876543210");
+      fill("Area, city or delivery address", "Test address");
+      fill("6 digit PIN code", "825101");
+    });
+    await act(async () => { jest.advanceTimersByTime(650); });
+    await act(async () => rootElement.querySelector('button[type="submit"]').click());
+
+    const { body } = apiRequest.mock.calls[1][1];
+    expect(body.get("serviceSlug")).toBe("ac repair");
+    expect(body.get("repairType")).toBe("AC Repair");
+    expect(body.has("products")).toBe(false);
+    expect(sessionStorage.getItem("selectedProjectPartBooking")).toContain("Spare part");
+  } finally {
+    sessionStorage.removeItem("selectedProjectPartBooking");
     cleanup();
   }
 });

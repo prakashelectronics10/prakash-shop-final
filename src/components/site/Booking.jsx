@@ -1,6 +1,6 @@
 import { useState, useRef, useCallback, useEffect, useId } from "react";
 import toast from "react-hot-toast";
-import { CalendarClock, MessageCircle, ShoppingBag, Trash2, UploadCloud, X, AlertTriangle } from "lucide-react";
+import { CalendarClock, MessageCircle, ShoppingBag, Trash2, UploadCloud, Wrench, X, AlertTriangle } from "lucide-react";
 import { useSiteData } from "../../context/SiteDataContext";
 import { getWhatsappHref } from "../../utils/contactDefaults";
 import { apiRequest } from "../../api/client";
@@ -19,7 +19,7 @@ const initialForm = {
   address: "",
   pincode: "",
   landmark: "",
-  repairType: "",
+  repairType: null,
   message: "",
 };
 
@@ -73,10 +73,14 @@ function selectedProductsSummary(products) {
 }
 
 export function Booking() {
-  const { contact } = useSiteData("contact");
+  const { contact, products = [], loading } = useSiteData();
   const repairChatUrl = getWhatsappHref({ ...contact, whatsappMessage: "REPAIR" });
   const { items: cartItems, clearCart } = useCart();
+  const [serviceSlug] = useState(() => new URLSearchParams(window.location.search).get("service")?.trim() || "");
+  const selectedService = serviceSlug ? products.find((product) => product.slug === serviceSlug && product.isActive !== false) : null;
+  const serviceImage = selectedService?.iconImageUrl || selectedService?.imageUrl;
   const [form, setForm] = useState(initialForm);
+  const repairType = form.repairType ?? selectedService?.title ?? "";
   const [images, setImages] = useState([]);
   const [previews, setPreviews] = useState([]);
   const [status, setStatus] = useState("");
@@ -135,7 +139,7 @@ export function Booking() {
   }, [form.customerEmail]);
 
   useEffect(() => {
-    if (selectionLoadedRef.current) return;
+    if (serviceSlug || selectionLoadedRef.current) return;
     selectionLoadedRef.current = true;
     try {
       const params = new URLSearchParams(window.location.search);
@@ -160,7 +164,7 @@ export function Booking() {
     } catch (_error) {
       setSelectedProducts([]);
     }
-  }, [cartItems]);
+  }, [cartItems, serviceSlug]);
 
   const removeSelectedProduct = (productToRemove) => {
     const removeKey = selectedProductKey(productToRemove);
@@ -268,6 +272,7 @@ export function Booking() {
   }, [processFiles]);
 
   const validateBookingForm = () => {
+    if (serviceSlug && !selectedService) return false;
     if (!form.address.trim()) {
       setStatus("Location / address is required.");
       return false;
@@ -311,7 +316,8 @@ export function Booking() {
     setBusy(true);
     try {
       const payload = new FormData();
-      Object.entries(form).forEach(([key, value]) => payload.append(key, value));
+      Object.entries({ ...form, repairType }).forEach(([key, value]) => payload.append(key, value));
+      if (selectedService) payload.append("serviceSlug", selectedService.slug);
       if (selectedProducts.length) {
         const summary = selectedProductsSummary(selectedProducts);
         payload.append("products", JSON.stringify(selectedProducts));
@@ -332,9 +338,11 @@ export function Booking() {
       setPreviews([]);
       setSelectedProducts([]);
       setEmailCheck({ status: "idle", message: "" });
-      sessionStorage.removeItem("selectedProjectPartBooking");
-      sessionStorage.removeItem("selectedCartBooking");
-      if (isCartBooking) clearCart();
+      if (!serviceSlug) {
+        sessionStorage.removeItem("selectedProjectPartBooking");
+        sessionStorage.removeItem("selectedCartBooking");
+        if (isCartBooking) clearCart();
+      }
       setStatus("Booking confirm ho gayi. WhatsApp confirmation aapko jald bheji jayegi.");
       toast.success("Booking confirmed. WhatsApp par confirmation jald milegi.", { id: "booking-submit" });
       setShowSuccessAnimation(true);
@@ -443,6 +451,23 @@ export function Booking() {
           </aside>
 
           <form onSubmit={submit} className="rounded-3xl glass-strong border-glow p-5 shadow-elegant md:p-8">
+            {selectedService ? (
+              <div className="mb-5 flex items-center gap-3 rounded-2xl border border-blue-200 bg-blue-50 p-3">
+                <div className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-xl bg-white text-blue-700">
+                  {serviceImage ? (
+                    <OptimizedImage src={serviceImage} alt="" width={48} height={48} maxWidth={144} className="h-12 w-12 object-cover" />
+                  ) : <Wrench className="h-5 w-5" aria-hidden="true" />}
+                </div>
+                <div className="min-w-0 break-words">
+                  <p className="text-xs font-semibold text-blue-700">Selected service</p>
+                  <p className="mt-0.5 font-semibold text-slate-900">{selectedService.title}</p>
+                </div>
+              </div>
+            ) : serviceSlug && (
+              <p className="mb-5 rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm text-slate-700" role="status">
+                {loading ? "Loading your selected service…" : <>This service is unavailable. <a className="font-semibold text-blue-700 underline" href="/#services">Choose another service</a>.</>}
+              </p>
+            )}
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Full Name" placeholder="e.g. Rahul kumar" value={form.fullName} onChange={(v) => update("fullName", v)} required />
               <div>
@@ -455,7 +480,7 @@ export function Booking() {
               </div>
               <Field label="Phone Number" type="tel" inputMode="numeric" maxLength={10} pattern="\d{10}" placeholder="10 digit mobile number" value={form.phoneNumber} onChange={(v) => updateDigits("phoneNumber", v)} required />
               <Field label="WhatsApp Number" type="tel" inputMode="numeric" maxLength={10} pattern="\d{10}" placeholder="10 digit WhatsApp number" value={form.whatsappNumber} onChange={(v) => updateDigits("whatsappNumber", v)} required />
-              <Field label="What do you want Repair or Service?" value={form.repairType} onChange={(v) => update("repairType", v)} placeholder="Fan, induction, torch..." required />
+              <Field label="What do you want Repair or Service?" value={repairType} onChange={(v) => update("repairType", v)} placeholder="Fan, induction, torch..." required />
             </div>
             <div className="mt-4">
               <Field
@@ -581,6 +606,7 @@ export function Booking() {
               type="submit"
               disabled={
                 busy
+                || Boolean(serviceSlug && !selectedService)
                 || emailCheck.status === "checking"
                 || emailCheck.status !== "valid"
                 || form.pincode.length !== 6
