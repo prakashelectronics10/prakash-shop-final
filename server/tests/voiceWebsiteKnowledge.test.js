@@ -31,7 +31,7 @@ test("voice lookup reaches each requested live homepage section and hides unpubl
   assert.deepEqual([trending.name, trending.averageRating, trending.reviewCount], ["Most Viewed Switch", 4.5, 6]);
 });
 
-test("voice product details fetch the requested public catalog identity, approved ratings and specifications", async (t) => {
+test("voice product details fetch specifications, rating totals and approved review excerpts", async (t) => {
   const id = new Types.ObjectId();
   const product = { _id: id, sourceId: String(id), sourceType: "project-part", name: "Switch", slug: "switch", price: 159,
     stockQuantity: 3, warranty: "12 months", specifications: [{ label: "Current", value: "6 A" }] };
@@ -40,7 +40,8 @@ test("voice product details fetch the requested public catalog identity, approve
     return sourceId === String(id) ? product : null;
   });
   t.mock.method(ProductReview, "aggregate", (pipeline) => {
-    assert.equal(pipeline[0].$match.status, "approved");
+    assert.equal(pipeline[0].$match.status, undefined);
+    if (pipeline[2]) assert.equal(pipeline[2].$lookup.pipeline[0].$match.status, "approved");
     assert.equal(pipeline[0].$match.$or[0].sourceType, "project-part");
     return { option: async () => [{ _id: { sourceType: "project-part", productId: id }, average: 4.75, total: 4,
       reviewExcerpts: [{ text: "Works well", rating: 5 }] }] };

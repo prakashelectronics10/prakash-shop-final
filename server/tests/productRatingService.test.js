@@ -4,7 +4,7 @@ const { Types } = require("mongoose");
 const ProductReview = require("../models/ProductReview");
 const { attachPublicProductRatings, formatPublicReviewDataForModel } = require("../services/productRatingService");
 
-test("catalog ratings batch approved reviews by product identity and preserve products without ratings", async (t) => {
+test("catalog ratings batch all submitted ratings by product identity and preserve unrated products", async (t) => {
   const sharedId = new Types.ObjectId();
   const unratedId = new Types.ObjectId();
   const products = [
@@ -23,7 +23,7 @@ test("catalog ratings batch approved reviews by product identity and preserve pr
   ]);
   assert.equal(aggregate.mock.callCount(), 1);
   const [pipeline] = aggregate.mock.calls[0].arguments;
-  assert.equal(pipeline[0].$match.status, "approved");
+  assert.equal(pipeline[0].$match.status, undefined);
   assert.deepEqual(pipeline[0].$match.$or, [
     { sourceType: "shop-product", productId: { $in: [sharedId, unratedId] } },
     { sourceType: "project-part", productId: { $in: [sharedId] } },

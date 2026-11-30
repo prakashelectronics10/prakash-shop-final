@@ -26,7 +26,7 @@ export function OrderReviewLauncher({ order, autoOpen = false }) {
         <Star size={17} aria-hidden="true" /> {remaining.length === 1 ? "Review your product" : "Review your products"}
         {remaining.length > 1 && <span>{remaining.length}</span>}
       </button>}
-      {submitted && !current && <p className="order-review-feedback" role="status">Thanks! Your review was submitted for approval.</p>}
+      {submitted && !current && <p className="order-review-feedback" role="status">Thanks! Your rating is counted. Your review will appear after approval.</p>}
       {current && <ReviewSheet key={productKey(current)}
         endpoint={`/product-reviews/public/${current.sourceType}/${encodeURIComponent(current.productId)}`}
         productName={current.productName} productImageUrl={current.productImageUrl} verifiedOrderId={order.orderId}

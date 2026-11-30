@@ -73,11 +73,15 @@ exports.getPublicReviews = asyncHandler(async (req, res) => {
   const page = parse(pageNumber, req.query.page, "Invalid review page.");
   const pageSize = 8;
   const [result] = await ProductReview.aggregate([
-    { $match: { ...identity, status: "approved" } },
-    { $sort: { createdAt: 1, _id: 1 } },
+    { $match: identity },
     { $facet: {
-      counts: [{ $group: { _id: "$rating", count: { $sum: 1 } } }],
+      counts: [{ $group: {
+        _id: "$rating", count: { $sum: 1 },
+        approvedCount: { $sum: { $cond: [{ $eq: ["$status", "approved"] }, 1, 0] } },
+      } }],
       items: [
+        { $match: { status: "approved" } },
+        { $sort: { createdAt: 1, _id: 1 } },
         { $skip: (page - 1) * pageSize },
         { $limit: pageSize },
         { $lookup: {
@@ -94,6 +98,7 @@ exports.getPublicReviews = asyncHandler(async (req, res) => {
   const counts = new Map((result?.counts || []).map(({ _id, count }) => [_id, count]));
   const distribution = [5, 4, 3, 2, 1].map((rating) => ({ rating, count: counts.get(rating) || 0 }));
   const total = distribution.reduce((sum, row) => sum + row.count, 0);
+  const approvedTotal = (result?.counts || []).reduce((sum, row) => sum + row.approvedCount, 0);
   const points = distribution.reduce((sum, row) => sum + row.rating * row.count, 0);
   res.set("Cache-Control", "no-store").json({ success: true, data: {
     average: total ? points / total : null,
@@ -102,7 +107,7 @@ exports.getPublicReviews = asyncHandler(async (req, res) => {
     items: (result?.items || []).map(({ _id, rating, review, createdAt, reviewerName }) => ({
       _id, rating, review, createdAt, displayName: reviewerDisplayName(reviewerName),
     })),
-    hasMore: page * pageSize < total,
+    hasMore: page * pageSize < approvedTotal,
   } });
 });
 

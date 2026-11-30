@@ -150,7 +150,7 @@ export function ReviewSheet({ endpoint, productName, productImageUrl, initialRat
                   <label htmlFor="product-review-text">Your review <span>(optional)</span></label>
                   <textarea id="product-review-text" rows={4} maxLength={1200} value={review} disabled={pending}
                     placeholder="What was your experience with this product?" onChange={(event) => setReview(event.target.value)} />
-                  <p>Your first name and last initial appear with your approved rating.</p>
+                  <p>Your rating counts as soon as you submit it. Your review, first name and last initial appear after approval.</p>
                   {error && <p className="product-review-error" role="alert">{error}</p>}
                 </div>
               </>
@@ -209,7 +209,7 @@ export function ProductReviewsSection({ product, sourceType = "shop-product" }) 
           <StarRate value={selectedRating} label="Rate this product" opensDialog onChange={(rating) => { setSubmitted(false); setSelectedRating(rating); }} />
         </div>
       </div>
-      {submitted && <p className="product-review-submitted" role="status"><CheckCircle2 size={18} aria-hidden="true" /> Thanks! Your review was submitted for approval.</p>}
+      {submitted && <p className="product-review-submitted" role="status"><CheckCircle2 size={18} aria-hidden="true" /> Thanks! Your rating is counted. Your review will appear after approval.</p>}
       {summary?.items.length > 0 && (
         <div className="product-reviews-approved">
           <h3>Customer reviews</h3>
@@ -239,7 +239,7 @@ export function ProductReviewsSection({ product, sourceType = "shop-product" }) 
         <button className="product-reviews-more" type="button" onClick={() => setPage((current) => current + 1)}>Load more reviews</button>
       )}
       {selectedRating > 0 && <ReviewSheet endpoint={endpoint} productName={product.name} productImageUrl={product.imageUrl} initialRating={selectedRating}
-        onClose={() => setSelectedRating(0)} onSubmitted={() => { setSelectedRating(0); setSubmitted(true); }} />}
+        onClose={() => setSelectedRating(0)} onSubmitted={() => { setSelectedRating(0); setSubmitted(true); setRetry((current) => current + 1); }} />}
     </section>
   );
 }

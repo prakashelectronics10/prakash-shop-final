@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import toast from "react-hot-toast";
 import { ArrowLeft, ArrowUpRight, BadgePercent, Ban, Check, Expand, Filter, PackageSearch, ShoppingBag, ShoppingCart, Tag, X } from "lucide-react";
@@ -47,7 +47,6 @@ import {
   selectionLabels,
 } from "../../utils/productVariants";
 
-const DESCRIPTION_PREVIEW_LIMIT = 520;
 const CATALOG_BATCH_SIZE = 24;
 
 function mergeCatalogItems(current, incoming) {
@@ -151,29 +150,79 @@ const ProductCard = memo(function ProductCard({ product, onAddToCart, eager = fa
   );
 });
 
+function measureDescriptionPreview(text, probe, probeText, probeTail) {
+  const maxHeight = 2 * parseFloat(getComputedStyle(probe).lineHeight) + 0.5;
+  const fits = () => probe.getBoundingClientRect().height <= maxHeight;
+  probeText.textContent = text;
+  probeTail.hidden = true;
+  if (fits()) return null;
+
+  probeTail.hidden = false;
+  const wordEnds = Array.from(text.matchAll(/\S+/gu), (match) => match.index + match[0].length);
+  const firstWord = text.slice(0, wordEnds[0]);
+  probeText.textContent = firstWord;
+  const cutPoints = fits() ? wordEnds : Array.from(firstWord.matchAll(/./gu), (match) => match.index + match[0].length);
+  let lower = 0;
+  let upper = cutPoints.length;
+  while (lower < upper) {
+    const middle = Math.ceil((lower + upper) / 2);
+    probeText.textContent = text.slice(0, cutPoints[middle - 1]);
+    if (fits()) lower = middle;
+    else upper = middle - 1;
+  }
+  return lower ? text.slice(0, cutPoints[lower - 1]) : "";
+}
+
 function ExpandableDescription({ text }) {
   const [expanded, setExpanded] = useState(false);
-  const description = String(text || "This product is available at Prakash Electronics.").trim();
-  const expandable = description.length > DESCRIPTION_PREVIEW_LIMIT;
+  const [preview, setPreview] = useState(null);
+  const probeRef = useRef(null);
+  const probeTextRef = useRef(null);
+  const probeTailRef = useRef(null);
+  const description = String(text || "").trim() || "This product is available at Prakash Electronics.";
+  const collapsedText = description.replace(/\s+/gu, " ");
+  const expandable = preview !== null;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setExpanded(false);
-  }, [description]);
+    const probe = probeRef.current;
+    let active = true;
+    let width = 0;
+    const measure = (force = false) => {
+      const nextWidth = probe.clientWidth;
+      if (!active || !nextWidth || (!force && nextWidth === width)) return;
+      width = nextWidth;
+      setPreview(measureDescriptionPreview(collapsedText, probe, probeTextRef.current, probeTailRef.current));
+    };
+    const onResize = () => measure();
+    measure();
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(onResize) : null;
+    if (observer) observer.observe(probe.parentElement);
+    else window.addEventListener("resize", onResize);
+    document.fonts?.ready.then(() => measure(true));
+    return () => {
+      active = false;
+      observer?.disconnect();
+      if (!observer) window.removeEventListener("resize", onResize);
+    };
+  }, [collapsedText]);
 
   return (
-    <div className={`product-detail-description ${expanded || !expandable ? "expanded" : "collapsed"}`}>
-      <p id="product-detail-description-text">{description}</p>
-      {expandable ? (
-        <button
-          type="button"
-          className="description-toggle-button"
-          onClick={() => setExpanded((current) => !current)}
-          aria-expanded={expanded}
-          aria-controls="product-detail-description-text"
-        >
-          {expanded ? "View less" : "View more"}
-        </button>
-      ) : null}
+    <div className={`product-detail-description ${expanded ? "expanded" : "collapsed"}`}>
+      <p id="product-detail-description-text">
+        {expanded ? description : preview ?? collapsedText}
+        {expandable && <span className="product-detail-description-tail">
+          {expanded ? " " : "... "}
+          <button type="button" className="description-toggle-button" onClick={() => setExpanded((current) => !current)}
+            aria-expanded={expanded} aria-controls="product-detail-description-text">
+            {expanded ? "View less" : "View more"}
+          </button>
+        </span>}
+      </p>
+      <p ref={probeRef} className="product-detail-description-probe" aria-hidden="true">
+        <span ref={probeTextRef} />
+        <span ref={probeTailRef} className="product-detail-description-tail">{"... "}<span className="description-toggle-button">View more</span></span>
+      </p>
     </div>
   );
 }
@@ -373,24 +422,22 @@ function ProductInformation({ product }) {
   return (
     <section className="product-information-panel" aria-labelledby="product-information-title">
       <h2 id="product-information-title">Complete information</h2>
-      {specificationFacts.length > 0 && (
-        <dl className="product-information-grid">
-          {specificationFacts.map((item) => (
-            <DetailFact key={`${item.label}-${item.value}`} label={item.label || "Specification"} value={item.value} />
-          ))}
-        </dl>
-      )}
-      {specificationNotes.length > 0 && (
-        <ul className="product-information-notes">
-          {specificationNotes.map(({ label }, index) => <li key={`${label}-${index}`}>{label}</li>)}
-        </ul>
-      )}
-      {merchantFacts.length > 0 && (
+      {(merchantFacts.length > 0 || specificationFacts.length > 0 || specificationNotes.length > 0) && (
         <div className="product-information-group">
           <h3>Identification &amp; specifications</h3>
-          <dl className="product-information-grid">
-            {merchantFacts.map(([label, value]) => <DetailFact key={label} label={label} value={value} />)}
-          </dl>
+          {(merchantFacts.length > 0 || specificationFacts.length > 0) && (
+            <dl className="product-information-grid">
+              {merchantFacts.map(([label, value]) => <DetailFact key={label} label={label} value={value} />)}
+              {specificationFacts.map(({ _id, label, value }, index) => (
+                <DetailFact key={`attribute-${_id || index}`} label={label || "Specification"} value={value} />
+              ))}
+            </dl>
+          )}
+          {specificationNotes.length > 0 && (
+            <ul className="product-information-notes">
+              {specificationNotes.map(({ label }, index) => <li key={`${label}-${index}`}>{label}</li>)}
+            </ul>
+          )}
         </div>
       )}
       {shippingFacts.length > 0 && (

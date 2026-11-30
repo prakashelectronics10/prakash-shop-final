@@ -3350,6 +3350,37 @@ button.stat-card:focus-visible {
 .admin-form-section { display: grid; gap: .85rem; margin-top: .35rem; border: 1px solid var(--border); border-radius: 16px; padding: 1.05rem 1.1rem; color: var(--text); background: var(--surface-strong); box-shadow: inset 0 1px 0 rgba(255,255,255,.035); }
 .admin-form-section > h3 { margin: 0; color: var(--text); font-size: 1rem; }
 .admin-form-section > .muted { margin: -.35rem 0 .15rem; color: var(--muted); }
+.admin-product-attributes-list { display: grid; gap: .65rem; }
+.admin-product-attribute-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
+  grid-template-areas: "label value remove";
+  gap: .65rem;
+  padding: .7rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.admin-product-attribute-label { grid-area: label; align-content: start; }
+.admin-product-attribute-value { grid-area: value; }
+.admin-product-attribute-row .field input,
+.admin-product-attribute-row .field textarea { min-height: 42px; }
+.admin-product-attribute-row .field textarea { resize: vertical; }
+.admin-product-attribute-row .field :is(input, textarea):focus-visible { border-color: #60a5fa; }
+.admin-product-attribute-row .admin-product-attribute-remove {
+  grid-area: remove;
+  align-self: start;
+  width: 42px;
+  min-height: 42px;
+  margin-top: 25px;
+  padding: 0;
+}
+.admin-form-section > .admin-product-attribute-add { justify-self: start; }
+@media (max-width: 540px) {
+  .admin-product-attribute-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "label remove" "value value";
+  }
+}
 .admin-product-gallery-list { display: grid; gap: .55rem; }
 .admin-product-gallery-list > div { display: grid; grid-template-columns: 58px minmax(0,1fr) auto; gap: .6rem; align-items: center; border: 1px solid var(--border); border-radius: 12px; padding: .5rem; color: var(--text); background: rgba(255,255,255,.025); }
 .admin-product-gallery-list img { width: 58px; height: 58px; border-radius: 9px; object-fit: contain; background: #fff; }

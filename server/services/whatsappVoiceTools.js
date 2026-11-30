@@ -225,7 +225,7 @@ function createVoiceTools({ call, account, consent, stopped = () => false, endCa
       if (options.onlineIssue) logger.warn("whatsapp.voice.online_checkout_unavailable", { reason: options.onlineIssue });
       return options;
     }, withPhone),
-    search_products: tool("Browse the current shop and wiring catalog or search by product name or keywords from the listing. Return current prices, stock, approved rating summary and selectable IDs. Use the next page when the caller wants more.", z.strictObject({
+    search_products: tool("Browse the current shop and wiring catalog or search by product name or keywords from the listing. Return current prices, stock, rating summary and selectable IDs. Use the next page when the caller wants more.", z.strictObject({
       query: text(120).optional(), category: text(100).optional(), page: pageNumber,
     }), async ({ query, category, page = 1 }) => searchVoiceProducts({ search: query, category, page }, deps.searchPublicProducts)),
     get_product_details: tool("Read one active product's description, specifications, warranty, shipping, variant prices and stock, average rating, and approved review excerpts. Use the exact source type and ID from search or a storefront product list. Use later pages for more specifications or variants.", z.strictObject({

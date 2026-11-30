@@ -67,7 +67,7 @@ test("submission rechecks eligibility and persists only a valid pending review",
   await assert.rejects(request(reviews.submitReview, input), { statusCode: 409, message: /already been submitted/ });
 });
 
-test("public summary orders approved cards by submission time and calculates the overall rating", async (t) => {
+test("public summary counts every rating and paginates only approved review cards", async (t) => {
   const createdAt = new Date();
   const earlierCreatedAt = new Date(createdAt.getTime() - 60_000);
   const reviewId = new Types.ObjectId();
@@ -76,7 +76,9 @@ test("public summary orders approved cards by submission time and calculates the
     { _id: earlierReviewId, rating: 2, review: "", createdAt: earlierCreatedAt },
     { _id: reviewId, rating: 5, review: "Excellent", createdAt, reviewerName: "Aarav Kumar Sharma", orderId: "PEPRIVATE" },
   ];
-  const aggregate = t.mock.method(ProductReview, "aggregate", async () => [{ counts: [{ _id: 5, count: 2 }, { _id: 2, count: 1 }], items }]);
+  const aggregate = t.mock.method(ProductReview, "aggregate", async () => [{ counts: [
+    { _id: 5, count: 2, approvedCount: 1 }, { _id: 2, count: 1, approvedCount: 1 },
+  ], items }]);
   const { data } = await request(reviews.getPublicReviews);
   assert.equal(data.average, 4);
   assert.equal(data.total, 3);
@@ -86,12 +88,20 @@ test("public summary orders approved cards by submission time and calculates the
     { _id: reviewId, rating: 5, review: "Excellent", createdAt, displayName: "Aarav S." },
   ]);
   const [pipeline] = aggregate.mock.calls[0].arguments;
-  assert.equal(pipeline[0].$match.status, "approved");
-  assert.deepEqual(pipeline[1].$sort, { createdAt: 1, _id: 1 });
-  const itemStages = pipeline[2].$facet.items;
-  assert.deepEqual(itemStages[2].$lookup.pipeline, [{ $project: { _id: 0, "customer.name": 1 } }]);
-  assert.equal(itemStages[2].$lookup.localField, "order");
-  assert.deepEqual(Object.keys(itemStages[3].$project), ["_id", "rating", "review", "createdAt", "reviewerName"]);
+  assert.equal(pipeline[0].$match.status, undefined);
+  assert.deepEqual(pipeline[1].$facet.counts[0].$group.approvedCount, { $sum: { $cond: [{ $eq: ["$status", "approved"] }, 1, 0] } });
+  const itemStages = pipeline[1].$facet.items;
+  assert.deepEqual(itemStages[0].$match, { status: "approved" });
+  assert.deepEqual(itemStages[1].$sort, { createdAt: 1, _id: 1 });
+  assert.deepEqual(itemStages[4].$lookup.pipeline, [{ $project: { _id: 0, "customer.name": 1 } }]);
+  assert.equal(itemStages[4].$lookup.localField, "order");
+  assert.deepEqual(Object.keys(itemStages[5].$project), ["_id", "rating", "review", "createdAt", "reviewerName"]);
+  aggregate.mock.mockImplementation(async () => [{ counts: [{ _id: 4, count: 10, approvedCount: 0 }], items: [] }]);
+  const unapproved = (await request(reviews.getPublicReviews)).data;
+  assert.equal(unapproved.total, 10);
+  assert.equal(unapproved.average, 4);
+  assert.equal(unapproved.hasMore, false);
+  assert.deepEqual(unapproved.items, []);
   aggregate.mock.mockImplementation(async () => [{ counts: [], items: [] }]);
   assert.equal((await request(reviews.getPublicReviews)).data.average, null);
 });

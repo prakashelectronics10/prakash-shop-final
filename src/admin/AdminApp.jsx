@@ -34,6 +34,7 @@ import ProductReviewsModule from "./ProductReviewsModule";
 import AdminToggle from "./AdminToggle";
 import AdminFormModal from "./AdminFormModal";
 import ProductVariantsManager from "./ProductVariantsManager";
+import { ProductAttributesEditor, productAttributePayload, productAttributeRows } from "./ProductAttributesEditor";
 import { GalleryPreview, GalleryRatioSelect } from "./GalleryPreview";
 import "./AdminApp.css";
 
@@ -3206,7 +3207,7 @@ function ProjectPartsManager({ parts, metaCatalog, runAction, busy }) {
     imageUrl: "",
     images: [],
     tags: "",
-    specifications: "",
+    specifications: [],
     sku: "",
     brand: "",
     gtin: "",
@@ -3302,7 +3303,7 @@ function ProjectPartsManager({ parts, metaCatalog, runAction, busy }) {
       imageUrl: part.imageUrl || "",
       images: Array.isArray(part.images) ? part.images : [],
       tags: arrayToLines(part.tags),
-      specifications: Array.isArray(part.specifications) ? part.specifications.map((item) => `${item.label || ""}: ${item.value || ""}`).join("\n") : "",
+      specifications: productAttributeRows(part.specifications),
       sku: part.sku || "",
       brand: part.brand || part.subCategory || "",
       gtin: part.gtin || "",
@@ -3332,10 +3333,6 @@ function ProjectPartsManager({ parts, metaCatalog, runAction, busy }) {
 
   const save = () => runAction(async () => {
     const pricing = buildPricingPayload(form);
-    const specifications = linesToArray(form.specifications).map((line) => {
-      const [label, ...rest] = line.split(":");
-      return { label: label.trim(), value: rest.join(":").trim() };
-    }).filter((item) => item.label || item.value);
     const payload = {
       ...form,
       category: String(form.category || "").trim() || "Wiring Products",
@@ -3347,7 +3344,7 @@ function ProjectPartsManager({ parts, metaCatalog, runAction, busy }) {
       displayOrder: Number(form.displayOrder || 0),
       tags: linesToArray(form.tags),
       images: form.images,
-      specifications,
+      specifications: productAttributePayload(form.specifications),
       weight: { value: form.weightValue === "" ? null : Number(form.weightValue), unit: form.weightUnit },
       shipping: { deliveryEstimate: form.shippingDeliveryEstimate, chargeNote: form.shippingChargeNote },
       isTopProduct: form.isTopProduct === true,
@@ -3542,6 +3539,7 @@ function ProjectPartsManager({ parts, metaCatalog, runAction, busy }) {
           <Input label="Display Order" type="number" value={form.displayOrder} onChange={(displayOrder) => setForm({ ...form, displayOrder })} />
           <Textarea label="Tags (comma or line separated)" rows={2} value={form.tags} onChange={(tags) => setForm({ ...form, tags })} />
         </div>
+        <ProductAttributesEditor rows={form.specifications} onChange={(specifications) => setForm((current) => ({ ...current, specifications }))} />
         <div className="admin-form-section">
           <h3>Merchant information</h3>
           <p className="muted">Use genuine manufacturer identifiers only; leave unissued GTIN/MPN values blank.</p>
@@ -3569,7 +3567,6 @@ function ProjectPartsManager({ parts, metaCatalog, runAction, busy }) {
             <Input label="Delivery estimate" value={form.shippingDeliveryEstimate} onChange={(shippingDeliveryEstimate) => setForm({ ...form, shippingDeliveryEstimate })} />
             <Input label="Delivery charge note" value={form.shippingChargeNote} onChange={(shippingChargeNote) => setForm({ ...form, shippingChargeNote })} />
           </div>
-          <Textarea label="Specifications (Label: Value per line)" rows={3} value={form.specifications} onChange={(specifications) => setForm({ ...form, specifications })} />
           <Input label="SEO title (optional)" value={form.seoTitle} onChange={(seoTitle) => setForm({ ...form, seoTitle })} />
           <Textarea label="SEO description (optional)" rows={3} value={form.seoDescription} onChange={(seoDescription) => setForm({ ...form, seoDescription })} />
         </div>
@@ -3842,7 +3839,7 @@ function ShopProductsManager({ products, metaCatalog, runAction, busy }) {
     imageUrl: "",
     images: [],
     tags: "",
-    specifications: "",
+    specifications: [],
     sku: "",
     brand: "",
     gtin: "",
@@ -3903,9 +3900,7 @@ function ShopProductsManager({ products, metaCatalog, runAction, busy }) {
       imageUrl: product.imageUrl || "",
       images: Array.isArray(product.images) ? product.images : [],
       tags: arrayToLines(product.tags),
-      specifications: Array.isArray(product.specifications)
-        ? product.specifications.map((item) => `${item.label || ""}: ${item.value || ""}`).join("\n")
-        : "",
+      specifications: productAttributeRows(product.specifications),
       sku: product.sku || "",
       brand: product.brand || "",
       gtin: product.gtin || "",
@@ -3940,11 +3935,6 @@ function ShopProductsManager({ products, metaCatalog, runAction, busy }) {
   };
 
   const save = () => runAction(async () => {
-    const specifications = linesToArray(form.specifications).map((line) => {
-      const [label, ...rest] = line.split(":");
-      return { label: label.trim(), value: rest.join(":").trim() };
-    }).filter((item) => item.label || item.value);
-
     const pricing = buildPricingPayload(form);
     const payload = {
       ...form,
@@ -3954,7 +3944,7 @@ function ShopProductsManager({ products, metaCatalog, runAction, busy }) {
       quantity: clampAdminQuantity(form.quantity),
       displayOrder: Number(form.displayOrder || 0),
       tags: linesToArray(form.tags),
-      specifications,
+      specifications: productAttributePayload(form.specifications),
       images: form.images,
       weight: { value: form.weightValue === "" ? null : Number(form.weightValue), unit: form.weightUnit },
       dimensions: {
@@ -4144,10 +4134,8 @@ function ShopProductsManager({ products, metaCatalog, runAction, busy }) {
             <div key={`${image.url}-${index}`}><img src={image.url} alt="" /><input value={image.alt || ""} onChange={(event) => setForm((current) => ({ ...current, images: current.images.map((item, itemIndex) => itemIndex === index ? { ...item, alt: event.target.value } : item) }))} placeholder="Accessible image description" /><button type="button" onClick={() => setForm((current) => ({ ...current, images: current.images.filter((_, itemIndex) => itemIndex !== index) }))}>Remove</button></div>
           ))}</div>}
         </div>
-        <div className="two-col">
-          <Textarea label="Tags / Keywords (comma or line separated)" rows={3} value={form.tags} onChange={(tags) => setForm({ ...form, tags })} />
-          <Textarea label="Specifications (Label: Value per line)" rows={3} value={form.specifications} onChange={(specifications) => setForm({ ...form, specifications })} />
-        </div>
+        <Textarea label="Tags / Keywords (comma or line separated)" rows={3} value={form.tags} onChange={(tags) => setForm({ ...form, tags })} />
+        <ProductAttributesEditor rows={form.specifications} onChange={(specifications) => setForm((current) => ({ ...current, specifications }))} />
         <div className="admin-form-section">
           <h3>Merchant &amp; product identity</h3>
           <p className="muted">Use real manufacturer identifiers only. Leave GTIN or MPN blank when the manufacturer has not issued one.</p>
