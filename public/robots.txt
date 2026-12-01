@@ -1,5 +1,8 @@
 User-agent: *
 Allow: /
 Disallow: /api/
+Allow: /api/public/site$
+Allow: /api/shop-products/public/
+Allow: /api/project-parts/public/
 
 Sitemap: https://prakashshop.in/sitemap.xml

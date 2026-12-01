@@ -135,6 +135,8 @@ test("published services and products advertise the same canonical URLs that ope
   assert.match(detailHtml, /<h1>AC Repair<\/h1>/);
   assert.match(detailHtml, /href="\/booking\?service=ac%20repair"/);
   assert.match(detailHtml, /Split AC &amp; window AC/);
+  const initialServices = /<script type="application\/json" id="initial-repair-services">(.*?)<\/script>/;
+  assert.deepEqual(JSON.parse(initialServices.exec(detailHtml)[1]), [service]);
   const schema = readSchema(detailHtml, "data-service-seo")["@graph"][0];
   assert.equal(schema["@type"], "Service");
   assert.equal(schema.url, `${origin}${path}`);
@@ -148,6 +150,7 @@ test("published services and products advertise the same canonical URLs that ope
   assert.doesNotMatch(home, /href="\/learn-more\?service=hidden"/);
   assert.ok(home.includes(`href="${bannerPath}">Speaker spotlight`));
   assert.ok(home.includes(`href="${updatePath}">Workshop update`));
+  assert.doesNotMatch(home, initialServices);
   const products = await fetch(`${base}/products`).then((response) => response.text());
   assert.match(products, /href="\/product\/bluetooth-speaker">Bluetooth Speaker/);
   assert.match(products, /<link rel="amphtml" href="https:\/\/prakashshop\.in\/amp\/products" \/>/);
@@ -171,6 +174,7 @@ test("published services and products advertise the same canonical URLs that ope
       assert.match(html, /"@type":"ContactPoint".*https:\/\/wa\.me\//);
     }
     if (path === "/gallery") assert.equal(readSchema(html, "data-gallery-seo").image[0].name, galleryTitle);
+    if (path === "/learn-more") assert.deepEqual(JSON.parse(initialServices.exec(html)[1]), [service]);
   }
 
   const legacyHost = { redirect: "manual", headers: { "x-forwarded-host": "prakashelectronics.in" } };

@@ -54,6 +54,11 @@ function withStructuredData(html, attribute, data) {
   return html.replace("</head>", () => `<script type="application/ld+json" ${attribute}>${json}</script></head>`);
 }
 
+function withInitialServices(html, services) {
+  const data = JSON.stringify(services).replace(/</g, "\\u003c");
+  return html.replace("</head>", () => `<script type="application/json" id="initial-repair-services">${data}</script></head>`);
+}
+
 function breadcrumbData(origin, name, url, catalog) {
   const links = [{ name: "Home", url: `${origin}/` }];
   if (catalog) links.push({ name: catalog.name, url: `${origin}${catalog.path}` });
@@ -94,8 +99,8 @@ function renderServiceDetails(html, service, meta, origin) {
     ],
   });
   const detail = service.detail || {};
-  return withInitialContent(withSchema, `
-    <a href="/#services">Back to services</a>
+  return withInitialContent(withInitialServices(withSchema, [service]), `
+    <a href="/learn-more">Back to services</a>
     <h1>${escapeHtml(name)}</h1>
     <p>${escapeHtml(overview)}</p>
     ${imageBlock(image, name)}
@@ -140,9 +145,9 @@ function renderServiceDirectory(html, services, origin, { home = false, promotio
       url: `${origin}${servicePath(slug)}`,
     })),
   }) : html;
-  return withInitialContent(withSchema, `
-    <h1>${home ? "Prakash Electronics and Electricals" : "Browse services"}</h1>
-    ${home ? "<p>Repair services, wiring accessories and electronics products in Chitarpur.</p><h2>Our Services</h2>" : ""}
+  return withInitialContent(home ? withSchema : withInitialServices(withSchema, services), `
+    <h1>${home ? "Prakash Electronics and Electricals" : "Browse repair services"}</h1>
+    ${home ? "<p>Repair services, wiring accessories and electronics products in Chitarpur.</p><h2>Our Services</h2>" : "<p>Choose an appliance to see what we repair and how to book.</p>"}
     <ul${home ? ' id="services"' : ""}>${links}</ul>
     <p><a href="/products">Shop products</a> · <a href="/wiring-parts">Wiring accessories</a></p>
     ${home ? renderPromotionLinks(promotions, featuredProducts) : ""}

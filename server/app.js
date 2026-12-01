@@ -114,7 +114,10 @@ app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true, limit: "10mb" }));
 app.use(cookieParser());
 app.use(mongoSanitize());
-app.use("/api", writeLimiter);
+app.use("/api", (_req, res, next) => {
+  res.set("X-Robots-Tag", "noindex");
+  next();
+}, writeLimiter);
 
 function isAllowedCorsOrigin(origin) {
   if (!origin) return true;
@@ -292,6 +295,9 @@ app.get("/robots.txt", (_req, res) => {
     "User-agent: *",
     "Allow: /",
     "Disallow: /api/",
+    "Allow: /api/public/site$",
+    "Allow: /api/shop-products/public/",
+    "Allow: /api/project-parts/public/",
     "",
     `Sitemap: ${CANONICAL_ORIGIN}/sitemap.xml`,
     "",

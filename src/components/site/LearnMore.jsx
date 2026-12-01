@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   ArrowLeft,
   CalendarCheck,
@@ -21,12 +22,26 @@ import { getIcon } from "./iconMap";
 import { WhatsAppSuggestionButton } from "./WhatsAppSuggestionButton";
 import "./LearnMore.css";
 
+function readInitialServices() {
+  const data = document.getElementById("initial-repair-services")?.textContent;
+  if (!data) return [];
+  try {
+    const services = JSON.parse(data);
+    return Array.isArray(services) ? services : [];
+  } catch {
+    return [];
+  }
+}
+
 export function LearnMore() {
   const params = new URLSearchParams(window.location.search);
   const slugs = params.getAll("service");
   const service = slugs.length === 1 ? slugs[0].trim() : "";
   const { products, loading, error, data, contact } = useSiteData();
-  const services = products.filter((item) => item.slug && item.title && item.isActive !== false);
+  const [initialServices] = useState(readInitialServices);
+  const catalogueUnavailable = Boolean(error || data?.serviceCatalogueUnavailable);
+  const source = initialServices.length && (loading || catalogueUnavailable) ? initialServices : products;
+  const services = source.filter((item) => item.slug && item.title && item.isActive !== false);
   const product = service ? services.find((item) => item.slug === service) : null;
   const directoryLoading = loading && !services.length;
   const missing = !directoryLoading && Boolean(service || slugs.length > 1);
@@ -40,7 +55,7 @@ export function LearnMore() {
             services={services}
             loading={directoryLoading}
             missing={missing}
-            catalogueUnavailable={Boolean(error || data?.serviceCatalogueUnavailable)}
+            catalogueUnavailable={catalogueUnavailable}
             whatsappHref={getWhatsappHref(contact)}
           />
         )}

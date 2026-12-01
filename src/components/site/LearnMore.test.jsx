@@ -14,9 +14,10 @@ const mockServices = [
   { slug: "water-purifier", title: "Water Purifier Service", detail: { idealFor: ["* Slow water flow."] } },
   { slug: "inactive", title: "Unpublished Repair", isActive: false },
 ];
+const mockSiteData = { products: mockServices, content: {}, contact: { whatsappNumber: "919111111111" } };
 
 jest.mock("../../context/SiteDataContext", () => ({
-  useSiteData: () => ({ products: mockServices, content: {}, contact: { whatsappNumber: "919111111111" } }),
+  useSiteData: () => mockSiteData,
 }));
 jest.mock("./PulseOrbAnimation", () => ({ PulseOrbAnimation: () => null }));
 
@@ -53,6 +54,43 @@ test.each([
     expect(cards[1].querySelector(".lucide-tv")).not.toBeNull();
   } finally {
     act(() => root.unmount());
+    window.history.replaceState(null, "", originalLocation);
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
+  }
+});
+
+test("keeps a published repair visible when the site API fails and uses the catalogue when it recovers", () => {
+  const originalLocation = window.location.href;
+  const previousActEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  window.history.replaceState(null, "", "/learn-more?service=ac%20repair");
+  const initial = document.createElement("script");
+  initial.type = "application/json";
+  initial.id = "initial-repair-services";
+  initial.textContent = JSON.stringify([mockServices[0]]);
+  document.head.append(initial);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  function render() {
+    act(() => root.render(<CartProvider><LearnMore /></CartProvider>));
+    return container.querySelector("main h1").textContent;
+  }
+
+  try {
+    mockSiteData.products = [];
+    mockSiteData.loading = true;
+    expect(render()).toContain("AC Repair");
+    mockSiteData.loading = false;
+    mockSiteData.error = "Failed to load site data";
+    expect(render()).toContain("AC Repair");
+    mockSiteData.error = "";
+    expect(render()).toBe("Service unavailable");
+  } finally {
+    mockSiteData.products = mockServices;
+    delete mockSiteData.loading;
+    delete mockSiteData.error;
+    act(() => root.unmount());
+    initial.remove();
     window.history.replaceState(null, "", originalLocation);
     globalThis.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
   }

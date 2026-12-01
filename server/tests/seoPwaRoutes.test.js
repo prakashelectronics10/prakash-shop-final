@@ -16,12 +16,18 @@ async function withServer(run) {
   }
 }
 
-test("robots keeps noindex pages crawlable and blocks API endpoints", async () => {
+test("robots allows public rendering data and keeps the API out of the index", async () => {
   await withServer(async (baseUrl) => {
     const robots = await fetch(`${baseUrl}/robots.txt`).then((response) => response.text());
     assert.match(robots, /Disallow: \/api\//);
+    assert.match(robots, /Allow: \/api\/public\/site\$/);
+    assert.match(robots, /Allow: \/api\/shop-products\/public\//);
+    assert.match(robots, /Allow: \/api\/project-parts\/public\//);
     assert.doesNotMatch(robots, /Disallow: \/(?:cart|checkout|orders|prakash-control-panel)/);
     assert.match(robots, /Sitemap: https:\/\/prakashshop\.in\/sitemap\.xml/);
+    const publicSite = await fetch(`${baseUrl}/api/public/site`);
+    assert.equal(publicSite.status, 200);
+    assert.equal(publicSite.headers.get("x-robots-tag"), "noindex");
   });
 });
 
