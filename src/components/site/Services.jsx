@@ -187,7 +187,12 @@ export function Services({ sectionId = "services" }) {
           <h2 className="mt-4 font-display text-3xl font-bold sm:text-4xl md:text-5xl">
             {section.title} <span className="text-gradient">{section.highlight}</span>
           </h2>
-          <p className="mt-4 text-muted-foreground">{section.description}</p>
+          <p className="mt-4 text-muted-foreground">
+            {section.description}{" "}
+            <a className="inline-block font-medium text-primary underline underline-offset-2" href="/learn-more" aria-label="Learn more about our repair services">
+              Learn more
+            </a>
+          </p>
         </div>
 
         <div className="services-carousel-bleed relative mt-8 sm:mt-10">
