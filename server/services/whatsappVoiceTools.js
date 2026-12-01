@@ -34,9 +34,17 @@ function agreesToReview(words, requests) {
 
 const orderRequests = [
   /^(?:please )?(?:go ahead(?: and (?:place|confirm) (?:it|(?:the |my )?order))?|(?:place|confirm) (?:it|(?:the |my )?order))(?: please)?$/iu,
-  /^(?:please )?(?:aap )?(?:(?:mera |yeh? )?order )?(?:confirm |place )?(?:karo|kijiye|kar do|kar dijiye|kar dena|kar dein)$/iu,
-  /^(?:आप )?(?:(?:मेरा |ये |यह )?ऑर्डर )?(?:कन्फर्म |प्लेस )?(?:कीजिए|करो|कर दो|कर दीजिए|कर देना|कर दें)$/u,
+  /^(?:please )?(?:aap )?(?:(?:mera |mere |yeh? |is )?order )?(?:confirm |place )?(?:karo|kijiye|kar do|kar dijiye|kar dena|kar dein|karein)$/iu,
+  /^(?:आप )?(?:(?:मेरा |मेरे |ये |यह |इस )?ऑर्डर )?(?:कन्फर्म |प्लेस )?(?:कीजिए|कीजिये|करो|कर दो|कर दीजिए|कर दीजिये|कर देना|कर दें|करें|करे)$/u,
 ];
+
+function agreesToOrder(words) {
+  const request = words.replace(/^(?:(?:ji|jee) (?=bilkul(?: |$))|जी (?=बिल्कुल(?: |$)))/iu, "")
+    .replace(/(?:ऑर्डर|आर्डर|ऑडर|अडर)/gu, "ऑर्डर")
+    .replace(/पलेस/gu, "प्लेस")
+    .replace(/ (?:please|right now|jaldi(?: se)?|abhi|प्ली[ज़ज]|जल्दी(?: से)?|अभी)$/iu, "");
+  return agreesToReview(request, orderRequests);
+}
 const confirmation = {
   callback: /^(?:please call me back|(?:haan )?mujhe callback kijiye|मुझे कॉलबैक कीजिए)$/iu,
   summary: /^(?:save the call topic|call ka topic save kijiye|कॉल का विषय सेव कीजिए)$/iu,
@@ -77,7 +85,7 @@ function createConfirmation() {
       if (!isFinal || !itemId || itemId !== activeItem) return;
       activeItem = undefined;
       if (typeof transcript !== "string") return;
-      const words = transcript.toLowerCase().normalize("NFKC").replace(/[,.!?।]/gu, "")
+      const words = transcript.toLowerCase().normalize("NFKC").replace(/[,.!?।]/gu, " ")
         .replace(/कन्फ़र्म|कंफ़र्म|कंफर्म|कनफर्म/gu, "कन्फर्म")
         .replace(/व्हाट्सएप|व्हाट्सएप्प|वॉट्सऐप|वॉट्सएप/gu, "व्हाट्सऐप")
         .trim().replace(/\s+/g, " ");
@@ -86,7 +94,7 @@ function createConfirmation() {
       const message = messageSuffix.test(words);
       const response = words.replace(messageSuffix, "");
       const approved = pending.kind === "repair" ? agreesToReview(response, repairRequests)
-        : pending.kind === "order" ? agreesToReview(response, orderRequests) : confirmation[pending.kind].test(response);
+        : pending.kind === "order" ? agreesToOrder(response) : confirmation[pending.kind].test(response);
       if (approved) {
         grant = { kind: pending.kind, message, expires: Date.now() + 15_000 };
       }
@@ -167,7 +175,7 @@ function createVoiceTools({ call, account, consent, stopped = () => false, endCa
     return Boolean(exists) && !stopped();
   }
 
-  function tool(description, parameters, run, { requiresPhone = false, requiresActiveCall = false } = {}) {
+  function tool(description, parameters, run, { requiresPhone = false, requiresActiveCall = false, checkoutStep } = {}) {
     return {
       description, parameters,
       execute(input, { abortSignal } = {}) {
@@ -179,9 +187,14 @@ function createVoiceTools({ call, account, consent, stopped = () => false, endCa
           if (requiresActiveCall && !await callIsActive()) return unavailable;
           const data = await run(parsed.data);
           return requiresActiveCall && (stopped() || abortSignal?.aborted) ? unavailable : data;
-        }).catch(() => {
-          logger.warn("whatsapp.voice.tool_failed");
+        }).catch((error) => {
+          logger.warn("whatsapp.voice.tool_failed", checkoutStep && {
+            checkoutStep, errorType: error?.name, code: typeof error?.code === "number" ? error.code : undefined,
+          });
           return unavailable;
+        }).then((result) => {
+          if (checkoutStep) logger.info("whatsapp.voice.checkout", { checkoutStep, outcome: result?.status || "ready" });
+          return result;
         });
         tail = result;
         return result;
@@ -192,6 +205,8 @@ function createVoiceTools({ call, account, consent, stopped = () => false, endCa
   const empty = z.strictObject({});
   const withPhone = { requiresPhone: true };
   const forCallerOrders = { requiresPhone: true, requiresActiveCall: true };
+  const retryOrderConfirmation = { status: "awaiting_confirmation",
+    instruction: "The order is not created and no payment message is queued. Ask briefly if the caller wants you to place the reviewed order, then listen and call submit_order again after their answer." };
   const instructionsFor = (kind, method) => {
     const status = "awaiting_confirmation";
     if (kind === "repair") return { status,
@@ -228,7 +243,7 @@ function createVoiceTools({ call, account, consent, stopped = () => false, endCa
     get_order_options: tool("Check which payment methods this store currently supports before collecting delivery details. Offer only methods returned as available.", empty, async () => {
       if (!account) return { status: "checkout_unavailable" };
       return deps.getCheckoutOptions(account);
-    }, withPhone),
+    }, { ...withPhone, checkoutStep: "options" }),
     search_products: tool("Browse the current shop and wiring catalog or search by product name or keywords from the listing. Return current prices, stock, rating summary and selectable IDs. Use the next page when the caller wants more.", z.strictObject({
       query: text(120).optional(), category: text(100).optional(), page: pageNumber,
     }), async ({ query, category, page = 1 }) => searchVoiceProducts({ search: query, category, page }, deps.searchPublicProducts)),
@@ -288,15 +303,15 @@ function createVoiceTools({ call, account, consent, stopped = () => false, endCa
       conversation.checkout = null;
       patch.customer.phone ||= phones[0];
       return orderReview(await deps.previewCheckout({ account, conversation, patch }), method);
-    }, withPhone),
-    submit_order: tool("Place the reviewed order after the caller gives a clear yes in their own words. Give the Order ID and report that online orders await payment and the Pay Now message will go to this WhatsApp.", empty, async () => {
+    }, { ...withPhone, checkoutStep: "review" }),
+    submit_order: tool("Place the reviewed order after the caller gives a clear yes in their own words. Wait for this result before saying the order was placed or the Pay Now message is coming. Read the returned Order ID for a created order.", empty, async () => {
       if (orderResult) return orderResult;
       const alreadyCreated = Boolean(conversation.checkout?.orderId);
       if (!order) return { status: "review_required" };
-      if (!alreadyCreated && !await consent.waitFor("order")) return instructionsFor("order", order.method);
+      if (!alreadyCreated && !await consent.waitFor("order")) return retryOrderConfirmation;
       if (!await callIsActive()) return unavailable;
       const grant = consent.get("order");
-      if (!alreadyCreated && !grant) return instructionsFor("order", order.method);
+      if (!alreadyCreated && !grant) return retryOrderConfirmation;
       if (!alreadyCreated) conversation.voiceMessaging = order.method === "online" || grant.message;
       const result = await deps.handleCheckoutButton({ account, conversation,
         buttonReplyId: `checkout:${order.method}:${order.token}` });
@@ -328,7 +343,7 @@ function createVoiceTools({ call, account, consent, stopped = () => false, endCa
         orderResult = payment;
       }
       return orderResult;
-    }, withPhone),
+    }, { ...withPhone, checkoutStep: "submit" }),
     discard_review: tool("If the caller cancels an unsubmitted review, discard that draft and its confirmation. This cannot cancel an existing booking or order.", z.strictObject({
       kind: z.enum(["repair", "order"]),
     }), async ({ kind }) => {

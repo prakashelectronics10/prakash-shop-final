@@ -308,12 +308,14 @@ test("repair accepts natural consent in English, Hindi and Hinglish only after t
 });
 
 test("order accepts fresh affirmative speech across supported languages and rejects corrections", () => {
-  for (const answer of ["Yes, place it.", "Haan, order kar dijiye.", "जी हाँ।", "ठीक है, ऑर्डर कर दीजिए।"]) {
+  for (const answer of ["Yes, place it.", "Haan, order kar dijiye.", "जी हाँ।", "ठीक है, ऑर्डर कर दीजिए।",
+    "जी बिल्कुल, मेरा ऑर्डर प्लेस करें जल्दी।", "जी बिल्कुल मेरे अडर पलेस करे जल्दी", "Ji bilkul, mera order place karein jaldi."]) {
     const consent = createConfirmation();
     speech(consent, answer, "early");
     consent.arm("order");
     assert.equal(consent.get("order"), null);
-    for (const [index, correction] of ["Yes, but change the quantity", "Hmm", "हाँ लेकिन पता गलत है"].entries()) {
+    for (const [index, correction] of ["Yes, but change the quantity", "Hmm", "हाँ लेकिन पता गलत है",
+      "जी बिल्कुल नहीं।", "जी बिल्कुल, मेरा ऑर्डर प्लेस करें लेकिन पता बदलना है।", "Ji bilkul, mera order place mat karein."].entries()) {
       speech(consent, correction, `correction-${index}`);
       assert.equal(consent.get("order"), null);
     }
@@ -361,7 +363,7 @@ test("online checkout stays unconfirmed, passes the exact draft to the shared Ra
   assert.equal((await a.submit_order.execute({})).status, "awaiting_confirmation");
   const beganAt = Date.now() + 1;
   const itemId = "consent";
-  const transcript = "Haan, kar dijiye.";
+  const transcript = "जी बिल्कुल, मेरा ऑर्डर प्लेस करें जल्दी।";
   adapter.onSpeechBoundary({ newState: "speaking", speechTimestamp: beganAt });
   adapter.onTranscript({ itemId, isFinal: false, transcript });
   adapter.onTranscript({ itemId, isFinal: true, transcript, turnStartedAt: beganAt + 1 });

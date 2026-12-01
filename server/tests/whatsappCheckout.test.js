@@ -109,8 +109,13 @@ test("a voice order uses shared checkout and becomes confirmed only after captur
   assert.equal((await tools.submit_order.execute({})).status, "awaiting_confirmation");
   assert.equal(create.mock.callCount(), 0);
 
+  consent.speechStarted(Date.now() + 1, "voice-decline");
+  consent.transcript({ isFinal: true, itemId: "voice-decline", transcript: "जी बिल्कुल नहीं।" });
+  assert.equal((await tools.submit_order.execute({})).status, "awaiting_confirmation");
+  assert.equal(create.mock.callCount(), 0);
+
   consent.speechStarted(Date.now() + 1, "voice-consent");
-  consent.transcript({ isFinal: true, itemId: "voice-consent", transcript: "Haan, kar dijiye." });
+  consent.transcript({ isFinal: true, itemId: "voice-consent", transcript: "जी बिल्कुल, मेरा ऑर्डर प्लेस करें जल्दी।" });
   const placed = await tools.submit_order.execute({});
   assert.equal(placed.status, "awaiting_payment");
   assert.equal(placed.reference, stored.orderId);
