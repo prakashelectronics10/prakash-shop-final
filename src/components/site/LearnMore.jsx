@@ -25,7 +25,7 @@ export function LearnMore() {
   const params = new URLSearchParams(window.location.search);
   const slugs = params.getAll("service");
   const service = slugs.length === 1 ? slugs[0].trim() : "";
-  const { products, loading, error, data } = useSiteData();
+  const { products, loading, error, data, contact } = useSiteData();
   const services = products.filter((item) => item.slug && item.title && item.isActive !== false);
   const product = service ? services.find((item) => item.slug === service) : null;
   const directoryLoading = loading && !services.length;
@@ -41,6 +41,7 @@ export function LearnMore() {
             loading={directoryLoading}
             missing={missing}
             catalogueUnavailable={Boolean(error || data?.serviceCatalogueUnavailable)}
+            whatsappHref={getWhatsappHref(contact)}
           />
         )}
       </main>
@@ -49,7 +50,7 @@ export function LearnMore() {
   );
 }
 
-function ServiceDirectory({ services, loading, missing, catalogueUnavailable }) {
+function ServiceDirectory({ services, loading, missing, catalogueUnavailable, whatsappHref }) {
   const missingMessage = catalogueUnavailable
     ? "We couldn’t load this service. Please try again shortly."
     : "This service is currently unavailable.";
@@ -61,10 +62,13 @@ function ServiceDirectory({ services, loading, missing, catalogueUnavailable }) 
           <h1 className="font-display">{missing ? "Service unavailable" : <>Browse <span className="text-gradient">repair services</span></>}</h1>
           <p>{missing ? missingMessage : "Choose an appliance to see what we repair and how to book."}</p>
         </div>
-        <a className="repair-directory-book" href={getServiceBookingHref()}>
-          <CalendarCheck size={18} aria-hidden="true" />
-          Book a repair
-        </a>
+        <div className="repair-directory-actions">
+          <a className="repair-directory-book" href={getServiceBookingHref()}>
+            <CalendarCheck size={18} aria-hidden="true" />
+            Book a repair
+          </a>
+          <WhatsAppSuggestionButton href={whatsappHref} />
+        </div>
       </header>
 
       {loading ? <p className="repair-directory-message" role="status">Loading repair services…</p> : null}

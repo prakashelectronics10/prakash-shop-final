@@ -37,7 +37,11 @@ test.each([
     expect(container.querySelector("footer")).not.toBeNull();
     const main = container.querySelector("main");
     expect(main.querySelector("h1").textContent).toBe(title);
-    expect(main.querySelector("a[href='/booking']")).not.toBeNull();
+    const actions = main.querySelector(".repair-directory-actions");
+    expect(actions.querySelector("a[href='/booking']").textContent).toBe("Book a repair");
+    const whatsapp = actions.querySelector(".whatsapp-suggestion-trigger");
+    expect(whatsapp.textContent).toBe("WhatsApp");
+    expect(whatsapp.querySelector("img")).not.toBeNull();
     const cards = [...main.querySelectorAll(".repair-directory-card")];
     expect(cards.map((card) => [card.querySelector("strong").textContent, card.getAttribute("href")])).toEqual([
       ["AC Repair", "/learn-more?service=ac%20repair"],
