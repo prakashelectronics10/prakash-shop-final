@@ -5,6 +5,8 @@ const db = require("../config/db");
 const siteService = require("../services/siteService");
 const ShopProduct = require("../models/ShopProduct");
 const ProjectPart = require("../models/ProjectPart");
+const Product = require("../models/Product");
+const SiteContent = require("../models/SiteContent");
 
 const origin = "https://prakashshop.in";
 const service = {
@@ -53,6 +55,10 @@ function readSchema(html, name) {
   return JSON.parse(new RegExp(`<script type="application/ld\\+json" ${name}>(.*?)</script>`).exec(html)[1]);
 }
 
+function invokeAdmin(handler, req) {
+  return new Promise((resolve, reject) => handler(req, { json: resolve }, reject));
+}
+
 test("published services and products advertise the same canonical URLs that open their real details", async (t) => {
   let services = [service, { ...service, slug: "hidden", isActive: false }];
   let shop = [product];
@@ -62,16 +68,27 @@ test("published services and products advertise the same canonical URLs that ope
   const expired = { ...update, _id: "507f191e810c19729de860ef", title: "Expired update", endsAt: "2000-01-01T00:00:00Z" };
   let banners = [banner, external];
   let offers = [update, expired];
+  let galleryItems = [{ imageUrl: "/seed-assets/gallery-7.jpg", title: "Admin gallery fixture" }];
   const mockModel = (Model, data) => {
     t.mock.method(Model, "find", () => query(data().filter((item) => item.isActive)));
     t.mock.method(Model, "findOne", ({ slug, _id }) => query(data().find((item) => item.isActive && (slug ? item.slug === slug : item._id === _id)) || null));
   };
   mockModel(ShopProduct, () => shop);
   mockModel(ProjectPart, () => [part]);
+  t.mock.method(Product, "findById", async (slug) => {
+    const item = services.find((entry) => entry.slug === slug);
+    return item && { ...item, deleteOne: async () => { services = services.filter((entry) => entry !== item); } };
+  });
+  t.mock.method(SiteContent, "findOne", async ({ key }) => ({ key, value: { items: galleryItems } }));
+  t.mock.method(SiteContent, "findOneAndUpdate", async (_filter, changes) => {
+    galleryItems = changes.value.items;
+    return changes;
+  });
   t.mock.method(db, "isConnected", () => true);
-  t.mock.method(siteService, "getSitePayload", async () => ({
-    ...siteService.getFallbackSitePayload(), products: services, offers, heroSlider: banners,
-  }));
+  t.mock.method(siteService, "getSitePayload", async () => {
+    const seed = siteService.getFallbackSitePayload();
+    return { ...seed, products: services, offers, heroSlider: banners, content: { ...seed.content, gallery: { items: galleryItems } } };
+  });
   t.mock.method(siteService, "getHtmlShellSiteMeta", async () => ({ webSettings: {} }));
   const app = require("../app");
   const server = http.createServer(app);
@@ -200,4 +217,21 @@ test("published services and products advertise the same canonical URLs that ope
   }
   const refreshedHome = await fetch(base).then((response) => response.text());
   for (const path of [bannerPath, externalPath, updatePath]) assert.ok(!refreshedHome.includes(path));
+
+  const { deleteProduct, upsertContent } = require("../controllers/adminController");
+  assert.ok(sitemap.includes("/seed-assets/gallery-7.jpg"));
+  assert.equal((await invokeAdmin(deleteProduct, { params: { id: service.slug } })).success, true);
+  assert.equal((await invokeAdmin(upsertContent, {
+    params: { key: "gallery" }, body: { value: { items: [] } }, admin: { permissions: ["gallery"] },
+  })).success, true);
+  assert.ok(!services.some((item) => item.slug === service.slug));
+  assert.equal(galleryItems.length, 0);
+  const afterDeletion = await fetch(`${base}/sitemap.xml`);
+  assert.equal(afterDeletion.headers.get("cache-control"), "no-cache");
+  const xml = await afterDeletion.text();
+  assert.ok(!xml.includes(path));
+  assert.ok(!xml.includes("/seed-assets/gallery-7.jpg"));
+  const removedService = await fetch(`${base}${path}`);
+  assert.equal(removedService.status, 404);
+  assert.match(await removedService.text(), /<meta name="robots" content="noindex, nofollow"/);
 });

@@ -1,12 +1,13 @@
 const multer = require("multer");
 const asyncHandler = require("../utils/asyncHandler");
 const AppError = require("../utils/AppError");
+const env = require("../config/env");
 const {
-  collectPublicIdsFromSources,
-  deleteImagesStrict,
+  extractPublicIdFromUrl,
   normalizeFolder,
   uploadBuffer,
 } = require("../services/cloudinaryService");
+const { deleteUnreferencedImages } = require("../services/contentImageCleanupService");
 
 const allowedImageTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/avif", "image/gif"]);
 
@@ -68,7 +69,12 @@ const uploadImages = asyncHandler(async (req, res) => {
 });
 
 const deleteUploadedImage = asyncHandler(async (req, res) => {
-  const publicIds = collectPublicIdsFromSources(req.body.publicId, req.body.url, req.body.imageUrl);
+  const sources = [req.body.publicId, req.body.url, req.body.imageUrl];
+  const cloudName = env.cloudinary.cloudName;
+  const publicIds = [...new Set(sources.map((source) => (
+    cloudName || !/^https?:\/\//i.test(String(source || ""))
+      ? extractPublicIdFromUrl(source, { cloudName }) : ""
+  )).filter(Boolean))];
   if (!publicIds.length) throw new AppError("Image public id or Cloudinary URL is required", 400);
 
   const allowedFolder = normalizeFolder("");
@@ -77,8 +83,8 @@ const deleteUploadedImage = asyncHandler(async (req, res) => {
     throw new AppError("This image is outside the allowed Cloudinary folder", 403);
   }
 
-  await deleteImagesStrict(publicIds);
-  res.json({ success: true, deleted: publicIds.length });
+  const deleted = await deleteUnreferencedImages(publicIds);
+  res.json({ success: true, deleted });
 });
 
 module.exports = { deleteUploadedImage, upload, uploadImage, uploadImages };

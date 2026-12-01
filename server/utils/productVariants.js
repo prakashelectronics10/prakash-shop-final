@@ -345,19 +345,6 @@ function sanitizeProductVariants(input = {}, { autoFillCombinations = true } = {
   };
 }
 
-function collectVariantImagePublicIds(product = {}) {
-  const ids = [];
-  for (const group of product.variantGroups || []) {
-    for (const option of group.options || []) {
-      if (option.imagePublicId) ids.push(option.imagePublicId);
-    }
-  }
-  for (const combination of product.variantCombinations || []) {
-    if (combination.imagePublicId) ids.push(combination.imagePublicId);
-  }
-  return ids;
-}
-
 function assertOrderableVariant(product, { combinationId = "", optionIds = [], quantity = 1 } = {}) {
   if (!productHasVariants(product)) return null;
   if (!Array.isArray(optionIds)) {
@@ -413,7 +400,6 @@ module.exports = {
   DISPLAY_TYPES,
   assertOrderableVariant,
   buildVariantShareQuery,
-  collectVariantImagePublicIds,
   createVariantId,
   defaultOptionIds,
   findCombinationById,

@@ -5,7 +5,7 @@ const AppError = require("../utils/AppError");
 const asyncHandler = require("../utils/asyncHandler");
 const { resolveProductPricing } = require("../utils/productPricing");
 const { assertOrderableVariant, productHasVariants } = require("../utils/productVariants");
-const { deleteImagesStrict } = require("../services/cloudinaryService");
+const { withContentImageCleanup } = require("../services/contentImageCleanupService");
 const {
   listPublicCouponsForProduct,
   publicCoupon,
@@ -53,19 +53,18 @@ exports.updateCoupon = asyncHandler(async (req, res) => {
   const payload = req.body.visibility === "private"
     ? { ...req.body, bannerImageUrl: "", bannerImagePublicId: "" }
     : req.body;
-  const coupon = await Coupon.findByIdAndUpdate(req.params.id, payload, { new: true, runValidators: true });
+  const coupon = await withContentImageCleanup(Coupon, previous, payload, () => (
+    Coupon.findByIdAndUpdate(req.params.id, payload, { new: true, runValidators: true })
+  ));
   if (!coupon) throw new AppError("Coupon not found", 404);
-  const removedImage = previous.bannerImagePublicId
-    && previous.bannerImagePublicId !== coupon.bannerImagePublicId;
-  if (removedImage) await deleteImagesStrict([previous.bannerImagePublicId]);
   await coupon.populate("productIds", "name slug category imageUrl");
   res.json({ success: true, data: coupon });
 });
 
 exports.deleteCoupon = asyncHandler(async (req, res) => {
-  const coupon = await Coupon.findByIdAndDelete(req.params.id).lean();
+  const coupon = await Coupon.findById(req.params.id);
   if (!coupon) throw new AppError("Coupon not found", 404);
-  if (coupon.bannerImagePublicId) await deleteImagesStrict([coupon.bannerImagePublicId]);
+  await withContentImageCleanup(Coupon, coupon, null, () => coupon.deleteOne());
   res.json({ success: true, data: { id: String(coupon._id) } });
 });
 

@@ -2,10 +2,8 @@ const AutoSliderBanner = require("../models/AutoSliderBanner");
 const ShopProduct = require("../models/ShopProduct");
 const AppError = require("../utils/AppError");
 const asyncHandler = require("../utils/asyncHandler");
-const { collectPublicIdsFromSources, deleteImagesStrict } = require("../services/cloudinaryService");
+const { withContentImageCleanup, clearReplacedImageId } = require("../services/contentImageCleanupService");
 const { clearSitePayloadCache } = require("../services/siteService");
-
-const imageIds = (item) => collectPublicIdsFromSources(item?.imagePublicId, item?.imageUrl);
 
 async function normalizeOrders(target) {
   const items = await AutoSliderBanner.find().sort({ displayOrder: 1, createdAt: -1 }).select("_id displayOrder").lean();
@@ -38,22 +36,22 @@ exports.createAutoSliderBanner = asyncHandler(async (req, res) => {
 exports.updateAutoSliderBanner = asyncHandler(async (req, res) => {
   const previous = await AutoSliderBanner.findById(req.params.id);
   if (!previous) throw new AppError("Banner not found", 404);
-  const banner = await AutoSliderBanner.findByIdAndUpdate(req.params.id, req.body, { new: true, runValidators: true });
+  const changes = clearReplacedImageId(previous, req.body);
+  const banner = await withContentImageCleanup(AutoSliderBanner, previous, changes, () => (
+    AutoSliderBanner.findByIdAndUpdate(req.params.id, changes, { new: true, runValidators: true })
+  ));
   if (!banner) throw new AppError("Banner not found", 404);
   try {
     await normalizeOrders(banner);
   } finally {
     clearSitePayloadCache();
   }
-  const nextIds = new Set(imageIds(banner));
-  await deleteImagesStrict(imageIds(previous).filter((id) => !nextIds.has(id)));
   res.json({ success: true, data: banner });
 });
 
 exports.deleteAutoSliderBanner = asyncHandler(async (req, res) => {
-  const banner = await AutoSliderBanner.findByIdAndDelete(req.params.id);
+  const banner = await AutoSliderBanner.findById(req.params.id);
   if (!banner) throw new AppError("Banner not found", 404);
-  clearSitePayloadCache();
-  await deleteImagesStrict(imageIds(banner));
+  await withContentImageCleanup(AutoSliderBanner, banner, null, () => banner.deleteOne());
   res.json({ success: true });
 });

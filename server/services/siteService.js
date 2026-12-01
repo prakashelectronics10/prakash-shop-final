@@ -292,7 +292,7 @@ async function getSitePayload({ fresh = false } = {}) {
     hero: heroDoc || hero,
     contact: normalizePublicContact(contactDoc || contact),
     products: productDocs,
-    categories: categoryDocs.length ? categoryDocs : categories,
+    categories: categoryDocs,
     offers: offerDocs,
     content: normalizeContentPayload(content),
     contentUpdatedAt: contentUpdatedAt ? new Date(contentUpdatedAt).toISOString() : "",

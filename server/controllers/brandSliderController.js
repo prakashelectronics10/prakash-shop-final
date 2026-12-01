@@ -1,13 +1,7 @@
 const BrandSlider = require("../models/BrandSlider");
 const AppError = require("../utils/AppError");
 const catchAsync = require("../utils/asyncHandler");
-const { collectPublicIdsFromSources, deleteImagesStrict } = require("../services/cloudinaryService");
-
-async function deleteCloudinaryImages(publicIds) {
-  const ids = [...new Set((publicIds || []).filter(Boolean))];
-  if (!ids.length) return;
-  await deleteImagesStrict(ids);
-}
+const { withContentImageCleanup, clearReplacedImageId } = require("../services/contentImageCleanupService");
 
 async function normalizeDisplayOrders(targetBrand) {
   if (!targetBrand?._id) return;
@@ -83,22 +77,18 @@ exports.updateBrandSlider = catchAsync(async (req, res) => {
   const existing = await BrandSlider.findById(id);
   if (!existing) throw new AppError("Brand logo not found", 404);
 
-  const updateData = { ...req.body };
+  const updateData = clearReplacedImageId(existing, { ...req.body });
   if (updateData.name != null) {
     updateData.name = String(updateData.name || "Brand").trim() || "Brand";
   }
 
-  const brand = await BrandSlider.findByIdAndUpdate(id, updateData, {
+  const brand = await withContentImageCleanup(BrandSlider, existing, updateData, () => BrandSlider.findByIdAndUpdate(id, updateData, {
     new: true,
     runValidators: true,
-  });
+  }));
 
   if (!brand) throw new AppError("Brand logo not found", 404);
 
-  const nextIds = new Set(collectPublicIdsFromSources(brand.imagePublicId, brand.imageUrl));
-  await deleteCloudinaryImages(
-    collectPublicIdsFromSources(existing.imagePublicId, existing.imageUrl).filter((imageId) => !nextIds.has(imageId)),
-  );
   await normalizeDisplayOrders(brand);
 
   res.json({
@@ -112,8 +102,7 @@ exports.deleteBrandSlider = catchAsync(async (req, res) => {
   const brand = await BrandSlider.findById(id);
   if (!brand) throw new AppError("Brand logo not found", 404);
 
-  await brand.deleteOne();
-  await deleteCloudinaryImages(collectPublicIdsFromSources(brand.imagePublicId, brand.imageUrl));
+  await withContentImageCleanup(BrandSlider, brand, null, () => brand.deleteOne());
 
   res.json({
     success: true,

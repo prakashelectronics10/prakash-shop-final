@@ -7,13 +7,12 @@ const catchAsync = require("../utils/asyncHandler");
 const slugify = require("../utils/slugify");
 const { availableStockQuantity, normalizeStockQuantity } = require("../utils/inventory");
 const { applyPricingFields } = require("../utils/productPricing");
-const { collectPublicIdsFromSources, deleteImagesStrict } = require("../services/cloudinaryService");
+const { withContentImageCleanup, clearReplacedImageId } = require("../services/contentImageCleanupService");
 const { enqueueProductDelete, enqueueProductSync } = require("../services/metaCatalogService");
 const { searchCatalog } = require("../services/catalogSearch");
 const { attachPublicProductRatings } = require("../services/productRatingService");
 const { logger } = require("../utils/logger");
 const {
-  collectVariantImagePublicIds,
   productHasVariants,
   resolveSelectedCombination,
   resolveVariantAvailability,
@@ -303,12 +302,6 @@ function sortPublicCatalog(a, b) {
   const orderB = Number(b.displayOrder || 0);
   if (orderA !== orderB) return orderA - orderB;
   return String(a.name || "").localeCompare(String(b.name || ""));
-}
-
-async function deleteCloudinaryImages(publicIds) {
-  const ids = [...new Set((publicIds || []).filter(Boolean))];
-  if (!ids.length) return;
-  await deleteImagesStrict(ids);
 }
 
 async function normalizeShopDisplayOrders(targetProduct) {
@@ -628,21 +621,12 @@ exports.updateShopProduct = catchAsync(async (req, res) => {
   if (Object.prototype.hasOwnProperty.call(req.body, "availability")) {
     payload.availability = normalizeAvailability(req.body.availability);
   }
-  const product = await ShopProduct.findByIdAndUpdate(req.params.id, payload, {
+  const changes = clearReplacedImageId(existing, payload);
+  const product = await withContentImageCleanup(ShopProduct, existing, changes, () => ShopProduct.findByIdAndUpdate(req.params.id, changes, {
     new: true,
     runValidators: true,
-  });
+  }));
   if (!product) throw new AppError("Shop product not found", 404);
-  if (product.showInHeroSlider || existing.showInHeroSlider) clearSitePayloadCache();
-  const nextIds = new Set([
-    ...collectPublicIdsFromSources(product.imagePublicId, product.imageUrl, product.images),
-    ...collectVariantImagePublicIds(product),
-  ]);
-  const previousIds = [
-    ...collectPublicIdsFromSources(existing.imagePublicId, existing.imageUrl, existing.images),
-    ...collectVariantImagePublicIds(existing),
-  ];
-  await deleteCloudinaryImages(previousIds.filter((id) => !nextIds.has(id)));
   await normalizeShopDisplayOrders(product);
   await enqueueProductSync("shop-product", product).catch((error) => {
     logger.error("meta_catalog.enqueue_failed", { sourceType: "shop-product", productId: product.id, error: error.message });
@@ -654,12 +638,9 @@ exports.deleteShopProduct = catchAsync(async (req, res) => {
   const product = await ShopProduct.findById(req.params.id);
   if (!product) throw new AppError("Shop product not found", 404);
 
-  await enqueueProductDelete("shop-product", product);
-  await product.deleteOne();
-  if (product.showInHeroSlider) clearSitePayloadCache();
-  await deleteCloudinaryImages([
-    ...collectPublicIdsFromSources(product.imagePublicId, product.imageUrl, product.images),
-    ...collectVariantImagePublicIds(product),
-  ]);
+  await withContentImageCleanup(ShopProduct, product, null, async () => {
+    await enqueueProductDelete("shop-product", product);
+    await product.deleteOne();
+  });
   res.json({ success: true, message: "Shop product deleted successfully" });
 });

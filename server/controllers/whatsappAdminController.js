@@ -26,7 +26,8 @@ const {
   sendDocumentMessage,
   publishWelcomeMessageSequence,
 } = require("../services/whatsappCloudApiService");
-const { collectPublicIdsFromSources, deleteImagesStrict, uploadBuffer } = require("../services/cloudinaryService");
+const { uploadBuffer } = require("../services/cloudinaryService");
+const { withContentImageCleanup } = require("../services/contentImageCleanupService");
 const { addClient, publishConversationUpsert, publishWhatsAppEvent } = require("../services/whatsappRealtimeService");
 const { manageCustomer } = require("../services/whatsappCustomerService");
 const env = require("../config/env");
@@ -113,16 +114,6 @@ function serializeAISettings(settings) {
   };
 }
 
-async function collectGreetingPublicIds(greeting) {
-  const ids = [];
-  if (greeting?.imagePublicId) ids.push(greeting.imagePublicId);
-  for (const message of greeting?.messages || []) {
-    if (message.imagePublicId) ids.push(message.imagePublicId);
-    if (Array.isArray(message.imagePublicIds)) ids.push(...message.imagePublicIds);
-  }
-  return collectPublicIdsFromSources(ids);
-}
-
 exports.listWhatsAppAccounts = catchAsync(async (_req, res) => {
   const accounts = await WhatsAppAccount.find().sort({ createdAt: -1 });
   res.json({
@@ -189,10 +180,7 @@ exports.deleteWhatsAppAccount = catchAsync(async (req, res) => {
   if (!account) throw new AppError("WhatsApp account not found", 404);
 
   const greeting = await WhatsAppGreeting.findOne({ account: account._id });
-  const publicIds = await collectGreetingPublicIds(greeting);
-  if (publicIds.length) await deleteImagesStrict(publicIds);
-
-  await WhatsAppGreeting.deleteOne({ account: account._id });
+  await withContentImageCleanup(WhatsAppGreeting, greeting, null, () => WhatsAppGreeting.deleteOne({ account: account._id }));
   await WhatsAppAISettings.deleteOne({ account: account._id });
   await WhatsAppMessage.deleteMany({ account: account._id });
   await WhatsAppConversation.deleteMany({ account: account._id });
@@ -245,33 +233,25 @@ exports.upsertWhatsAppGreeting = catchAsync(async (req, res) => {
 
   const existing = await WhatsAppGreeting.findOne({ account: account._id });
   const nextMessages = (payload.messages || []).map((item, index) => sanitizeGreetingMessage(item, index));
-  const nextPublicIds = await collectGreetingPublicIds({ messages: nextMessages });
-  const oldPublicIds = await collectGreetingPublicIds(existing);
-  const removed = oldPublicIds.filter((id) => !nextPublicIds.includes(id));
-  if (removed.length) await deleteImagesStrict(removed);
-
   const first = nextMessages[0] || {};
-  const greeting = await WhatsAppGreeting.findOneAndUpdate(
-    { account: account._id },
-    {
-      $set: {
-        enabled: payload.enabled !== false,
-        enableWelcomeMessage: payload.enableWelcomeMessage !== false,
-        iceBreakers: (payload.iceBreakers || []).map((item) => String(item).trim().slice(0, 80)).filter(Boolean).slice(0, 4),
-        messages: nextMessages,
-        bodyText: first.bodyText || "",
-        headerText: first.headerText || "",
-        footerText: first.footerText || "",
-        ...(payload.orderTemplateName !== undefined && { orderTemplateName: payload.orderTemplateName }),
-        ...(payload.orderTemplateLanguage !== undefined && { orderTemplateLanguage: payload.orderTemplateLanguage }),
-        imageUrl: first.imageUrl || "",
-        imagePublicId: first.imagePublicId || "",
-        imageSourceUrl: first.imageSourceUrl || "",
-        buttons: sanitizeButtons(first.buttons || []),
-      },
-    },
-    { upsert: true, new: true, setDefaultsOnInsert: true },
-  );
+  const changes = {
+    enabled: payload.enabled !== false,
+    enableWelcomeMessage: payload.enableWelcomeMessage !== false,
+    iceBreakers: (payload.iceBreakers || []).map((item) => String(item).trim().slice(0, 80)).filter(Boolean).slice(0, 4),
+    messages: nextMessages,
+    bodyText: first.bodyText || "",
+    headerText: first.headerText || "",
+    footerText: first.footerText || "",
+    ...(payload.orderTemplateName !== undefined && { orderTemplateName: payload.orderTemplateName }),
+    ...(payload.orderTemplateLanguage !== undefined && { orderTemplateLanguage: payload.orderTemplateLanguage }),
+    imageUrl: first.imageUrl || "",
+    imagePublicId: first.imagePublicId || "",
+    imageSourceUrl: first.imageSourceUrl || "",
+    buttons: sanitizeButtons(first.buttons || []),
+  };
+  const greeting = await withContentImageCleanup(WhatsAppGreeting, existing, changes, () => (
+    WhatsAppGreeting.findOneAndUpdate({ account: account._id }, { $set: changes }, { upsert: true, new: true, setDefaultsOnInsert: true })
+  ));
 
   let automationWarning = "";
   try {

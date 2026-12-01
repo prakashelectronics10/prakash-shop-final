@@ -24,7 +24,7 @@ const {
 } = require("../services/adminOtpService");
 const { revokeAdminSessions } = require("../services/adminSessionService");
 const { clearSitePayloadCache } = require("../services/siteService");
-const { collectPublicIdsFromSources, deleteImagesStrict } = require("../services/cloudinaryService");
+const { withContentImageCleanup } = require("../services/contentImageCleanupService");
 const {
   sendBookingAdminNotification,
 } = require("../services/bookingNotificationService");
@@ -78,64 +78,6 @@ function normalizeGoogleMapEmbed(value) {
   } catch (_error) {
     return "";
   }
-}
-
-function contentImagePublicIds(key, value = {}) {
-  if (key === "shopHighlights") {
-    return collectPublicIdsFromSources((value.items || []).map((item) => ({
-      publicId: item.publicId,
-      imagePublicId: item.imagePublicId,
-      imageUrl: item.imageUrl || item.src,
-      originalUrl: item.originalUrl,
-    })));
-  }
-
-  if (key === "gallery") {
-    return collectPublicIdsFromSources((value.items || []).map((item) => ({
-      publicId: item.publicId,
-      imagePublicId: item.imagePublicId,
-      imageUrl: item.imageUrl || item.src,
-      url: item.url,
-    })));
-  }
-
-  if (key === "testimonials") {
-    return collectPublicIdsFromSources((value.items || []).map((item) => ({
-      publicId: item.publicId,
-      imagePublicId: item.imagePublicId,
-      imageUrl: item.imageUrl,
-      url: item.photoUrl,
-    })));
-  }
-
-  if (key === "about") {
-    return collectPublicIdsFromSources((value.reasons || []).map((item) => ({
-      publicId: item.publicId,
-      imagePublicId: item.imagePublicId,
-      imageUrl: item.imageUrl,
-      url: item.url,
-      iconImagePublicId: item.iconImagePublicId,
-      iconImageUrl: item.iconImageUrl,
-    })));
-  }
-
-  if (key === "aboutShowcase") {
-    return collectPublicIdsFromSources((value.items || []).map((item) => ({
-      publicId: item.publicId,
-      imagePublicId: item.imagePublicId,
-      imageUrl: item.imageUrl || item.src,
-      url: item.url,
-    })));
-  }
-
-  if (key === "footer") {
-    return collectPublicIdsFromSources((value.socialLinks || []).map((item) => ({
-      iconImagePublicId: item.iconImagePublicId,
-      iconImageUrl: item.iconImageUrl,
-    })));
-  }
-
-  return [];
 }
 
 function normalizeTestimonialsContent(value = {}) {
@@ -316,12 +258,6 @@ function normalizeContentValue(key, value = {}) {
   if (key === "testimonials") return normalizeTestimonialsContent(value);
   if (key === "footer") return normalizeFooterContent(value);
   return value;
-}
-
-async function deleteCloudinaryImages(publicIds) {
-  const ids = [...new Set((publicIds || []).filter(Boolean))];
-  if (!ids.length) return;
-  await deleteImagesStrict(ids);
 }
 
 const dashboard = asyncHandler(async (_req, res) => {
@@ -640,13 +576,11 @@ const updateProduct = asyncHandler(async (req, res) => {
       whatsappDraft: req.body.detail?.whatsappDraft ?? existing.detail?.whatsappDraft,
     },
   };
-  const product = await Product.findByIdAndUpdate(req.params.id, payload, {
+  const product = await withContentImageCleanup(Product, existing, payload, () => Product.findByIdAndUpdate(req.params.id, payload, {
     new: true,
     runValidators: true,
-  });
+  }));
   if (!product) throw new AppError("Product not found", 404);
-  const nextIds = new Set(collectPublicIdsFromSources(product.imagePublicId, product.imageUrl, product.iconImagePublicId, product.iconImageUrl, product.gallery));
-  await deleteCloudinaryImages(collectPublicIdsFromSources(existing.imagePublicId, existing.imageUrl, existing.iconImagePublicId, existing.iconImageUrl, existing.gallery).filter((id) => !nextIds.has(id)));
   await normalizeProductDisplayOrders(product);
   clearSitePayloadCache();
   res.json({ success: true, data: product });
@@ -656,9 +590,7 @@ const deleteProduct = asyncHandler(async (req, res) => {
   const product = await Product.findById(req.params.id);
   if (!product) throw new AppError("Product not found", 404);
 
-  await product.deleteOne();
-  await deleteCloudinaryImages(collectPublicIdsFromSources(product.imagePublicId, product.imageUrl, product.gallery));
-  clearSitePayloadCache();
+  await withContentImageCleanup(Product, product, null, () => product.deleteOne());
   res.json({ success: true });
 });
 
@@ -679,23 +611,18 @@ const createCategory = asyncHandler(async (req, res) => {
 const updateCategory = asyncHandler(async (req, res) => {
   const existing = await Category.findById(req.params.id);
   if (!existing) throw new AppError("Category not found", 404);
-  const category = await Category.findByIdAndUpdate(
-    req.params.id,
-    { ...req.body, slug: req.body.slug || slugify(req.body.name) },
-    { new: true, runValidators: true },
-  );
+  const payload = { ...req.body, slug: req.body.slug || slugify(req.body.name) };
+  const category = await withContentImageCleanup(Category, existing, payload, () => (
+    Category.findByIdAndUpdate(req.params.id, payload, { new: true, runValidators: true })
+  ));
   if (!category) throw new AppError("Category not found", 404);
-  const nextIds = new Set(collectPublicIdsFromSources(category.imageUrl));
-  await deleteCloudinaryImages(collectPublicIdsFromSources(existing.imageUrl).filter((id) => !nextIds.has(id)));
-  clearSitePayloadCache();
   res.json({ success: true, data: category });
 });
 
 const deleteCategory = asyncHandler(async (req, res) => {
-  const category = await Category.findByIdAndDelete(req.params.id);
+  const category = await Category.findById(req.params.id);
   if (!category) throw new AppError("Category not found", 404);
-  await deleteCloudinaryImages(collectPublicIdsFromSources(category.imageUrl));
-  clearSitePayloadCache();
+  await withContentImageCleanup(Category, category, null, () => category.deleteOne());
   res.json({ success: true });
 });
 
@@ -707,10 +634,10 @@ const getHero = asyncHandler(async (_req, res) => {
 const upsertHero = asyncHandler(async (req, res) => {
   const existing = await HeroSection.findOne().sort({ updatedAt: -1 });
   const hero = existing
-    ? await HeroSection.findByIdAndUpdate(existing._id, req.body, { new: true, runValidators: true })
+    ? await withContentImageCleanup(HeroSection, existing, req.body, () => (
+      HeroSection.findByIdAndUpdate(existing._id, req.body, { new: true, runValidators: true })
+    ))
     : await HeroSection.create(req.body);
-  const nextIds = new Set(collectPublicIdsFromSources(hero.image));
-  await deleteCloudinaryImages(collectPublicIdsFromSources(existing?.image).filter((id) => !nextIds.has(id)));
   clearSitePayloadCache();
   res.json({ success: true, data: hero });
 });
@@ -729,11 +656,10 @@ const createOffer = asyncHandler(async (req, res) => {
 const updateOffer = asyncHandler(async (req, res) => {
   const existing = await Offer.findById(req.params.id);
   if (!existing) throw new AppError("Offer not found", 404);
-  const offer = await Offer.findByIdAndUpdate(req.params.id, req.body, { new: true, runValidators: true });
+  const offer = await withContentImageCleanup(Offer, existing, req.body, () => (
+    Offer.findByIdAndUpdate(req.params.id, req.body, { new: true, runValidators: true })
+  ));
   if (!offer) throw new AppError("Offer not found", 404);
-  clearSitePayloadCache();
-  const nextIds = new Set(collectPublicIdsFromSources(offer.imagePublicId, offer.imageUrl));
-  await deleteCloudinaryImages(collectPublicIdsFromSources(existing.imagePublicId, existing.imageUrl).filter((id) => !nextIds.has(id)));
   res.json({ success: true, data: offer });
 });
 
@@ -741,9 +667,7 @@ const deleteOffer = asyncHandler(async (req, res) => {
   const offer = await Offer.findById(req.params.id);
   if (!offer) throw new AppError("Offer not found", 404);
 
-  await offer.deleteOne();
-  clearSitePayloadCache();
-  await deleteCloudinaryImages(collectPublicIdsFromSources(offer.imagePublicId, offer.imageUrl));
+  await withContentImageCleanup(Offer, offer, null, () => offer.deleteOne());
   res.json({ success: true });
 });
 
@@ -760,7 +684,9 @@ const upsertContact = asyncHandler(async (req, res) => {
   };
   const existing = await ContactInfo.findOne().sort({ updatedAt: -1 });
   const contact = existing
-    ? await ContactInfo.findByIdAndUpdate(existing._id, payload, { new: true, runValidators: true })
+    ? await withContentImageCleanup(ContactInfo, existing, payload, () => (
+      ContactInfo.findByIdAndUpdate(existing._id, payload, { new: true, runValidators: true })
+    ))
     : await ContactInfo.create(payload);
   clearSitePayloadCache();
   res.json({ success: true, data: contact });
@@ -786,17 +712,10 @@ const upsertContent = asyncHandler(async (req, res) => {
   }
 
   const existingDoc = await SiteContent.findOne({ key });
-  const nextValue = normalizeContentValue(key, req.body.value || {});
-  const nextIds = new Set(contentImagePublicIds(key, nextValue));
-  const removedPublicIds = contentImagePublicIds(key, existingDoc?.value || {}).filter((publicId) => !nextIds.has(publicId));
-
-  const doc = await SiteContent.findOneAndUpdate(
-    { key },
-    { key, value: nextValue },
-    { new: true, upsert: true, runValidators: true },
-  );
-  await deleteCloudinaryImages(removedPublicIds);
-  clearSitePayloadCache();
+  const changes = { key, value: normalizeContentValue(key, req.body.value || {}) };
+  const doc = await withContentImageCleanup(SiteContent, existingDoc, changes, () => (
+    SiteContent.findOneAndUpdate({ key }, changes, { new: true, upsert: true, runValidators: true })
+  ));
   res.json({ success: true, data: doc });
 });
 
@@ -834,8 +753,7 @@ const deleteBooking = asyncHandler(async (req, res) => {
   const booking = await Booking.findById(req.params.id);
   if (!booking) throw new AppError("Booking not found", 404);
 
-  await booking.deleteOne();
-  await deleteCloudinaryImages(collectPublicIdsFromSources(booking.imagePublicId, booking.imageUrl, booking.images));
+  await withContentImageCleanup(Booking, booking, null, () => booking.deleteOne());
   res.json({ success: true });
 });
 

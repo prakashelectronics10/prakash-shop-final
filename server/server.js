@@ -12,6 +12,7 @@ const { startWebsiteCheckoutWhatsAppWorker } = require("./services/websiteChecko
 const { startReviewWhatsAppWorker } = require("./services/reviewWhatsAppService");
 const { startVoiceCleanup } = require("./services/whatsappVoiceService");
 const { startBookingNotifications } = require("./services/bookingNotificationService");
+const { startContentImageCleanup } = require("./services/contentImageCleanupService");
 
 let server;
 
@@ -34,6 +35,7 @@ async function startServer() {
     startReviewWhatsAppWorker();
     startVoiceCleanup();
     startBookingNotifications();
+    startContentImageCleanup();
     await ensureMetaCatalogIndexes();
     logger.info("mongodb.meta_catalog_indexes_ready");
     startMetaCatalogWorker();

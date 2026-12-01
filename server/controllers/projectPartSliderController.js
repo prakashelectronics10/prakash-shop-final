@@ -1,13 +1,7 @@
 const ProjectPartSlider = require("../models/ProjectPartSlider");
 const AppError = require("../utils/AppError");
 const catchAsync = require("../utils/asyncHandler");
-const { collectPublicIdsFromSources, deleteImagesStrict } = require("../services/cloudinaryService");
-
-async function deleteCloudinaryImages(publicIds) {
-  const ids = [...new Set((publicIds || []).filter(Boolean))];
-  if (!ids.length) return;
-  await deleteImagesStrict(ids);
-}
+const { withContentImageCleanup, clearReplacedImageId } = require("../services/contentImageCleanupService");
 
 async function normalizeDisplayOrders(targetSlider) {
   if (!targetSlider?._id) return;
@@ -82,18 +76,16 @@ exports.updateSlider = catchAsync(async (req, res) => {
   const { id } = req.params;
   const existing = await ProjectPartSlider.findById(id);
   if (!existing) throw new AppError("Slider not found", 404);
-  const updateData = req.body;
+  const updateData = clearReplacedImageId(existing, { ...req.body });
 
-  const slider = await ProjectPartSlider.findByIdAndUpdate(id, updateData, {
+  const slider = await withContentImageCleanup(ProjectPartSlider, existing, updateData, () => ProjectPartSlider.findByIdAndUpdate(id, updateData, {
     new: true,
     runValidators: true,
-  });
+  }));
 
   if (!slider) {
     throw new AppError("Slider not found", 404);
   }
-  const nextIds = new Set(collectPublicIdsFromSources(slider.imagePublicId, slider.imageUrl));
-  await deleteCloudinaryImages(collectPublicIdsFromSources(existing.imagePublicId, existing.imageUrl).filter((imageId) => !nextIds.has(imageId)));
   await normalizeDisplayOrders(slider);
 
   res.json({
@@ -112,8 +104,7 @@ exports.deleteSlider = catchAsync(async (req, res) => {
     throw new AppError("Slider not found", 404);
   }
 
-  await slider.deleteOne();
-  await deleteCloudinaryImages(collectPublicIdsFromSources(slider.imagePublicId, slider.imageUrl));
+  await withContentImageCleanup(ProjectPartSlider, slider, null, () => slider.deleteOne());
 
   res.json({
     success: true,

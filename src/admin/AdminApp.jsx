@@ -2515,7 +2515,7 @@ function GalleryManager({ content, runAction, busy }) {
               <Input label="Label" value={item.label} onChange={(label) => update({ label })} />
               <GalleryRatioSelect item={item} disabled={busy} onChange={(aspectRatio) => update({ aspectRatio })} />
             </div>
-            <ImageField value={item.imageUrl || item.src || item.url} onChange={(imageUrl) => update({ imageUrl, src: imageUrl, url: imageUrl })} />
+            <ImageField value={item.imageUrl || item.src || item.url} onChange={(imageUrl) => update({ imageUrl, src: imageUrl, url: imageUrl, imagePublicId: "", publicId: "", originalUrl: "" })} />
             <Textarea label="Caption" value={item.caption} onChange={(caption) => update({ caption })} />
           </>
         )}
@@ -2613,7 +2613,7 @@ function ShopHighlightsManager({ content, runAction, busy }) {
               label="Card image"
               hint="Recommended aspect ratio: 12:5 (1440 x 600 px or larger)."
               value={item.imageUrl || item.src}
-              onChange={(imageUrl) => update({ imageUrl })}
+              onChange={(imageUrl) => update({ imageUrl, src: imageUrl, url: imageUrl, imagePublicId: "", publicId: "", originalUrl: "" })}
             />
             <div className="two-col">
               <Input label="Image alt text" value={item.alt} onChange={(alt) => update({ alt })} />
@@ -3106,7 +3106,7 @@ function AboutShowcaseManager({ content, runAction, busy }) {
               label="Portrait image"
               hint="Recommended: square image, at least 1200 x 1200 px. Use a clear, high-quality JPG, PNG, WebP, or AVIF."
               value={item.imageUrl || ""}
-              onChange={(imageUrl) => update({ imageUrl })}
+              onChange={(imageUrl) => update({ imageUrl, src: imageUrl, url: imageUrl, imagePublicId: "", publicId: "" })}
             />
             <Toggle label="Show this story" checked={item.isActive !== false} onChange={(isActive) => update({ isActive })} />
           </>
@@ -3817,7 +3817,7 @@ function CouponManager({ coupons = [], products = [], runAction, busy }) {
             <ImageField
               label="Banner image"
               value={form.bannerImageUrl}
-              onChange={(bannerImageUrl) => setForm((current) => ({ ...current, bannerImageUrl }))}
+              onChange={(bannerImageUrl) => setForm((current) => ({ ...current, bannerImageUrl, bannerImagePublicId: "" }))}
               onMultipleUpload={(uploaded) => setForm((current) => ({ ...current, bannerImagePublicId: uploaded?.[0]?.publicId || "" }))}
               onUploadingChange={setImageUploading}
             />
@@ -5577,7 +5577,7 @@ function ImageField({ value, onChange, label = "Image URL", hint = "", multiple 
     setUploadError("");
     setDeleting(true);
     try {
-      if (!String(imageUrl).startsWith("blob:") && !String(imageUrl).startsWith("data:")) {
+      if (!multiple && uploadedPublicId && localPreview === imageUrl) {
         await apiFetch("/admin/upload/image", {
           method: "DELETE",
           body: JSON.stringify({ url: imageUrl, publicId: uploadedPublicId }),

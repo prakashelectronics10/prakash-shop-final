@@ -1,9 +1,9 @@
 const WebSetting = require("../models/WebSetting");
 const AppError = require("../utils/AppError");
 const asyncHandler = require("../utils/asyncHandler");
-const { uploadBuffer, deleteImages } = require("../services/cloudinaryService");
+const { uploadBuffer } = require("../services/cloudinaryService");
+const { withContentImageCleanup } = require("../services/contentImageCleanupService");
 const { processOgImage, processFavicon } = require("../services/imageProcessingService");
-const { clearSitePayloadCache } = require("../services/siteService");
 const { normalizeSettings } = require("../utils/webSettings");
 
 const faviconSizes = [16, 32, 48, 180, 192, 512];
@@ -14,14 +14,6 @@ async function getOrCreateSettings() {
     { $setOnInsert: { key: "global" } },
     { new: true, upsert: true, setDefaultsOnInsert: true },
   );
-}
-
-async function deleteExisting(publicIds) {
-  const ids = [...new Set(publicIds.filter(Boolean))];
-  if (!ids.length) return;
-  await deleteImages(ids).catch((error) => {
-    console.error("Failed to delete old web setting assets:", error.message);
-  });
 }
 
 const getWebSettings = asyncHandler(async (_req, res) => {
@@ -42,8 +34,7 @@ const uploadOgImage = asyncHandler(async (req, res) => {
     format: "jpg",
   });
 
-  const oldPublicId = settings.ogImage?.publicId;
-  settings.ogImage = {
+  const ogImage = {
     url: uploaded.secure_url,
     publicId: uploaded.public_id,
     width: processed.width,
@@ -52,20 +43,14 @@ const uploadOgImage = asyncHandler(async (req, res) => {
     bytes: processed.bytes,
     updatedAt: new Date(),
   };
-  await settings.save();
-  await deleteExisting([oldPublicId]);
-  clearSitePayloadCache();
+  await saveMediaSettings(settings, { ogImage });
 
   res.status(201).json({ success: true, data: normalizeSettings(settings) });
 });
 
 const deleteOgImage = asyncHandler(async (_req, res) => {
   const settings = await getOrCreateSettings();
-  const oldPublicId = settings.ogImage?.publicId;
-  settings.ogImage = {};
-  await settings.save();
-  await deleteExisting([oldPublicId]);
-  clearSitePayloadCache();
+  await saveMediaSettings(settings, { ogImage: {} });
   res.json({ success: true, data: normalizeSettings(settings) });
 });
 
@@ -97,37 +82,27 @@ const uploadFavicon = asyncHandler(async (req, res) => {
     updatedAt: new Date(),
   }));
 
-  const oldPublicIds = [
-    settings.favicon?.publicId,
-    settings.appleTouchIcon?.publicId,
-    ...(settings.faviconSizes || []).map((asset) => asset.publicId),
-  ];
-
-  settings.favicon = assets.find((asset) => asset.width === 32) || assets[0];
-  settings.appleTouchIcon = assets.find((asset) => asset.width === 180) || assets[assets.length - 1];
-  settings.faviconSizes = assets;
-  await settings.save();
-  await deleteExisting(oldPublicIds);
-  clearSitePayloadCache();
+  await saveMediaSettings(settings, {
+    favicon: assets.find((asset) => asset.width === 32) || assets[0],
+    appleTouchIcon: assets.find((asset) => asset.width === 180) || assets[assets.length - 1],
+    faviconSizes: assets,
+  });
 
   res.status(201).json({ success: true, data: normalizeSettings(settings) });
 });
 
 const deleteFavicon = asyncHandler(async (_req, res) => {
   const settings = await getOrCreateSettings();
-  const oldPublicIds = [
-    settings.favicon?.publicId,
-    settings.appleTouchIcon?.publicId,
-    ...(settings.faviconSizes || []).map((asset) => asset.publicId),
-  ];
-  settings.favicon = {};
-  settings.appleTouchIcon = {};
-  settings.faviconSizes = [];
-  await settings.save();
-  await deleteExisting(oldPublicIds);
-  clearSitePayloadCache();
+  await saveMediaSettings(settings, { favicon: {}, appleTouchIcon: {}, faviconSizes: [] });
   res.json({ success: true, data: normalizeSettings(settings) });
 });
+
+function saveMediaSettings(settings, changes) {
+  return withContentImageCleanup(WebSetting, settings, changes, () => {
+    settings.set(changes);
+    return settings.save();
+  });
+}
 
 module.exports = {
   getWebSettings,

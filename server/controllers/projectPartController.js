@@ -4,13 +4,12 @@ const AppError = require("../utils/AppError");
 const catchAsync = require("../utils/asyncHandler");
 const { normalizeStockQuantity } = require("../utils/inventory");
 const { applyPricingFields } = require("../utils/productPricing");
-const { collectPublicIdsFromSources, deleteImagesStrict } = require("../services/cloudinaryService");
+const { withContentImageCleanup, clearReplacedImageId } = require("../services/contentImageCleanupService");
 const { enqueueProductDelete, enqueueProductSync } = require("../services/metaCatalogService");
 const { searchCatalog } = require("../services/catalogSearch");
 const { attachPublicProductRatings } = require("../services/productRatingService");
 const { logger } = require("../utils/logger");
 const {
-  collectVariantImagePublicIds,
   sanitizeProductVariants,
 } = require("../utils/productVariants");
 
@@ -28,12 +27,6 @@ function normalizeAvailability(value) {
 
 function escapeRegex(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-async function deleteCloudinaryImages(publicIds) {
-  const ids = [...new Set((publicIds || []).filter(Boolean))];
-  if (!ids.length) return;
-  await deleteImagesStrict(ids);
 }
 
 async function normalizeDisplayOrders(targetPart) {
@@ -299,22 +292,15 @@ exports.updateProjectPart = catchAsync(async (req, res) => {
     updateData.category = String(req.body.category || "").trim() || "Wiring Products";
   }
 
-  const part = await ProjectPart.findByIdAndUpdate(id, updateData, {
+  const changes = clearReplacedImageId(existing, updateData);
+  const part = await withContentImageCleanup(ProjectPart, existing, changes, () => ProjectPart.findByIdAndUpdate(id, changes, {
     new: true,
     runValidators: true,
-  });
+  }));
 
   if (!part) {
     throw new AppError("Project part not found", 404);
   }
-  const nextIds = new Set([
-    ...collectPublicIdsFromSources(part.imagePublicId, part.imageUrl, part.images),
-    ...collectVariantImagePublicIds(part),
-  ]);
-  await deleteCloudinaryImages([
-    ...collectPublicIdsFromSources(existing.imagePublicId, existing.imageUrl, existing.images),
-    ...collectVariantImagePublicIds(existing),
-  ].filter((imageId) => !nextIds.has(imageId)));
   await normalizeDisplayOrders(part);
   await enqueueProductSync("project-part", part).catch((error) => {
     logger.error("meta_catalog.enqueue_failed", { sourceType: "project-part", productId: part.id, error: error.message });
@@ -336,12 +322,10 @@ exports.deleteProjectPart = catchAsync(async (req, res) => {
     throw new AppError("Project part not found", 404);
   }
 
-  await enqueueProductDelete("project-part", part);
-  await part.deleteOne();
-  await deleteCloudinaryImages([
-    ...collectPublicIdsFromSources(part.imagePublicId, part.imageUrl, part.images),
-    ...collectVariantImagePublicIds(part),
-  ]);
+  await withContentImageCleanup(ProjectPart, part, null, async () => {
+    await enqueueProductDelete("project-part", part);
+    await part.deleteOne();
+  });
 
   res.json({
     success: true,
