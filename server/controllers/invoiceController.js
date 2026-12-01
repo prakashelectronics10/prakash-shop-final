@@ -277,7 +277,7 @@ const downloadInvoicePdf = asyncHandler(async (req, res) => {
   if (!invoice) throw new AppError("Invoice not found", 404);
   invoice.pdfUrl = publicPdfUrl(invoice.publicAccessToken);
   await invoice.save();
-  const pdf = await generateInvoicePdf(invoice);
+  const pdf = invoice.orderId ? await getOrderInvoicePdf(invoice) : await generateInvoicePdf(invoice);
   res.setHeader("Content-Type", "application/pdf");
   res.setHeader("Content-Disposition", `attachment; filename="${invoice.invoiceNumber}.pdf"`);
   res.setHeader("Cache-Control", "no-store");

@@ -11,6 +11,18 @@ const MARGIN = 40;
 const CONTENT_WIDTH = PAGE_WIDTH - MARGIN * 2;
 const LOGO_SIZE = 44;
 const ITEMS_PER_PAGE = 8;
+const ITEMS_TABLE_HEADER_HEIGHT = 26;
+const ITEMS_TABLE_BOTTOM = 260;
+const ITEM_FONT_SIZE = 8.5;
+const ITEM_FIRST_BASELINE = 17;
+const ITEM_LINE_HEIGHT = 11;
+const ITEM_BOTTOM_PADDING = 8;
+
+// The PDF's standard Helvetica fonts use one byte per glyph with WinAnsiEncoding.
+const WIN_ANSI_EXTRA = new Map(Array.from(
+  "€\0‚ƒ„…†‡ˆ‰Š‹Œ\0Ž\0\0‘’“”•–—˜™š›œ\0žŸ", (character, index) => [character, 0x80 + index],
+).filter(([character]) => character !== "\0"));
+const PRINTABLE_SUBSTITUTIONS = { "₹": "Rs. ", "−": "-", "‑": "-", "✓": "Yes", "→": "->" };
 
 /* Approximate Helvetica glyph widths (1000 units = 1em) for right-align. */
 const HELVETICA_WIDTHS = {
@@ -38,36 +50,51 @@ const HELVETICA_BOLD_WIDTHS = {
   u: 611, v: 556, w: 778, x: 556, y: 556, z: 500,
 };
 
+const WIN_ANSI_WIDTHS = {
+  "–": 556, "—": 1000, "…": 1000, "€": 556, "£": 556, "¥": 556, "¢": 556,
+  "™": 1000, "®": 737, "©": 737, "°": 400, "×": 584, "÷": 584,
+  "‘": 222, "’": 222, "“": 333, "”": 333, "•": 350,
+  "Æ": 1000, "æ": 889, "Œ": 1000, "œ": 944, "ß": 611,
+};
+
+function winAnsiByte(character) {
+  const code = character.codePointAt(0);
+  return (code >= 0x20 && code <= 0x7e) || (code >= 0xa0 && code <= 0xff)
+    ? code
+    : WIN_ANSI_EXTRA.get(character);
+}
+
+function printableText(value) {
+  return Array.from(String(value ?? "").normalize("NFC").replace(/\s/gu, " "), (character) => {
+    if (winAnsiByte(character) !== undefined) return character;
+    if (Object.hasOwn(PRINTABLE_SUBSTITUTIONS, character)) return PRINTABLE_SUBSTITUTIONS[character];
+    if (/[\p{C}\p{Extended_Pictographic}\p{Variation_Selector}]/u.test(character)) return "";
+    const compatible = character.normalize("NFKD").replace(/\p{M}/gu, "");
+    return compatible && [...compatible].every((part) => winAnsiByte(part) !== undefined) ? compatible : "?";
+  }).join("").replace(/ +/g, " ").trim();
+}
+
+function glyphWidth(character, table) {
+  const base = character.normalize("NFD").replace(/\p{M}/gu, "");
+  return table[character] || WIN_ANSI_WIDTHS[character] || table[base] || 1000;
+}
+
 function measureText(value, size = 10, bold = false) {
   const table = bold ? HELVETICA_BOLD_WIDTHS : HELVETICA_WIDTHS;
   let width = 0;
-  for (const char of String(value ?? "")) {
-    width += table[char] || 600;
+  for (const char of value) {
+    width += glyphWidth(char, table);
   }
   return (width * size) / 1000;
 }
 
-function escapePdfText(value) {
-  return String(value || "")
-    .replace(/\\/g, "\\\\")
-    .replace(/\(/g, "\\(")
-    .replace(/\)/g, "\\)")
-    .replace(/\r?\n/g, " ");
-}
-
 function pdfTextOperand(value) {
-  const text = String(value ?? "");
-  if (/^[\x00-\x7F]*$/.test(text)) {
-    return `(${escapePdfText(text)})`;
-  }
-
-  const buffer = Buffer.alloc(2 + text.length * 2);
-  buffer[0] = 0xfe;
-  buffer[1] = 0xff;
-  for (let index = 0; index < text.length; index += 1) {
-    buffer.writeUInt16BE(text.charCodeAt(index), 2 + index * 2);
-  }
-  return `<${buffer.toString("hex").toUpperCase()}>`;
+  const escaped = Array.from(value, (character) => {
+    const code = winAnsiByte(character);
+    if (code > 0x7e) return "\\" + code.toString(8).padStart(3, "0");
+    return /[\\()]/.test(character) ? "\\" + character : character;
+  }).join("");
+  return "(" + escaped + ")";
 }
 
 function hexToRgb01(hex, fallback = "#2563eb") {
@@ -110,18 +137,19 @@ function textCommand(x, y, value, options = {}) {
   const bold = Boolean(options.bold);
   const font = bold ? "/F2" : "/F1";
   const [r, g, b] = options.color || [0.07, 0.09, 0.15];
+  const text = printableText(value);
   let drawX = x;
   if (options.align === "right") {
-    drawX = x - measureText(value, size, bold);
+    drawX = x - measureText(text, size, bold);
   } else if (options.align === "center") {
-    drawX = x - measureText(value, size, bold) / 2;
+    drawX = x - measureText(text, size, bold) / 2;
   }
   return [
     "BT",
     `${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg`,
     `${font} ${size} Tf`,
     `${drawX.toFixed(2)} ${y.toFixed(2)} Td`,
-    `${pdfTextOperand(value)} Tj`,
+    `${pdfTextOperand(text)} Tj`,
     "ET",
   ].join("\n");
 }
@@ -151,43 +179,53 @@ function imageCommand(name, x, y, width, height) {
 }
 
 function clipText(value, maxLength = 56) {
-  const text = String(value || "").replace(/\s+/g, " ").trim();
+  const text = printableText(value);
   if (text.length <= maxLength) return text;
   return `${text.slice(0, Math.max(0, maxLength - 1))}...`;
 }
 
 function clipTextToWidth(value, maxWidth, size = 10, bold = false) {
-  const text = String(value || "").replace(/\s+/g, " ").trim();
+  const text = printableText(value);
   if (measureText(text, size, bold) <= maxWidth) return text;
-  let clipped = text;
-  while (clipped.length > 1 && measureText(`${clipped}...`, size, bold) > maxWidth) {
-    clipped = clipped.slice(0, -1);
+  return ellipsize(text, maxWidth, size, bold);
+}
+
+function fittingPrefix(text, maxWidth, size, bold) {
+  const table = bold ? HELVETICA_BOLD_WIDTHS : HELVETICA_WIDTHS;
+  const limit = maxWidth * 1000 / size;
+  let width = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    width += glyphWidth(text[index], table);
+    if (width > limit) return index;
   }
-  return `${clipped}...`;
+  return text.length;
+}
+
+function ellipsize(text, width, size, bold) {
+  const ellipsis = "...";
+  const fit = fittingPrefix(text, width - measureText(ellipsis, size, bold), size, bold);
+  return text.slice(0, fit).trimEnd() + ellipsis;
 }
 
 function wrapTextToLines(value, maxWidth, size = 10, bold = false, maxLines = 2) {
-  const words = String(value || "").replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
-  if (!words.length) return [];
   const lines = [];
-  let current = "";
-  for (const word of words) {
-    const candidate = current ? `${current} ${word}` : word;
-    if (measureText(candidate, size, bold) <= maxWidth) {
-      current = candidate;
-      continue;
+  let remaining = printableText(value);
+  while (remaining && lines.length < maxLines) {
+    const fit = fittingPrefix(remaining, maxWidth, size, bold);
+    if (fit === remaining.length) {
+      lines.push(remaining);
+      break;
     }
-    if (current) lines.push(current);
-    current = measureText(word, size, bold) <= maxWidth ? word : clipTextToWidth(word, maxWidth, size, bold);
-    if (lines.length === maxLines - 1) break;
+    if (lines.length === maxLines - 1) {
+      lines.push(ellipsize(remaining, maxWidth, size, bold));
+      break;
+    }
+    const lastSpace = remaining.lastIndexOf(" ", fit);
+    const end = lastSpace > 0 ? lastSpace : Math.max(1, fit);
+    lines.push(remaining.slice(0, end));
+    remaining = remaining.slice(end).trimStart();
   }
-  if (current && lines.length < maxLines) lines.push(current);
-  const source = words.join(" ");
-  const rendered = lines.join(" ").replace(/\.\.\.$/, "");
-  if (rendered.length < source.length && lines.length) {
-    lines[lines.length - 1] = clipTextToWidth(`${lines[lines.length - 1]}...`, maxWidth, size, bold);
-  }
-  return lines.slice(0, maxLines);
+  return lines;
 }
 
 function invoiceStatus(invoice) {
@@ -198,14 +236,6 @@ function invoiceStatus(invoice) {
   today.setHours(0, 0, 0, 0);
   if (dueDate && !Number.isNaN(dueDate.getTime()) && dueDate < today) return "OVERDUE";
   return status.toUpperCase();
-}
-
-function chunkItems(items = [], size = ITEMS_PER_PAGE) {
-  const chunks = [];
-  for (let index = 0; index < items.length; index += size) {
-    chunks.push(items.slice(index, index + size));
-  }
-  return chunks.length ? chunks : [[]];
 }
 
 /**
@@ -268,7 +298,51 @@ const COL = {
   itemMaxWidth: 200,
 };
 
-function pageContent(invoice, pageItems, pageIndex, pageCount, assets = {}) {
+function invoiceTableLayout(invoice) {
+  const cardGap = 12;
+  const cardWidth = (CONTENT_WIDTH - cardGap) / 2;
+  const customerAddressLines = wrapTextToLines(invoice.customer?.address || "", cardWidth - 24, 8.2, false, 2);
+  const customerContactRows = [
+    invoice.customer?.phone ? `Phone: ${invoice.customer.phone}` : "",
+    invoice.customer?.whatsappNumber ? `WhatsApp: ${invoice.customer.whatsappNumber}` : "",
+    invoice.customer?.email ? `Email: ${invoice.customer.email}` : "",
+  ].filter(Boolean);
+  const orderId = invoice.orderId || invoice.customer?.customerId || "";
+  const metaRows = [
+    ["Invoice Date", formatDate(invoice.invoiceDate)],
+    ["Due Date", formatDate(invoice.dueDate)],
+  ];
+  if (orderId) metaRows.push(["Order ID", orderId]);
+  if (invoice.transactionId) metaRows.push(["Transaction ID", invoice.transactionId]);
+  if (invoice.business?.gstNumber) metaRows.push(["GSTIN", invoice.business.gstNumber]);
+  const billToHeight = 68 + customerAddressLines.length * 12 + Math.max(0, customerContactRows.length - 1) * 14;
+  const detailsHeight = 28 + metaRows.length * 17;
+  const cardHeight = Math.max(96, billToHeight, detailsHeight);
+  const tableTop = PAGE_HEIGHT - 150 - cardHeight - 16;
+  return { cardGap, cardWidth, customerAddressLines, customerContactRows, metaRows, cardHeight, tableTop };
+}
+
+function paginateItems(items = [], tableTop) {
+  const availableHeight = tableTop - ITEMS_TABLE_HEADER_HEIGHT - ITEMS_TABLE_BOTTOM;
+  const maxLines = 1 + Math.floor((availableHeight - ITEM_FIRST_BASELINE - ITEM_BOTTOM_PADDING) / ITEM_LINE_HEIGHT);
+  const pages = [[]];
+  let pageHeight = 0;
+  items.forEach((item, index) => {
+    const number = index + 1;
+    const name = printableText(item.name) || `Item ${number}`;
+    const lines = wrapTextToLines(name, COL.itemMaxWidth, ITEM_FONT_SIZE, true, maxLines);
+    const height = Math.max(32, ITEM_FIRST_BASELINE + (lines.length - 1) * ITEM_LINE_HEIGHT + ITEM_BOTTOM_PADDING);
+    if (pages.at(-1).length >= ITEMS_PER_PAGE || pageHeight + height > availableHeight) {
+      pages.push([]);
+      pageHeight = 0;
+    }
+    pages.at(-1).push({ item, number, lines, height });
+    pageHeight += height;
+  });
+  return pages;
+}
+
+function pageContent(invoice, layout, pageItems, pageIndex, pageCount, assets = {}) {
   const palette = resolvePalette(invoice);
   const {
     template,
@@ -314,7 +388,7 @@ function pageContent(invoice, pageItems, pageIndex, pageCount, assets = {}) {
     commands.push(rectCommand(0, PAGE_HEIGHT - 128, PAGE_WIDTH, 4, primary));
   }
 
-  const brandY = template === "glass" ? PAGE_HEIGHT - 76 : PAGE_HEIGHT - 68;
+  const brandY = PAGE_HEIGHT - 68;
   const brandTextX = MARGIN + LOGO_SIZE + (template === "glass" ? 28 : 16);
   const brandMax = template === "glass" ? 250 : 300;
 
@@ -382,25 +456,7 @@ function pageContent(invoice, pageItems, pageIndex, pageCount, assets = {}) {
 
   /* Bill To + Invoice meta cards */
   let y = PAGE_HEIGHT - 150;
-  const cardGap = 12;
-  const cardWidth = (CONTENT_WIDTH - cardGap) / 2;
-  const customerAddressLines = wrapTextToLines(invoice.customer?.address || "", cardWidth - 24, 8.2, false, 2);
-  const customerContactRows = [
-    invoice.customer?.phone ? `Phone: ${invoice.customer.phone}` : "",
-    invoice.customer?.whatsappNumber ? `WhatsApp: ${invoice.customer.whatsappNumber}` : "",
-    invoice.customer?.email ? `Email: ${invoice.customer.email}` : "",
-  ].filter(Boolean);
-  const orderId = invoice.orderId || invoice.customer?.customerId || "";
-  const metaRows = [
-    ["Invoice Date", formatDate(invoice.invoiceDate)],
-    ["Due Date", formatDate(invoice.dueDate)],
-  ];
-  if (orderId) metaRows.push(["Order ID", orderId]);
-  if (invoice.transactionId) metaRows.push(["Transaction ID", invoice.transactionId]);
-  if (invoice.business?.gstNumber) metaRows.push(["GSTIN", invoice.business.gstNumber]);
-  const billToHeight = 68 + customerAddressLines.length * 12 + Math.max(0, customerContactRows.length - 1) * 14;
-  const detailsHeight = 28 + metaRows.length * 17;
-  const cardHeight = Math.max(96, billToHeight, detailsHeight);
+  const { cardGap, cardWidth, customerAddressLines, customerContactRows, metaRows, cardHeight, tableTop } = layout;
 
   commands.push(rectCommand(MARGIN, y - cardHeight, cardWidth, cardHeight, panel));
   commands.push(strokeRectCommand(MARGIN, y - cardHeight, cardWidth, cardHeight, border, 0.7));
@@ -441,10 +497,7 @@ function pageContent(invoice, pageItems, pageIndex, pageCount, assets = {}) {
   });
 
   /* Items table */
-  y -= cardHeight + 16;
-  const tableTop = y;
-  const headerH = 26;
-  const rowH = 32;
+  const headerH = ITEMS_TABLE_HEADER_HEIGHT;
   const tableWidth = CONTENT_WIDTH;
 
   commands.push(rectCommand(MARGIN, tableTop - headerH, tableWidth, headerH, tableHead));
@@ -457,19 +510,19 @@ function pageContent(invoice, pageItems, pageIndex, pageCount, assets = {}) {
   commands.push(textCommand(COL.totalRight, tableTop - 17, "Amount", { size: 8, bold: true, color: muted, align: "right" }));
 
   y = tableTop - headerH;
-  pageItems.forEach((item, index) => {
-    const absoluteIndex = pageIndex * ITEMS_PER_PAGE + index + 1;
+  pageItems.forEach(({ item, number, lines, height: rowH }, index) => {
     if (index % 2 === 1) {
       commands.push(rectCommand(MARGIN, y - rowH, tableWidth, rowH, tableAlt));
     }
     commands.push(lineCommand(MARGIN, y - rowH, PAGE_WIDTH - MARGIN, y - rowH, line, 0.4));
 
-    const textY = y - 20;
-    commands.push(textCommand(COL.indexLeft, textY, String(absoluteIndex), { size: 8.5, color: muted }));
-    const itemLines = wrapTextToLines(item.name || `Item ${absoluteIndex}`, COL.itemMaxWidth, 8.5, true, 2);
-    itemLines.forEach((value, lineIndex) => {
-      commands.push(textCommand(COL.itemLeft, textY - lineIndex * 10, value, { size: 8.5, bold: true, color: text }));
+    const textY = y - ITEM_FIRST_BASELINE;
+    commands.push(textCommand(COL.indexLeft, textY, String(number), { size: ITEM_FONT_SIZE, color: muted }));
+    commands.push(`q\n${COL.itemLeft.toFixed(2)} ${(y - rowH).toFixed(2)} ${(COL.itemMaxWidth + 2).toFixed(2)} ${rowH.toFixed(2)} re W n`);
+    lines.forEach((value, lineIndex) => {
+      commands.push(textCommand(COL.itemLeft, textY - lineIndex * ITEM_LINE_HEIGHT, value, { size: ITEM_FONT_SIZE, bold: true, color: text }));
     });
+    commands.push("Q");
     commands.push(textCommand(COL.qtyRight, textY, String(item.quantity ?? 0), {
       size: 8.5,
       color: text,
@@ -552,7 +605,7 @@ function pageContent(invoice, pageItems, pageIndex, pageCount, assets = {}) {
       commands.push(textCommand(MARGIN, notesY + 12 - index * 12, value, { size: 8.5, color: muted }));
     });
 
-    const signatureY = invoice.totals?.platformFee > 0 ? Math.min(notesY, totalsBottom - 70) : notesY;
+    const signatureY = Math.min(notesY, totalsBottom - 70);
     if (assets.signatureName) {
       commands.push(imageCommand(assets.signatureName, PAGE_WIDTH - MARGIN - 155, signatureY + 22, 140, 40));
     }
@@ -705,7 +758,8 @@ function buildPdf(objects) {
 
 async function generateInvoicePdf(invoiceDoc, { requireBranding = false } = {}) {
   const invoice = invoiceDoc.toObject ? invoiceDoc.toObject() : invoiceDoc;
-  const pages = chunkItems(invoice.items, ITEMS_PER_PAGE);
+  const layout = invoiceTableLayout(invoice);
+  const pages = paginateItems(invoice.items, layout.tableTop);
   const objects = [];
   const pageObjectIds = [];
   const [logo, signature] = await Promise.all([
@@ -718,8 +772,8 @@ async function generateInvoicePdf(invoiceDoc, { requireBranding = false } = {}) 
 
   objects.push("<< /Type /Catalog /Pages 2 0 R >>");
   objects.push("");
-  objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
-  objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>");
+  objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
+  objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
 
   let logoObjectId = null;
   if (logo?.data?.length) {
@@ -743,7 +797,7 @@ async function generateInvoicePdf(invoiceDoc, { requireBranding = false } = {}) 
 
   pages.forEach((items, pageIndex) => {
     const assets = { ...(logoObjectId ? { logoName: "ImLogo" } : {}), ...(signatureObjectId ? { signatureName: "ImSignature" } : {}) };
-    const content = pageContent(invoice, items, pageIndex, pages.length, assets);
+    const content = pageContent(invoice, layout, items, pageIndex, pages.length, assets);
     const streamId = objects.length + 2;
     const pageId = objects.length + 1;
     const images = [logoObjectId ? `/ImLogo ${logoObjectId} 0 R` : "", signatureObjectId ? `/ImSignature ${signatureObjectId} 0 R` : ""].filter(Boolean);

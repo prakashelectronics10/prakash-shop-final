@@ -88,3 +88,23 @@ test("invoice PDF paginates dense invoices and emits a valid PDF", async () => {
   assert.match(pdf.toString("latin1"), /\/Count 2\b/);
   assert.ok(pdf.length > 4000);
 });
+
+test("invoice PDF preserves ordinary punctuation and keeps long descriptions inside their item cells", async () => {
+  const name = "Polar Megamite Ceiling Fan – 400 RPM with 2 years warranty — “Café” Edition";
+  const longSku = "MODEL" + "W".repeat(210);
+  const items = [
+    { name, quantity: 1, unitPrice: 1499, totalPrice: 1499 },
+    { name: longSku, quantity: 1, unitPrice: 50, totalPrice: 50 },
+    { name: "Final product", quantity: 2, unitPrice: 20, totalPrice: 40 },
+  ];
+  const pdf = (await generateInvoicePdf(invoiceFixture({ items }))).toString("latin1");
+  assert.match(pdf, /\/BaseFont \/Helvetica-Bold \/Encoding \/WinAnsiEncoding/);
+  assert.doesNotMatch(pdf, /<FEFF[0-9A-F]*> Tj/);
+  const cells = [...pdf.matchAll(/74\.00 [\d.]+ 202\.00 ([\d.]+) re W n\n([\s\S]*?)\nQ/g)];
+  const lines = (cell) => [...cell[2].matchAll(/\((.+)\) Tj/g)].map((match) => match[1]);
+  assert.equal(cells.length, 3);
+  assert.equal(lines(cells[0]).join(" "), "Polar Megamite Ceiling Fan \\226 400 RPM with 2 years warranty \\227 \\223Caf\\351\\224 Edition");
+  assert.equal(lines(cells[1]).join(""), longSku);
+  assert.ok(lines(cells[1]).length > 2 && Number(cells[1][1]) > Number(cells[0][1]));
+  assert.equal(lines(cells[2]).join(" "), "Final product");
+});

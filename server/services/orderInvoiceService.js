@@ -7,6 +7,8 @@ const { PLATFORM_FEE_SLUG } = require("./additionalChargeService");
 const { getInvoiceSettings } = require("./invoiceSettingService");
 const { generateInvoicePdf } = require("./invoicePdfService");
 
+const CHECKOUT_PDF_LAYOUT = 3;
+
 const BLUE_THEME = {
   primaryColor: "#2563eb",
   accentColor: "#38bdf8",
@@ -48,8 +50,6 @@ async function invoiceForPdf(invoice) {
 async function getOrderInvoicePdf(invoice, requestedTheme = "blue") {
   const theme = ORDER_INVOICE_THEMES.get(requestedTheme) || BLUE_THEME;
   const printable = await invoiceForPdf(invoice);
-  const feeLayout = printable.totals?.platformFee > 0;
-  const layout = 2;
   const render = () => generateInvoicePdf(
     { ...printable, template: "minimal", theme },
     { requireBranding: true },
@@ -58,15 +58,16 @@ async function getOrderInvoicePdf(invoice, requestedTheme = "blue") {
 
   const readSaved = () => Invoice.findById(invoice._id).select("+checkoutPdf +checkoutPdfLayout");
   const existing = await readSaved();
-  if (existing?.checkoutPdf?.length && (!feeLayout || existing.checkoutPdfLayout === layout)) return existing.checkoutPdf;
+  if (existing?.checkoutPdf?.length && existing.checkoutPdfLayout === CHECKOUT_PDF_LAYOUT) return existing.checkoutPdf;
 
   const pdf = await render();
   // A browser download and WhatsApp delivery can race. Both use the winning file.
   const saved = await Invoice.findOneAndUpdate(
-    { _id: invoice._id, ...(feeLayout
-      ? { $or: [{ checkoutPdf: { $exists: false } }, { checkoutPdfLayout: { $ne: layout } }] }
-      : { checkoutPdf: { $exists: false } }) },
-    { $set: { checkoutPdf: pdf, ...(feeLayout ? { checkoutPdfLayout: layout } : {}) } },
+    { _id: invoice._id, $or: [
+      { checkoutPdf: { $exists: false } },
+      { checkoutPdfLayout: { $ne: CHECKOUT_PDF_LAYOUT } },
+    ] },
+    { $set: { checkoutPdf: pdf, checkoutPdfLayout: CHECKOUT_PDF_LAYOUT } },
     { new: true, timestamps: false },
   ).select("+checkoutPdf");
   const checkoutPdf = saved?.checkoutPdf || (await readSaved())?.checkoutPdf;

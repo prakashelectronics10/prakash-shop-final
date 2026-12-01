@@ -9,6 +9,7 @@ const WhatsAppConversation = require("../models/WhatsAppConversation");
 const WhatsAppMessage = require("../models/WhatsAppMessage");
 const WhatsAppGreeting = require("../models/WhatsAppGreeting");
 const { downloadPublicOrderInvoice } = require("../controllers/orderController");
+const { downloadInvoicePdf, publicInvoicePdf } = require("../controllers/invoiceController");
 const { sendOrderInvoiceWhatsApp, sendPaymentReceivedWhatsApp } = require("../services/whatsappTransactionalService");
 const { getOrderInvoicePdf } = require("../services/orderInvoiceService");
 
@@ -24,7 +25,7 @@ test("a cached legacy order invoice moves only the saved fee into the totals box
   t.mock.method(Order, "findOne", () => ({ select: () => ({ lean: async () => ({
     additionalCharges: [{ slug: "platform-fee", name: "Platform fee", amount: 3 }],
   }) }) }));
-  t.mock.method(Invoice, "findById", () => ({ select: async () => ({ checkoutPdf: Buffer.from("old-layout") }) }));
+  t.mock.method(Invoice, "findById", () => ({ select: async () => ({ checkoutPdf: Buffer.from("old-layout"), checkoutPdfLayout: 2 }) }));
   t.mock.method(Invoice, "findOneAndUpdate", (filter, update) => ({
     select: async () => {
       assert.deepEqual(filter.$or[1], { checkoutPdfLayout: { $ne: update.$set.checkoutPdfLayout } });
@@ -45,7 +46,7 @@ test("checkout and WhatsApp use the same branded PDF, sent to the entered WhatsA
     invoiceNumber: "INV-PDF-TEST",
     paymentStatus: "paid",
     signatureUrl: "https://images.example.test/signature.png",
-    items: [{ name: "Test item", quantity: 1, unitPrice: 100, totalPrice: 100 }],
+    items: [{ name: "Polar Megamite Ceiling Fan – 400 RPM with 2 years warranty", quantity: 1, unitPrice: 100, totalPrice: 100 }],
     totals: { subtotal: 100, grandTotal: 100 },
   });
   const order = {
@@ -65,20 +66,27 @@ test("checkout and WhatsApp use the same branded PDF, sent to the entered WhatsA
   env.whatsapp.templates.orderInvoice = "purchase_receipt_3";
   env.whatsapp.templates.orderInvoiceLanguage = "en_US";
 
-  let savedPdf;
+  const legacyFile = Buffer.from("old unversioned invoice");
+  let savedPdf = legacyFile;
+  let savedLayout;
   let saves = 0;
   const messages = [];
   const uploads = [];
   let templateStatus = "PENDING";
   t.mock.method(Order, "findOne", async () => order);
   t.mock.method(Invoice, "findOne", async () => invoice);
-  t.mock.method(Invoice, "findById", () => ({ select: async () => ({ checkoutPdf: savedPdf }) }));
+  t.mock.method(Invoice, "findById", () => ({
+    select: async () => ({ checkoutPdf: savedPdf, checkoutPdfLayout: savedLayout }),
+    then: (resolve) => resolve(invoice),
+  }));
+  t.mock.method(invoice, "save", async () => invoice);
   t.mock.method(Invoice, "findOneAndUpdate", (filter, update) => ({
     select: async () => {
-      assert.deepEqual(filter.checkoutPdf, { $exists: false });
-      if (savedPdf) return null;
+      assert.deepEqual(filter.$or, [{ checkoutPdf: { $exists: false } }, { checkoutPdfLayout: { $ne: update.$set.checkoutPdfLayout } }]);
+      if (savedLayout === update.$set.checkoutPdfLayout) return null;
       saves += 1;
       savedPdf = update.$set.checkoutPdf;
+      savedLayout = update.$set.checkoutPdfLayout;
       return { checkoutPdf: savedPdf };
     },
   }));
@@ -136,7 +144,9 @@ test("checkout and WhatsApp use the same branded PDF, sent to the entered WhatsA
   assert.equal(saves, 1);
   assert.equal(headers["Content-Type"], "application/pdf");
   assert.equal(headers["Content-Disposition"], 'attachment; filename="INV-PDF-TEST.pdf"');
+  assert.notDeepEqual(legacyFile, downloaded);
   assert.deepEqual(uploads[0], downloaded);
+  assert.match(downloaded.toString("latin1"), /Polar Megamite Ceiling Fan \\226 400 RPM/);
   assert.match(downloaded.toString("latin1"), /\/ImLogo Do/);
   assert.match(downloaded.toString("latin1"), /\/ImSignature Do/);
   assert.equal(messages[0].to, "919000000002");
@@ -145,6 +155,11 @@ test("checkout and WhatsApp use the same branded PDF, sent to the entered WhatsA
   });
   assert.equal(messages[0].template.name, "purchase_receipt_3");
   assert.equal(messages[0].template.language.code, "en_US");
+  for (const handler of [downloadInvoicePdf, publicInvoicePdf]) {
+    const bytes = await new Promise((resolve, reject) => handler({ params: { id: invoice.id, token: "fixture" } }, { setHeader() {}, send: resolve }, reject));
+    assert.deepEqual(bytes, downloaded);
+  }
+  assert.equal(saves, 1);
   assert.deepEqual(messages[0].template.components.slice(1), [
     { type: "body", parameters: [{ type: "text", text: "Example" }, { type: "text", text: order.orderId }] },
     { type: "button", sub_type: "url", index: "0", parameters: [{ type: "text", text: order.orderId }] },
