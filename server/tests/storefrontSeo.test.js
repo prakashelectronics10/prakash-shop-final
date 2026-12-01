@@ -62,19 +62,21 @@ function invokeAdmin(handler, req) {
 test("published services and products advertise the same canonical URLs that open their real details", async (t) => {
   let services = [service, { ...service, slug: "hidden", isActive: false }];
   let shop = [product];
+  let parts = [part];
   const banner = { id: "507f191e810c19729de860ec", source: "banner", title: "Speaker spotlight", imageUrl: "/logo192.png", link: `/product-detail/${product._id}` };
   const external = { ...banner, id: "507f191e810c19729de860ed", title: "Featured link", link: "https://publisher.example/announcement" };
   const update = { _id: "507f191e810c19729de860ee", title: "Workshop update", description: "Now taking cooler repair bookings.", ctaHref: "/booking", updatedAt: "2026-11-22T11:00:00Z" };
   const expired = { ...update, _id: "507f191e810c19729de860ef", title: "Expired update", endsAt: "2000-01-01T00:00:00Z" };
   let banners = [banner, external];
   let offers = [update, expired];
-  let galleryItems = [{ imageUrl: "/seed-assets/gallery-7.jpg", title: "Admin gallery fixture" }];
+  const galleryTitle = "Workshop photos $& $' $$";
+  let galleryItems = [{ imageUrl: "/seed-assets/gallery-7.jpg", title: galleryTitle }];
   const mockModel = (Model, data) => {
     t.mock.method(Model, "find", () => query(data().filter((item) => item.isActive)));
     t.mock.method(Model, "findOne", ({ slug, _id }) => query(data().find((item) => item.isActive && (slug ? item.slug === slug : item._id === _id)) || null));
   };
   mockModel(ShopProduct, () => shop);
-  mockModel(ProjectPart, () => [part]);
+  mockModel(ProjectPart, () => parts);
   t.mock.method(Product, "findById", async (slug) => {
     const item = services.find((entry) => entry.slug === slug);
     return item && { ...item, deleteOne: async () => { services = services.filter((entry) => entry !== item); } };
@@ -100,12 +102,12 @@ test("published services and products advertise the same canonical URLs that ope
   let sitemap = await fetch(`${base}/sitemap.xml`).then((response) => response.text());
   assert.ok(sitemap.includes(`<loc>${origin}${path}</loc>`));
   assert.ok(sitemap.includes(`<loc>${origin}/product/wall-switch</loc>`));
-  assert.doesNotMatch(sitemap, /\/learn-more<\/loc>|service=hidden|\/amp\//);
+  assert.doesNotMatch(sitemap, /service=hidden|\/amp\//);
   const bannerPath = `/highlights/${banner.id}`;
   const externalPath = `/highlights/${external.id}`;
   const updatePath = `/updates/${update._id}`;
   const expiredPath = `/updates/${expired._id}`;
-  for (const path of [bannerPath, externalPath, updatePath, "/products", "/wiring-parts", "/pulse-ai", "/booking", "/contact"]) {
+  for (const path of [bannerPath, externalPath, updatePath, "/products", "/wiring-parts", "/pulse-ai", "/booking", "/contact", "/learn-more"]) {
     assert.ok(sitemap.includes(`<loc>${origin}${path}</loc>`), path);
   }
   assert.ok(!sitemap.includes(expiredPath));
@@ -148,7 +150,16 @@ test("published services and products advertise the same canonical URLs that ope
   assert.ok(home.includes(`href="${updatePath}">Workshop update`));
   const products = await fetch(`${base}/products`).then((response) => response.text());
   assert.match(products, /href="\/product\/bluetooth-speaker">Bluetooth Speaker/);
-  for (const path of ["/pulse-ai", "/booking", "/contact", "/about", "/gallery", "/privacy-policy"]) {
+  assert.match(products, /<link rel="amphtml" href="https:\/\/prakashshop\.in\/amp\/products" \/>/);
+  const amp = await fetch(`${base}/amp/products`);
+  assert.equal(amp.status, 200);
+  assert.match(amp.headers.get("cache-control"), /max-age=120/);
+  const ampHtml = await amp.text();
+  assert.match(ampHtml, /<html amp lang="en">/);
+  assert.match(ampHtml, /<link rel="canonical" href="https:\/\/prakashshop\.in\/products">/);
+  const wiringHtml = await fetch(`${base}/wiring-parts`).then((response) => response.text());
+  assert.match(wiringHtml, /<link rel="amphtml" href="https:\/\/prakashshop\.in\/amp\/wiring-parts" \/>/);
+  for (const path of ["/pulse-ai", "/booking", "/contact", "/about", "/gallery", "/privacy-policy", "/learn-more"]) {
     const page = await fetch(`${base}${path}`);
     assert.equal(page.status, 200);
     const html = await page.text();
@@ -159,7 +170,26 @@ test("published services and products advertise the same canonical URLs that ope
       assert.match(html, /Chat with Prakash Electronics on WhatsApp<\/a>/);
       assert.match(html, /"@type":"ContactPoint".*https:\/\/wa\.me\//);
     }
+    if (path === "/gallery") assert.equal(readSchema(html, "data-gallery-seo").image[0].name, galleryTitle);
   }
+
+  const legacyHost = { redirect: "manual", headers: { "x-forwarded-host": "prakashelectronics.in" } };
+  for (const path of ["/", "/contact", "/amp/products", "/product/bluetooth-speaker", "/learn-more?service=ac%20repair"]) {
+    const response = await fetch(`${base}${path}`, legacyHost);
+    assert.equal(response.status, 301, path);
+    assert.equal(response.headers.get("location"), `${origin}${path}`);
+  }
+  for (const path of ["/cart", "/api/health", "/sitemap.xml"]) {
+    assert.equal((await fetch(`${base}${path}`, legacyHost)).status, 200, path);
+  }
+
+  parts = [];
+  const emptyWiringAmp = await fetch(`${base}/amp/wiring-parts`, { redirect: "manual" });
+  assert.equal(emptyWiringAmp.status, 302);
+  assert.equal(emptyWiringAmp.headers.get("location"), "/wiring-parts");
+  const emptyWiring = await fetch(`${base}/wiring-parts`).then((response) => response.text());
+  assert.doesNotMatch(emptyWiring, /rel="amphtml"/);
+  parts = [part];
 
   const productHtml = await fetch(`${base}/product/bluetooth-speaker`).then((response) => response.text());
   assertCanonical(productHtml, "/product/bluetooth-speaker");
@@ -234,4 +264,10 @@ test("published services and products advertise the same canonical URLs that ope
   const removedService = await fetch(`${base}${path}`);
   assert.equal(removedService.status, 404);
   assert.match(await removedService.text(), /<meta name="robots" content="noindex, nofollow"/);
+
+  services = [];
+  const emptyServicesSitemap = await fetch(`${base}/sitemap.xml`).then((response) => response.text());
+  assert.ok(!emptyServicesSitemap.includes(`${origin}/learn-more</loc>`));
+  const emptyDirectory = await fetch(`${base}/learn-more`).then((response) => response.text());
+  assert.match(emptyDirectory, /<meta name="robots" content="noindex, follow"/);
 });

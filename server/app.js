@@ -55,6 +55,11 @@ const {
 } = require("./services/ampPageService");
 
 const CANONICAL_ORIGIN = STOREFRONT_ORIGIN;
+const STOREFRONT_HOST_ALIASES = new Set([
+  "www.prakashshop.in",
+  "prakashelectronics.in",
+  "www.prakashelectronics.in",
+]);
 
 const app = express();
 const writeLimiter = rateLimit({
@@ -176,6 +181,21 @@ app.use("/api/product-reviews", productReviewRoutes);
 app.use("/api/science-ai", scienceAIRoutes);
 app.use("/api/whatsapp/admin", whatsappAdminRoutes);
 
+app.use((req, res, next) => {
+  if (!["GET", "HEAD"].includes(req.method) || !STOREFRONT_HOST_ALIASES.has(req.hostname?.toLowerCase())) return next();
+  const pathname = req.path.replace(/\/+$/, "") || "/";
+  const route = getRouteShareMeta(pathname);
+  const isLegacyPage = ["/science-ai", "/projects-parts", "/projects-parts/product-detail", "/wiring-parts/product-detail"].includes(pathname);
+  const isPublicDetail = /^\/(?:highlights|updates)\/[a-f0-9]{24}$/.test(pathname) || productDetailIdentifier(pathname);
+  const isAmpPage = /^\/amp\/(?:products|wiring-parts|product\/[^/]+)$/.test(pathname);
+  if ((!route || route.robots) && !isLegacyPage && !isPublicDetail && !isAmpPage) return next();
+
+  const target = new URL(CANONICAL_ORIGIN);
+  target.pathname = pathname;
+  target.search = new URL(req.originalUrl, CANONICAL_ORIGIN).search;
+  return res.redirect(301, target.href);
+});
+
 const LEGACY_PAGE_ROUTES = new Map([
   ["learn-more", "/learn-more"],
   ["booking", "/booking"],
@@ -217,25 +237,29 @@ app.get(["/projects-parts", "/projects-parts/"], (_req, res) => {
 
 app.get(["/projects-parts/product-detail", "/wiring-parts/product-detail"], redirectLegacyPart);
 
-app.get(["/amp/products", "/amp/products/"], async (_req, res, next) => {
-  try {
-    const products = await listAmpProducts("shop-product", CANONICAL_ORIGIN);
-    res.set("Cache-Control", "public, max-age=120, stale-while-revalidate=600");
-    res.type("html").send(renderAmpCatalogPage({ products, sourceType: "shop-product", origin: CANONICAL_ORIGIN }));
-  } catch (error) {
-    next(error);
-  }
-});
-
-app.get(["/amp/wiring-parts", "/amp/wiring-parts/"], async (_req, res, next) => {
-  try {
-    const products = await listAmpProducts("project-part", CANONICAL_ORIGIN);
-    res.set("Cache-Control", "public, max-age=120, stale-while-revalidate=600");
-    res.type("html").send(renderAmpCatalogPage({ products, sourceType: "project-part", origin: CANONICAL_ORIGIN }));
-  } catch (error) {
-    next(error);
-  }
-});
+const ampCatalogRoutes = [
+  { path: "/products", sourceType: "shop-product" },
+  { path: "/wiring-parts", sourceType: "project-part" },
+];
+for (const { path: catalogPath, sourceType } of ampCatalogRoutes) {
+  app.get("/amp" + catalogPath, async (_req, res, next) => {
+    try {
+      if (!isConnected()) {
+        res.set({ "Cache-Control": "no-store", "Retry-After": "60" });
+        throw new AppError("The catalogue is temporarily unavailable", 503);
+      }
+      const products = await listAmpProducts(sourceType, CANONICAL_ORIGIN);
+      if (!products.length) {
+        res.set("Cache-Control", "no-cache");
+        return res.redirect(302, catalogPath);
+      }
+      res.set("Cache-Control", "public, max-age=120, stale-while-revalidate=600");
+      return res.type("html").send(renderAmpCatalogPage({ products, sourceType, origin: CANONICAL_ORIGIN }));
+    } catch (error) {
+      return next(error);
+    }
+  });
+}
 
 app.get("/amp/product/:identifier", async (req, res, next) => {
   try {
@@ -467,6 +491,7 @@ app.get("/sitemap.xml", async (req, res, next) => {
     ]);
     const promotions = await publishedPromotions(site, { origin, catalogue: [...projectParts, ...shopProducts] });
 
+    const services = publishedServices(site);
     const staticPaths = [
       { path: "/", priority: "1.0", changefreq: "daily" },
       { path: "/pulse-ai", priority: "0.95", changefreq: "weekly" },
@@ -476,6 +501,7 @@ app.get("/sitemap.xml", async (req, res, next) => {
       { path: "/about", priority: "0.75", changefreq: "monthly" },
       { path: "/contact", priority: "0.75", changefreq: "monthly" },
       { path: "/gallery", priority: "0.7", changefreq: "weekly" },
+      ...(services.length ? [{ path: "/learn-more", priority: "0.8", changefreq: "weekly" }] : []),
       { path: "/privacy-policy", priority: "0.35", changefreq: "yearly" },
       { path: "/terms-and-conditions", priority: "0.35", changefreq: "yearly" },
       { path: "/shipping-policy", priority: "0.45", changefreq: "monthly" },
@@ -519,13 +545,13 @@ app.get("/sitemap.xml", async (req, res, next) => {
         lastmod: item.updatedAt ? new Date(item.updatedAt).toISOString().slice(0, 10) : "",
         images: promotionImages([item], origin),
       })),
-      ...(publishedServices(site).map((service) => ({
+      ...services.map((service) => ({
         loc: `${origin}${servicePath(service.slug)}`,
         lastmod: service.updatedAt ? new Date(service.updatedAt).toISOString().slice(0, 10) : "",
         changefreq: "monthly",
         priority: "0.8",
         images: productSitemapImages(service, origin),
-      }))),
+      })),
       ...shopProducts.map((product) => {
         const updated = product.updatedAt ? new Date(product.updatedAt).toISOString().slice(0, 10) : "";
         return {
@@ -606,7 +632,7 @@ function injectAmpHtmlLink(html, ampUrl = "") {
   const pattern = /<link\s+rel=["']amphtml["'][^>]*>\s*/i;
   if (!ampUrl) return html.replace(pattern, "");
   const tag = `<link rel="amphtml" href="${escapeAttribute(ampUrl)}" />`;
-  return pattern.test(html) ? html.replace(pattern, `${tag}\n`) : html.replace("</head>", `${tag}\n</head>`);
+  return replaceTag(html, pattern, tag);
 }
 
 const HERO_IMAGE_SIZES = "(min-width: 1024px) min(512px, calc((100vw - 64px) / 2)), min(512px, calc(100vw - 32px))";
@@ -1028,7 +1054,7 @@ function injectImageCollectionStructuredData(html, {
     })),
   }).replace(/</g, "\\u003c");
   const script = `<script type="application/ld+json" ${dataAttr}>${jsonLd}</script>`;
-  return scriptSelector.test(html) ? html.replace(scriptSelector, script) : html.replace("</head>", `${script}</head>`);
+  return replaceTag(html, scriptSelector, script);
 }
 
 function injectGalleryStructuredData(html, site, origin) {
@@ -1179,6 +1205,7 @@ app.get("*", async (req, res, next) => {
     const serviceRouteMeta = service ? serviceMetadata(service, origin) : null;
     const serviceMissing = needsServiceMetadata && hasServiceQuery && !service;
     const unavailable = productResult.unavailable || (serviceMissing && serviceSlug && site.serviceCatalogueUnavailable)
+      || (needsServiceMetadata && !hasServiceQuery && env.nodeEnv === "production" && site.serviceCatalogueUnavailable)
       || (needsPromotion && !promotion && (promotionLookupFailed || site.serviceCatalogueUnavailable));
     const missing = !unavailable && (serviceMissing || (!staticRouteMeta && !productMeta && !promotion));
     const responseRouteMeta = unavailable || missing
@@ -1190,7 +1217,8 @@ app.get("*", async (req, res, next) => {
         robots: missing ? "noindex, nofollow" : undefined,
         }
       : serviceRouteMeta || (promotion ? promotionMetadata(promotion)
-        : needsServiceMetadata ? { ...staticRouteMeta, robots: "noindex, follow" } : staticRouteMeta);
+        : needsServiceMetadata && !services.length ? { ...staticRouteMeta, robots: "noindex, follow" }
+          : catalogSource && !catalogProducts.length ? { ...staticRouteMeta, ampPath: "" } : staticRouteMeta);
     res.set("Cache-Control", unavailable || missing ? "no-store" : "no-cache");
     if (unavailable) res.set("Retry-After", "60");
     const useGlobalOgImage = req.path === "/" && Boolean(site.webSettings?.ogImage?.url);
@@ -1212,13 +1240,13 @@ app.get("*", async (req, res, next) => {
     // retain the dedicated image defined by their route or product metadata.
     htmlWithSettings = injectRouteMetadata(htmlWithSettings, responseRouteMeta, origin, {
       preserveOgImage: useGlobalOgImage,
-      detailPage: needsServiceMetadata || needsPromotion || Boolean(identifier) || missing || unavailable,
+      detailPage: needsServiceMetadata || needsPromotion || Boolean(identifier || catalogSource) || missing || unavailable,
     });
     if (needsGalleryMetadata) htmlWithSettings = injectGalleryStructuredData(htmlWithSettings, site, origin);
     if (needsHomeImageMetadata) htmlWithSettings = injectHomeImageStructuredData(htmlWithSettings, site, origin, promotions);
     if (needsAboutImageMetadata) htmlWithSettings = injectAboutImageStructuredData(htmlWithSettings, site, origin);
     if (unavailable || missing) {
-      const catalog = needsServiceMetadata ? { path: "/#services", name: "Browse services" }
+      const catalog = needsServiceMetadata ? { path: "/learn-more", name: "Browse services" }
         : identifier ? { path: "/products", name: "Browse products" }
           : { path: "/", name: "Back to home" };
       htmlWithSettings = renderUnavailable(htmlWithSettings, responseRouteMeta.title.split(" | ")[0], responseRouteMeta.description, catalog);

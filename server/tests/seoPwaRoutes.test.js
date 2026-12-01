@@ -124,7 +124,7 @@ test("products route exposes the mobile-compatible OG image without a host redir
     const response = await fetch(`${baseUrl}/products`);
     const html = await response.text();
     assert.equal(response.status, 200);
-    assert.match(html, /<link rel="canonical" href="https:\/\/prakashshop\.in\/products" \/>/);
+    assert.match(html, /<link rel="canonical" href="https:\/\/prakashshop\.in\/products"(?: data-server-detail-seo)? \/>/);
     assert.match(html, /<meta property="og:image" content="https:\/\/prakashshop\.in\/og-image-shop-products\.jpg\?v=20260910-mobile" \/>/);
     assert.match(html, /<meta property="og:image:secure_url" content="https:\/\/prakashshop\.in\/og-image-shop-products\.jpg\?v=20260910-mobile" \/>/);
     assert.match(html, /<meta property="og:image:type" content="image\/jpeg" \/>/);
