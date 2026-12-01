@@ -133,13 +133,14 @@ test("captionless images reach vision, voice transcripts reach chat/history, and
     if (request.generationConfig.responseMimeType === "application/json") {
       const input = JSON.parse(request.contents[0].parts[0].text);
       assert.equal(input.latestMessage, "Mera old fan theek karwana hai");
+      assert.equal(request.generationConfig.responseJsonSchema.properties.customerEmail, undefined);
       assert.ok(input.conversation.some((turn) => turn.speaker === "customer" && turn.text.includes("naam Vivek")));
       text = JSON.stringify({ fullName: "Vivek", repairType: "Fan", message: "The fan does not start and the motor hums." });
     }
     return Response.json({ candidates: [{ content: { parts: [{ text }] } }] });
   });
   const booking = await maybeReplyWithAI({ account, conversation, customerMessage: "Mera old fan theek karwana hai" });
-  assert.match(booking.reply.text, /Bas email address, service address, 6-digit PIN code/);
+  assert.match(booking.reply.text, /Bas service address, 6-digit PIN code/);
   assert.doesNotMatch(sends.at(-1), /FAKE-1|confirmed/);
   assert.equal(conversation.repairDraft.data.fullName, "Vivek");
   assert.equal(conversation.repairDraft.data.message, "The fan does not start and the motor hums.");

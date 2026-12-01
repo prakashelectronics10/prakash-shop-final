@@ -9,7 +9,7 @@ const { uploadBuffer } = require("../services/cloudinaryService");
 const { availableStockQuantity } = require("../utils/inventory");
 const { getSitePayload, incrementFormSubmission } = require("../services/siteService");
 const { currentOffers, promotionSlides, publishedPromotions } = require("../services/promotionService");
-const { enqueueBookingNotification, getAdminNotificationRecipients } = require("../services/bookingNotificationService");
+const { getAdminNotificationRecipients } = require("../services/bookingNotificationService");
 const { enqueueEmail, isEmailConfigured } = require("../services/email");
 const { renderContactAdminEmail } = require("../services/email/templates/contactTemplate");
 const { notifyReviewCreated } = require("../services/mobileNotificationService");
@@ -295,26 +295,6 @@ const createContactMessage = asyncHandler(async (req, res) => {
   });
 });
 
-const validateBookingEmail = asyncHandler(async (req, res) => {
-  const email = String(req.body.email || req.query.email || "").trim().toLowerCase();
-  const result = await validateEmailDeliverability(email);
-  if (!result.valid) {
-    res.status(400).json({
-      success: false,
-      valid: false,
-      message: result.reason || "Invalid email address",
-    });
-    return;
-  }
-
-  res.json({
-    success: true,
-    valid: true,
-    message: result.reason || "Email address verified",
-    email: result.email,
-  });
-});
-
 const suggestBookingAddresses = asyncHandler(async (req, res) => {
   const query = String(req.body.query || req.body.address || req.query.q || "").trim();
   const result = await suggestAddresses(query, 6);
@@ -349,7 +329,7 @@ const validateBookingAddress = asyncHandler(async (req, res) => {
 });
 
 const createBooking = asyncHandler(async (req, res) => {
-  const requiredFields = ["fullName", "customerEmail", "phoneNumber", "whatsappNumber", "address", "pincode"];
+  const requiredFields = ["fullName", "phoneNumber", "whatsappNumber", "address", "pincode"];
   const missing = requiredFields.find((field) => !String(req.body[field] || "").trim());
   if (missing) throw new AppError(`${missing} is required`, 400);
 
@@ -359,9 +339,6 @@ const createBooking = asyncHandler(async (req, res) => {
   const productSummary = summarizeProducts(bookingProducts);
   const repairType = String(req.body.repairType || "").trim() || service?.title || productSummary.repairType || "";
   if (!repairType) throw new AppError("repairType is required", 400);
-  const customerEmail = String(req.body.customerEmail || "").trim().toLowerCase();
-  const emailCheck = await validateEmailDeliverability(customerEmail);
-  if (!emailCheck.valid) throw new AppError(emailCheck.reason || "Invalid email address", 400);
 
   const phoneNumber = String(req.body.phoneNumber || "").replace(/\D/g, "");
   const whatsappNumber = String(req.body.whatsappNumber || "").replace(/\D/g, "");
@@ -423,7 +400,6 @@ const createBooking = asyncHandler(async (req, res) => {
 
   const booking = await Booking.create({
     fullName: req.body.fullName,
-    customerEmail: emailCheck.email || customerEmail,
     phoneNumber,
     whatsappNumber,
     address: submittedAddress,
@@ -440,13 +416,14 @@ const createBooking = asyncHandler(async (req, res) => {
     productImageUrl,
     products: bookingProducts,
     bookingSource: service ? "service" : req.body.bookingSource || (bookingProducts.length > 1 ? "cart" : productImageUrl ? "product-detail" : "manual"),
+    adminNotificationNextAttemptAt: new Date(),
+    emailNotification: { status: "queued" },
     requestedAt: new Date(),
     images: images.length > 0 ? images : [],
     ...singleImage,
   });
 
   await incrementFormSubmission().catch(() => undefined);
-  enqueueBookingNotification(booking);
 
   setImmediate(() => {
     sendBookingConfirmationWhatsApp({ booking }).catch((error) => {
@@ -467,7 +444,6 @@ module.exports = {
   getProducts,
   getSite,
   trackFormSubmit,
-  validateBookingEmail,
   validateBookingAddress,
   suggestBookingAddresses,
 };

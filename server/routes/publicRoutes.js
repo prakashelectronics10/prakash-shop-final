@@ -5,7 +5,6 @@ const {
   getProducts,
   getProductBySlug,
   trackFormSubmit,
-  validateBookingEmail,
   validateBookingAddress,
   suggestBookingAddresses,
   createBooking,
@@ -41,7 +40,6 @@ router.get("/site", getSite);
 router.get("/products", getProducts);
 router.get("/products/:slug", getProductBySlug);
 router.post("/contact", createContactMessage);
-router.post("/validate-email", validateBookingEmail);
 router.post("/validate-address", validateBookingAddress);
 router.post("/suggest-addresses", suggestBookingAddresses);
 router.post("/whatsapp-otp/send", whatsappOtpSendLimiter, sendWhatsAppOtp);

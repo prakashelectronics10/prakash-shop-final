@@ -1,14 +1,16 @@
 const env = require("../config/env");
 const Order = require("../models/Order");
+const WhatsAppAccount = require("../models/WhatsAppAccount");
 const { logger } = require("../utils/logger");
 const cloud = require("./whatsappCloudApiService");
 const accounts = require("./whatsappAccountService");
 const transactional = require("./whatsappTransactionalService");
-const { orderDetailsComponents } = require("./whatsappPaymentRequestService");
+const { orderDetailsComponents, isRazorpayShortLink } = require("./whatsappPaymentRequestService");
+const { reconcileOrderPayment, RETRYABLE_PAYMENT_STATES } = require("./orderGatewayPaymentService");
+const razorpay = require("./razorpayService");
 
 const AWAITING = { id: "1194916849722522", name: "awaiting_payments" };
 const CONFIRMED = { id: "1164060856171166", name: "order_confirmed_with_details" };
-const PAYMENT_STATES = ["pending", "failed"];
 const PAID_ORDER_STATES = ["confirmed", "shipped", "out_for_delivery", "delivered"];
 const POLL_MS = 5000;
 const RETRY_MS = 5 * 60 * 1000;
@@ -67,22 +69,28 @@ async function getWebsiteTemplate(account, expected) {
 
 async function deliverNextWebsiteCheckoutMessage(now = new Date()) {
   const lease = new Date(now.getTime() + 120000);
-  const order = await Order.findOneAndUpdate({
-    source: "website", websiteWhatsAppNextAttemptAt: { $lte: now },
+  const pending = { paymentStatus: { $in: RETRYABLE_PAYMENT_STATES }, orderStatus: "awaiting_payment" };
+  const websitePaid = { source: "website", paymentStatus: "paid", orderStatus: { $in: PAID_ORDER_STATES },
+    websiteWhatsAppConfirmationSentAt: null };
+  const websitePending = { ...pending, source: "website", whatsappPaymentFailedNotifiedAt: null, $or: [
+    { websitePaymentRecoveryRequestedAt: { $type: "date" } },
+    { websiteCheckoutExpiresAt: { $lte: now } },
+    { razorpayPaymentLinkId: { $gt: "" }, whatsappOrderGreetingOptIn: true },
+  ] };
+  const voicePending = { ...pending, source: "whatsapp", whatsappVoiceCall: { $gt: "" }, whatsappVoiceMessaging: true,
+    paymentRequestFormat: "order_details", paymentRequestMessageId: "" };
+  let order = await Order.findOneAndUpdate({
+    websiteWhatsAppNextAttemptAt: { $lte: now },
     $and: [
       { $or: [{ websiteWhatsAppClaimUntil: null }, { websiteWhatsAppClaimUntil: { $lte: now } }] },
-      { $or: [
-        { paymentStatus: "paid", orderStatus: { $in: PAID_ORDER_STATES }, websiteWhatsAppConfirmationSentAt: null },
-        { razorpayPaymentLinkId: { $gt: "" }, paymentStatus: { $in: PAYMENT_STATES }, orderStatus: "awaiting_payment",
-          whatsappOrderGreetingOptIn: true, whatsappPaymentFailedNotifiedAt: null },
-      ] },
+      { $or: [websitePaid, websitePending, voicePending] },
     ],
   }, { $set: { websiteWhatsAppClaimUntil: lease } }, { new: true, sort: { websiteWhatsAppNextAttemptAt: 1 }, timestamps: false });
   if (!order) return false;
 
   const paid = order.paymentStatus === "paid";
-  const state = paid ? { paymentStatus: "paid", orderStatus: { $in: PAID_ORDER_STATES }, websiteWhatsAppConfirmationSentAt: null }
-    : { paymentStatus: { $in: PAYMENT_STATES }, orderStatus: "awaiting_payment", whatsappPaymentFailedNotifiedAt: null };
+  const voiceOrder = order.source === "whatsapp";
+  const state = voiceOrder ? voicePending : paid ? websitePaid : websitePending;
   const claimed = { _id: order._id, websiteWhatsAppClaimUntil: lease };
   const stillEligible = { ...claimed, ...state };
   const templateInfo = paid ? CONFIRMED : AWAITING;
@@ -92,7 +100,34 @@ async function deliverNextWebsiteCheckoutMessage(now = new Date()) {
       await Order.updateOne(stillEligible, { $unset: { websiteWhatsAppNextAttemptAt: 1 } }, { timestamps: false });
       return true;
     }
-    const account = await accounts.getActiveWhatsAppAccount();
+    if (order.source === "website" && !paid && !order.razorpayPaymentLinkId) {
+      const direct = await reconcileOrderPayment(order);
+      if (!RETRYABLE_PAYMENT_STATES.includes(direct.order.paymentStatus)) return true;
+      if (direct.processing) {
+        await Order.updateOne(stillEligible, { $set: { websiteWhatsAppNextAttemptAt: new Date(Date.now() + 30_000) } }, { timestamps: false });
+        return true;
+      }
+      const { findOrCreateOrderPaymentLink } = require("./whatsappCheckoutService");
+      const link = await findOrCreateOrderPaymentLink(order, {
+        channel: "website", callbackUrl: new URL("/checkout?payment=resume", env.productionUrl).href,
+      });
+      if (!/^plink_[A-Za-z0-9]+$/.test(link.id) || !isRazorpayShortLink(link.short_url)) throw new Error("Invalid Razorpay recovery link");
+      const linkedOrder = await Order.findOneAndUpdate({ ...stillEligible, razorpayPaymentLinkId: { $in: ["", null] } }, { $set: {
+        razorpayPaymentLinkId: link.id, paymentLinkUrl: link.short_url,
+        websitePaymentRecoveryRequestedAt: order.websitePaymentRecoveryRequestedAt || now,
+        paymentLinkExpiresAt: Number(link.expire_by) > 0 ? new Date(Number(link.expire_by) * 1000) : undefined,
+      } }, { new: true, timestamps: false });
+      if (!linkedOrder) {
+        if (await Order.exists({ _id: claimed._id, paymentStatus: "paid", razorpayPaymentLinkId: { $in: ["", null] } })) {
+          await razorpay.cancelPaymentLink(link.id).catch(() => logger.warn("order.recovery_link_cancellation_failed", { orderId: link.reference_id }));
+        }
+        return true;
+      }
+      order = linkedOrder;
+    }
+    const account = voiceOrder
+      ? await WhatsAppAccount.findOne({ _id: order.whatsappAccount, isActive: true })
+      : await accounts.getActiveWhatsAppAccount();
     const template = account && await getWebsiteTemplate(account, templateInfo);
     if (!template) throw new Error(`${templateInfo.name} is not approved or WhatsApp is unavailable`);
     let components;
@@ -101,13 +136,17 @@ async function deliverNextWebsiteCheckoutMessage(now = new Date()) {
       components = confirmationComponents(order);
       buttons = [{ type: "url", label: template.button.text, url: template.button.url.replace("{{1}}", encodeURIComponent(order.orderId)) }];
     } else {
+      const { keyId, keySecret, webhookSecret } = env.razorpay;
+      if (voiceOrder && (!keyId || !keySecret || !webhookSecret || (env.nodeEnv === "production" && !keyId.startsWith("rzp_live_")))) {
+        throw new Error("Voice checkout requires Razorpay credentials and the payment webhook on the web service");
+      }
       const { resumeHostedPayment } = require("./whatsappCheckoutService");
       const status = await resumeHostedPayment(order);
       if (status.expired) {
         await Order.updateOne(stillEligible, { $unset: { websiteWhatsAppNextAttemptAt: 1 } }, { timestamps: false });
         return true;
       }
-      if (status.order.paymentStatus === "paid") return true;
+      if (!RETRYABLE_PAYMENT_STATES.includes(status.order.paymentStatus)) return true;
       if (!status.paymentUrl) {
         await Order.updateOne(stillEligible, { $set: { websiteWhatsAppNextAttemptAt: new Date(Date.now() + 30000) } }, { timestamps: false });
         return true;
@@ -127,9 +166,11 @@ async function deliverNextWebsiteCheckoutMessage(now = new Date()) {
     const waMessageId = sent?.messages?.[0]?.id;
     if (!waMessageId) throw new Error("Meta did not accept the order template");
     // A concurrently captured payment can replace the due date while the reminder is in flight.
-    const sentField = paid ? "websiteWhatsAppConfirmationSentAt" : "whatsappPaymentFailedNotifiedAt";
-    await Order.updateOne(claimed, { $set: { [sentField]: new Date(), ...(!paid && { paymentRequestMessageId: waMessageId }) } }, { timestamps: false });
-    await Order.updateOne({ ...claimed, ...state, [sentField]: { $ne: null } },
+    const websiteSentField = paid ? "websiteWhatsAppConfirmationSentAt" : "whatsappPaymentFailedNotifiedAt";
+    const sentField = voiceOrder ? "paymentRequestMessageId" : websiteSentField;
+    const sentValue = voiceOrder ? waMessageId : new Date();
+    await Order.updateOne(claimed, { $set: { [sentField]: sentValue, ...(!paid && { paymentRequestMessageId: waMessageId }) } }, { timestamps: false });
+    await Order.updateOne({ ...claimed, ...state, [sentField]: sentValue },
       { $unset: { websiteWhatsAppNextAttemptAt: 1 } }, { timestamps: false });
     try {
       const text = template.body.replace(/\{\{(\d+)\}\}/g, (_, key) => components.find((part) => part.type === "body")?.parameters[Number(key) - 1]?.text || "");

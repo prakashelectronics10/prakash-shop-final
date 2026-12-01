@@ -305,11 +305,21 @@ test("repair accepts natural consent in English, Hindi and Hinglish only after t
     assert.deepEqual(await tools.submit_repair.execute({}), { status: "booked", reference: "booking", whatsappQueued: true });
     assert.equal(count, 1);
   }
+});
 
-  const orderConsent = createConfirmation();
-  orderConsent.arm("order");
-  speech(orderConsent, "Haan");
-  assert.equal(orderConsent.get("order"), null);
+test("order accepts fresh affirmative speech across supported languages and rejects corrections", () => {
+  for (const answer of ["Yes, place it.", "Haan, order kar dijiye.", "जी हाँ।", "ठीक है, ऑर्डर कर दीजिए।"]) {
+    const consent = createConfirmation();
+    speech(consent, answer, "early");
+    consent.arm("order");
+    assert.equal(consent.get("order"), null);
+    for (const [index, correction] of ["Yes, but change the quantity", "Hmm", "हाँ लेकिन पता गलत है"].entries()) {
+      speech(consent, correction, `correction-${index}`);
+      assert.equal(consent.get("order"), null);
+    }
+    speech(consent, answer, "confirmation");
+    assert.equal(consent.get("order").kind, "order");
+  }
 });
 
 test("online checkout stays unconfirmed, passes the exact draft to the shared Razorpay flow, and isolates callers", async () => {
@@ -347,11 +357,11 @@ test("online checkout stays unconfirmed, passes the exact draft to the shared Ra
   const { phone: _phone, ...voiceCustomer } = orderDetails.customer;
   const review = { ...orderDetails, customer: voiceCustomer };
   await Promise.all([a.review_order.execute(review), b.review_order.execute(review)]);
-  geminiSpeech(adapter, "Confirm the order");
+  geminiSpeech(adapter, "Haan but change the delivery address");
   assert.equal((await a.submit_order.execute({})).status, "awaiting_confirmation");
   const beganAt = Date.now() + 1;
   const itemId = "consent";
-  const transcript = "Haan, mera order confirm kar dijiye aur WhatsApp pe payment link bhej dijiye.";
+  const transcript = "Haan, kar dijiye.";
   adapter.onSpeechBoundary({ newState: "speaking", speechTimestamp: beganAt });
   adapter.onTranscript({ itemId, isFinal: false, transcript });
   adapter.onTranscript({ itemId, isFinal: true, transcript, turnStartedAt: beganAt + 1 });

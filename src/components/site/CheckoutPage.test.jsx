@@ -5,11 +5,76 @@ import { PAYMENT_RECOVERY_URL, savePaymentRecovery } from "../../utils/orderPaym
 import { CheckoutPage } from "./CheckoutPage";
 
 const mockClearCart = jest.fn();
+let mockCartItems = [];
+let mockQuote = {};
 jest.mock("../../api/client", () => ({ apiRequest: jest.fn(), apiUrl: (path) => path }));
-jest.mock("../../context/CartContext", () => ({ useCart: () => ({ items: [], totals: {}, clearCart: mockClearCart }) }));
-jest.mock("../../hooks/useOrderQuote", () => ({ useOrderQuote: () => ({}) }));
+jest.mock("../../context/CartContext", () => ({ useCart: () => ({ items: mockCartItems, totals: {}, clearCart: mockClearCart }) }));
+jest.mock("../../hooks/useOrderQuote", () => ({ useOrderQuote: () => mockQuote }));
 jest.mock("./Navbar", () => ({ Navbar: () => null }));
 jest.mock("./Footer", () => ({ Footer: () => null }));
+
+test("Pay opens Standard Checkout and reports a closed, unpaid checkout for the same order", async () => {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const previousUrl = window.location.href;
+  const previousActEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  const previousRazorpay = window.Razorpay;
+  const open = jest.fn();
+  let options;
+  window.Razorpay = function FakeRazorpay(settings) { options = settings; this.open = open; this.on = jest.fn(); };
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  window.history.replaceState({}, "", "/checkout");
+  mockCartItems = [{ cartId: "speaker", productId: "speaker", productName: "Speaker", quantity: 1 }];
+  mockQuote = { payload: { items: [{ sourceId: "speaker", quantity: 1 }] }, quote: { total: 849 } };
+  apiRequest.mockReset().mockResolvedValueOnce({ data: {
+    orderId: "PEABCD234567", razorpayOrderId: "order_checkout", keyId: "rzp_test_fixture", amount: 84900, currency: "INR", total: 849,
+    checkoutExpiresAt: new Date(Date.now() + 600_000).toISOString(),
+  } }).mockResolvedValueOnce({ data: { recoveryPending: true } });
+
+  try {
+    await act(async () => root.render(<CheckoutPage />));
+    expect(container.querySelector("h1").textContent).toBe("Delivery and payment");
+    expect(container.querySelector(".checkout-whatsapp-opt-in, .checkout-heading .order-kicker")).toBeNull();
+    act(() => {
+      for (const [placeholder, value] of Object.entries({
+        "Your full name": "Customer Name", "10-digit mobile number": "9000000001", "10-digit WhatsApp number": "9000000002",
+        "House / shop no., street, area and city": "Chitarpur Main Road", "6-digit pincode": "825101",
+      })) {
+        const field = container.querySelector(`[placeholder="${placeholder}"]`);
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value").set.call(field, value);
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    await act(async () => container.querySelector(".checkout-pay-button").click());
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(options).toMatchObject({ order_id: "order_checkout", amount: 84900, retry: { enabled: false } });
+    expect(options.timeout).toBeGreaterThan(0);
+    expect(apiRequest.mock.calls.map(([path]) => path)).toEqual(["/orders/payment"]);
+    const request = JSON.parse(apiRequest.mock.calls[0][1].body);
+    expect(request.customer.whatsappNumber).toBe("9000000002");
+    expect(request).not.toHaveProperty("whatsappOrderGreetingOptIn");
+
+    await act(async () => options.modal.ondismiss());
+    expect(apiRequest.mock.calls[1][0]).toBe("/orders/payment/status");
+    expect(JSON.parse(apiRequest.mock.calls[1][1].body)).toEqual({
+      orderId: "PEABCD234567", razorpayOrderId: "order_checkout", resume: false, reportIncomplete: true,
+    });
+    expect(container.textContent).toContain("Awaiting payment");
+    expect(container.textContent).toContain("PEABCD234567");
+    expect(mockClearCart).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    mockCartItems = [];
+    mockQuote = {};
+    window.Razorpay = previousRazorpay;
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
+    window.sessionStorage.clear();
+    window.history.replaceState({}, "", previousUrl);
+    apiRequest.mockReset();
+  }
+});
 
 test("checkout reload recovers a captured payment even with an empty cart", async () => {
   const container = document.createElement("div");

@@ -1,9 +1,11 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { Types } = require("mongoose");
 const env = require("../config/env");
 const ShopProduct = require("../models/ShopProduct");
 const ProjectPart = require("../models/ProjectPart");
 const Coupon = require("../models/Coupon");
+const ProductReview = require("../models/ProductReview");
 const { chatWithScienceAI } = require("../controllers/scienceAIController");
 
 function runChat(body) {
@@ -139,4 +141,42 @@ test("returns chips for live product details, even when a named product is out o
   env.geminiApiKey = "";
   const local = (await runChat({ message: "Link bhejo", conversationHistory: [{ role: "user", text: "What about MZ-S1?" }] })).at(-1).payload.data;
   assert.equal(local.linkCards[0].url, "/product/mini-pocket-speaker");
+});
+
+test("online and fallback suggestions include the catalog's public rating summary", async (t) => {
+  const originalKey = env.geminiApiKey;
+  const originalDb = ShopProduct.db;
+  env.geminiApiKey = "test-key";
+  ShopProduct.db = { readyState: 1 };
+  t.after(() => { env.geminiApiKey = originalKey; ShopProduct.db = originalDb; });
+
+  const speaker = {
+    _id: new Types.ObjectId(), name: "Mini Pocket Speaker", slug: "mini-pocket-speaker",
+    price: 849, quantity: 6, availability: "In Stock", category: "Speaker",
+  };
+  const query = (entries) => ({ sort() { return this; }, lean: async () => entries });
+  t.mock.method(ShopProduct, "find", () => query([speaker]));
+  t.mock.method(ProjectPart, "find", () => query([]));
+  t.mock.method(Coupon, "find", () => query([]));
+  const ratingSummary = { average: 4.5, total: 12 };
+  t.mock.method(ProductReview, "aggregate", () => ({ option: async () => [{
+    _id: { sourceType: "shop-product", productId: speaker._id }, ...ratingSummary,
+    reviewExcerpts: [{ rating: 5, text: "Clear sound" }],
+  }] }));
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    candidates: [{ content: { parts: [{ text: "Try the Mini Pocket Speaker.\nCATALOG_MATCHES: Mini Pocket Speaker" }] } }],
+  }));
+
+  const message = "I want to buy the Mini Pocket Speaker";
+  const online = (await runChat({ message })).at(-1).payload.data;
+  assert.notEqual(online.model, "local-fallback");
+  env.geminiApiKey = "";
+  const offline = (await runChat({ message })).at(-1).payload.data;
+  assert.equal(offline.model, "local-fallback");
+  for (const data of [online, offline]) {
+    assert.equal(data.suggestions[0].productId, String(speaker._id));
+    assert.deepEqual(data.suggestions[0].ratingSummary, ratingSummary);
+    assert.equal(data.suggestions[0].reviewExcerpts, undefined);
+    assert.deepEqual(data.conversationHistory.at(-1).suggestions[0].ratingSummary, ratingSummary);
+  }
 });

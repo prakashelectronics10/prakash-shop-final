@@ -190,11 +190,44 @@ function genericLinkCard(item) {
     description: String(item?.description || "").trim().slice(0, 240),
     ...(item?.kind && { kind: item.kind }),
     ...(item?.imageUrl && { imageUrl: item.imageUrl }),
+    ...(item?.iconName && { iconName: item.iconName }),
     url,
     type,
-    ctaLabel: type === "internal" ? "View Page" : "Open Link",
+    ctaLabel: item?.kind === "service" ? "Learn More" : type === "internal" ? "View Page" : "Open Link",
     openInNewTab: type === "external",
   };
+}
+
+const serviceLabelWords = /\b(?:reapir|repair(?:s|ing)?|servic(?:e|es|ing)|booking)\b|रिपेयर|मरम्मत|सर्विस|बुकिंग/gu;
+const repairIntent = /\b(?:reapir|repair(?:s|ing)?|servic(?:e|es|ing)|book(?:ing)?|fix|not working|kharab|banwana|theek|thik)\b|रिपेयर|मरम्मत|सर्विस|बुकिंग|खराब|ठीक/u;
+
+function normalizeServiceTerms(value) {
+  return String(value || "").toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
+    .replace(/\b(?:a c|air con|aircon|air conditioners?|air conditioning)\b|ए\s*सी/gu, "ac")
+    .replace(/\b(?:(?:lcd|led) )+tv\b|टी\s*वी/gu, "tv")
+    .replace(/\bmicrowave oven\b/gu, "microwave")
+    .replace(/पंख[ाे]/gu, "fan")
+    .replace(/कूलर/gu, "cooler")
+    .trim();
+}
+
+function serviceDetailLinkCards(promptText, allowedLinks) {
+  const request = normalizeServiceTerms(promptText);
+  if (!repairIntent.test(request) || /\b(?:buy|purchase|kharid\w*)\b/.test(request)) return [];
+  const prompt = ` ${request} `;
+  const matches = [];
+  for (const link of allowedLinks) {
+    if (link.kind !== "service") continue;
+    const slug = new URLSearchParams(link.url.split("?")[1]).get("service");
+    const matched = [link.title, slug].map((value) => normalizeServiceTerms(value).replace(serviceLabelWords, " ").trim().replace(/\s+/g, " "))
+      .filter((term) => term.length >= 2 && prompt.includes(` ${term} `))
+      .sort((a, b) => b.length - a.length)[0];
+    if (matched) matches.push({ link, matched });
+  }
+  return matches.filter(({ matched }) => !matches.some((entry) => entry.matched !== matched
+      && ` ${entry.matched} `.includes(` ${matched} `)))
+    .map(({ link }) => genericLinkCard(link));
 }
 
 function inferRelevantLinks(promptText, allowedLinks) {
@@ -299,8 +332,11 @@ function combineLinkCards(actionCards = [], websiteCards = [], maxCards = 4) {
   const cards = [];
   const seenUrls = new Set();
   [...actionCards, ...websiteCards].forEach((card) => {
-    if (!card?.url || (isProductDetailLink(card.url) && card.kind !== "product") || seenUrls.has(card.url) || cards.length >= maxCards) return;
-    seenUrls.add(card.url);
+    if (!card?.url || (isProductDetailLink(card.url) && card.kind !== "product") || cards.length >= maxCards) return;
+    const canonical = canonicalLink(card.url);
+    const key = canonical.startsWith("/learn-more?service=") ? canonical : card.url;
+    if (seenUrls.has(key)) return;
+    seenUrls.add(key);
     cards.push(card);
   });
   return cards;
@@ -313,7 +349,7 @@ function localLinkCards(promptText, knowledgeContext, suggestions) {
     maxCards: 3,
     siteHosts: SITE_HOSTS,
   });
-  return combineLinkCards(actionCards, [
+  return combineLinkCards([...serviceDetailLinkCards(promptText, knowledgeContext.allowedLinks), ...actionCards], [
     ...catalogProductLinkCards(promptText, knowledgeContext.allowedLinks, suggestions),
     ...inferRelevantLinks(promptText, knowledgeContext.allowedLinks),
   ]);
@@ -333,6 +369,7 @@ function suggestionFromProduct(product, component) {
     mrp: product.mrp,
     publicCoupon: product.bestPublicCoupon || null,
     publicCoupons: product.publicCoupons || [],
+    ratingSummary: product.ratingSummary,
     imageUrl: product.imageUrl || product.images?.find((image) => image.url)?.url || "",
     shortDescription: product.shortDescription || product.description || "Available shop product from Prakash Electronics.",
     availability: product.availability || "In Stock",
@@ -904,7 +941,7 @@ ${formatCatalogForGemini(catalogProducts, Boolean(deepSearch))}`;
     siteHosts: SITE_HOSTS,
   });
   const websiteCards = extractWebsiteLinkCards(rawAiResponse, knowledgeContext.allowedLinks, linkPrompt);
-  const linkCards = combineLinkCards(actionCards, [
+  const linkCards = combineLinkCards([...serviceDetailLinkCards(linkPrompt, knowledgeContext.allowedLinks), ...actionCards], [
     ...catalogProductLinkCards(linkPrompt, knowledgeContext.allowedLinks, suggestions),
     ...websiteCards,
   ]);

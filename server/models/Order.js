@@ -76,9 +76,12 @@ const orderSchema = new mongoose.Schema(
       message: { type: String, trim: true, default: "" },
     },
     whatsappPaymentFailedNotifiedAt: { type: Date, default: null },
+    // The checkout WhatsApp worker also uses this schedule for voice payment requests.
     websiteWhatsAppNextAttemptAt: { type: Date, index: { sparse: true } },
     websiteWhatsAppClaimUntil: Date,
     websiteWhatsAppConfirmationSentAt: Date,
+    websiteCheckoutExpiresAt: Date,
+    websitePaymentRecoveryRequestedAt: Date,
     items: { type: [orderItemSchema], required: true, validate: [(items) => items.length > 0, "Order requires at least one item"] },
     itemCount: { type: Number, required: true, min: 1 },
     subtotal: { type: Number, required: true, min: 0 },
@@ -102,7 +105,7 @@ const orderSchema = new mongoose.Schema(
     paymentLinkExpiresAt: Date,
     paymentRequestMessageId: { type: String, default: "" },
     paymentRequestClaimUntil: Date,
-    paymentRequestFormat: { type: String, enum: ["cta_url"] },
+    paymentRequestFormat: { type: String, enum: ["cta_url", "order_details"] },
     orderStatus: {
       type: String,
       default: "awaiting_payment",

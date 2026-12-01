@@ -527,9 +527,9 @@ function App() {
       <div className="App">
         <Navbar />
         <Hero />
-        <LazyScreen>
+        <Suspense fallback={null}>
           <HomeSections />
-        </LazyScreen>
+        </Suspense>
       </div>
     </PublicShell>
   );

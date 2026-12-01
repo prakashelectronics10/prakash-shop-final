@@ -36,8 +36,8 @@ test("renders shop, product and service link chips without a SiteDataProvider", 
             "  ln=example%2Bvalue&source=chat)",
             "- Keep this as a separate bullet.",
             "## Speaker prices",
-            "1. **Speaker** (`Rs. 849`) or ₹1,249.50. Model `MZ M12VP`, runtime 10 W.",
-            "2. **Microphone** (`Rs. 799`) or INR 899/-.",
+            "1. **Speaker** (`Rs. 849`) or ₹1,249.50. Offer 40% Off, model `MZ M12VP`, battery at 80%.",
+            "2. **Microphone** (`Rs. 799`) or INR 899/-. **12.5% discount** or `15% की छूट`.",
           ].join("\n"),
           linkCards: [
             { title: "Shop Products", url: "/products" },
@@ -54,7 +54,7 @@ test("renders shop, product and service link chips without a SiteDataProvider", 
     await act(async () => root.render(<CartProvider><ScienceAIPage /></CartProvider>));
 
     const chips = [...container.querySelectorAll(".ai-website-link-chip")];
-    expect(chips.map((chip) => [chip.textContent, chip.getAttribute("href")])).toEqual([
+    expect(chips.map((chip) => [chip.querySelector("strong").textContent, chip.getAttribute("href")])).toEqual([
       ["Shop Products", "/products"],
       ["Home", "/"],
       ["AC Repair", "/learn-more?service=ac_repair"],
@@ -78,6 +78,9 @@ test("renders shop, product and service link chips without a SiteDataProvider", 
     expect(container.querySelector(".ai-md-heading[role=heading]").textContent).toBe("Speaker prices");
     expect([...container.querySelectorAll(".ai-md-price")].map((price) => price.textContent)).toEqual([
       "Rs. 849", "₹1,249.50", "Rs. 799", "INR 899/-",
+    ]);
+    expect([...container.querySelectorAll(".ai-md-discount")].map((chip) => chip.textContent)).toEqual([
+      "40% Off", "12.5% discount", "15% की छूट",
     ]);
     expect(container.querySelector(".ai-formatted-text code").textContent).toBe("MZ M12VP");
     expect(container.textContent).not.toContain("ln=example");
@@ -110,6 +113,11 @@ test("reveals the reply immediately in chunks, then shows its link chips", async
   apiRequest.mockResolvedValueOnce({ data: {
     response: answer,
     linkCards: [{ title: "Shop Products", url: "/products" }],
+    suggestions: [
+      { name: "Speaker", component: "Suggested", slug: "speaker", imageUrl: "/speaker.webp", available: true, price: 849, ratingSummary: { average: 4.5, total: 12 } },
+      { name: "Cable", component: "Suggested", slug: "cable", imageUrl: "/cable.webp", available: true, price: 49, ratingSummary: { average: null, total: 0 } },
+      { name: "Bulb", component: "Suggested", slug: "bulb", imageUrl: "/bulb.webp", available: true, price: 99 },
+    ],
   } });
 
   try {
@@ -123,6 +131,10 @@ test("reveals the reply immediately in chunks, then shows its link chips", async
     act(() => jest.advanceTimersByTime(1200));
     expect(reply.querySelector(".ai-message-body").textContent).toBe(answer);
     expect(reply.querySelector(".ai-website-link-chip").getAttribute("href")).toBe("/products");
+    const productImages = [...reply.querySelectorAll(".ai-suggestion-image")];
+    expect(productImages.map((image) => image.querySelector(".product-rating-badge")?.getAttribute("aria-label"))).toEqual([
+      "4.5 out of 5 from 12 ratings", undefined, undefined,
+    ]);
   } finally {
     act(() => root.unmount());
     jest.useRealTimers();
@@ -132,6 +144,40 @@ test("reveals the reply immediately in chunks, then shows its link chips", async
     globalThis.IS_REACT_ACT_ENVIRONMENT = oldActEnvironment;
     HTMLElement.prototype.scrollIntoView = oldScrollIntoView;
   }
+});
+
+test("service detail chips use the service's own image or configured icon", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const key = "prakash:pulse-ai-sessions:v2";
+  const oldActEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  const oldScrollIntoView = HTMLElement.prototype.scrollIntoView;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  HTMLElement.prototype.scrollIntoView = jest.fn();
+  sessionStorage.setItem(key, JSON.stringify({ activeSessionId: "repair-links", sessions: [{ id: "repair-links", messages: [
+    { role: "user", text: "I need AC and TV repair" },
+    { role: "ai", text: "Here are the service details.", linkCards: [
+      { title: "AC Repair", url: "/learn-more?service=ac%20repair", kind: "service", imageUrl: "/ac-service.webp", iconName: "AirVent" },
+      { title: "TV Repair", url: "/learn-more?service=tv-repair", kind: "service", iconName: "Tv" },
+    ] },
+  ] }] }));
+
+  try {
+    await act(async () => root.render(<CartProvider><ScienceAIPage /></CartProvider>));
+    const ac = container.querySelector('[aria-label="Learn more about AC Repair"]');
+    expect(ac.getAttribute("href")).toBe("/learn-more?service=ac%20repair");
+    expect(ac.querySelector(".ai-website-link-action").textContent).toBe("Learn More");
+    expect(ac.querySelector("img.is-service-icon").getAttribute("src")).toBe(`${window.location.origin}/ac-service.webp`);
+    act(() => ac.querySelector("img").dispatchEvent(new Event("error")));
+    expect(ac.querySelector(".lucide-air-vent")).not.toBeNull();
+    expect(container.querySelector('[aria-label="Learn more about TV Repair"] .lucide-tv')).not.toBeNull();
+  } finally {
+    act(() => root.unmount());
+    sessionStorage.removeItem(key);
+    globalThis.IS_REACT_ACT_ENVIRONMENT = oldActEnvironment;
+    HTMLElement.prototype.scrollIntoView = oldScrollIntoView;
+  }
+
 });
 
 test("the suggestion link sends its greeting once in a new chat", async () => {

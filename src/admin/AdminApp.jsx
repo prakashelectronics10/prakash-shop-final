@@ -2927,7 +2927,6 @@ function BookingsManager({ bookings, runAction, busy }) {
               <Detail label="Name" value={activeBooking.fullName} />
               <Detail label="Phone" value={activeBooking.phoneNumber} />
               <Detail label="WhatsApp" value={activeBooking.whatsappNumber} />
-              <Detail label="Customer Email" value={activeBooking.customerEmail || "Not provided"} />
               <Detail label="Repair Type" value={activeBooking.repairType} />
               <Detail label="Product Name" value={bookingTitle(activeBooking) || "Not linked"} />
               <Detail label="Product Category" value={bookingMeta(activeBooking) || "Not linked"} />
@@ -2939,11 +2938,8 @@ function BookingsManager({ bookings, runAction, busy }) {
               <Detail label="Failed Emails" value={(activeBooking.emailNotification?.failedRecipients || []).join(", ") || "None"} />
               <Detail label="Email Sent At" value={formatDateTime(activeBooking.emailNotification?.sentAt) || "Not sent"} />
               <Detail label="Email Provider" value={activeBooking.emailNotification?.provider || "Auto"} />
-              <Detail label="Repair Email" value={customerEmailStatusLabel(activeBooking.repairNotification?.status)} />
-              <Detail label="Repair Email Sent At" value={formatDateTime(activeBooking.repairNotification?.sentAt) || "Not sent"} />
             </div>
             {activeBooking.emailNotification?.error && <Detail label="Email Error" value={activeBooking.emailNotification.error} />}
-            {activeBooking.repairNotification?.error && <Detail label="Repair Email Error" value={activeBooking.repairNotification.error} />}
             {Array.isArray(activeBooking.emailNotification?.logs) && activeBooking.emailNotification.logs.length > 0 && (
               <div className="notification-log-panel">
                 <h3>Notification Logs</h3>
@@ -3208,6 +3204,7 @@ function ProjectPartsManager({ parts, metaCatalog, runAction, busy }) {
     images: [],
     tags: "",
     specifications: [],
+    attributeText: "",
     sku: "",
     brand: "",
     gtin: "",
@@ -3304,6 +3301,7 @@ function ProjectPartsManager({ parts, metaCatalog, runAction, busy }) {
       images: Array.isArray(part.images) ? part.images : [],
       tags: arrayToLines(part.tags),
       specifications: productAttributeRows(part.specifications),
+      attributeText: "",
       sku: part.sku || "",
       brand: part.brand || part.subCategory || "",
       gtin: part.gtin || "",
@@ -3333,8 +3331,9 @@ function ProjectPartsManager({ parts, metaCatalog, runAction, busy }) {
 
   const save = () => runAction(async () => {
     const pricing = buildPricingPayload(form);
+    const { attributeText, ...fields } = form;
     const payload = {
-      ...form,
+      ...fields,
       category: String(form.category || "").trim() || "Wiring Products",
       subCategory: String(form.subCategory || "").trim(),
       mrp: pricing.mrp,
@@ -3344,7 +3343,7 @@ function ProjectPartsManager({ parts, metaCatalog, runAction, busy }) {
       displayOrder: Number(form.displayOrder || 0),
       tags: linesToArray(form.tags),
       images: form.images,
-      specifications: productAttributePayload(form.specifications),
+      specifications: productAttributePayload(form.specifications, attributeText),
       weight: { value: form.weightValue === "" ? null : Number(form.weightValue), unit: form.weightUnit },
       shipping: { deliveryEstimate: form.shippingDeliveryEstimate, chargeNote: form.shippingChargeNote },
       isTopProduct: form.isTopProduct === true,
@@ -3539,7 +3538,12 @@ function ProjectPartsManager({ parts, metaCatalog, runAction, busy }) {
           <Input label="Display Order" type="number" value={form.displayOrder} onChange={(displayOrder) => setForm({ ...form, displayOrder })} />
           <Textarea label="Tags (comma or line separated)" rows={2} value={form.tags} onChange={(tags) => setForm({ ...form, tags })} />
         </div>
-        <ProductAttributesEditor rows={form.specifications} onChange={(specifications) => setForm((current) => ({ ...current, specifications }))} />
+        <ProductAttributesEditor
+          rows={form.specifications}
+          onChange={(specifications) => setForm((current) => ({ ...current, specifications }))}
+          attributeText={form.attributeText}
+          onAttributeTextChange={(attributeText) => setForm((current) => ({ ...current, attributeText }))}
+        />
         <div className="admin-form-section">
           <h3>Merchant information</h3>
           <p className="muted">Use genuine manufacturer identifiers only; leave unissued GTIN/MPN values blank.</p>
@@ -3840,6 +3844,7 @@ function ShopProductsManager({ products, metaCatalog, runAction, busy }) {
     images: [],
     tags: "",
     specifications: [],
+    attributeText: "",
     sku: "",
     brand: "",
     gtin: "",
@@ -3901,6 +3906,7 @@ function ShopProductsManager({ products, metaCatalog, runAction, busy }) {
       images: Array.isArray(product.images) ? product.images : [],
       tags: arrayToLines(product.tags),
       specifications: productAttributeRows(product.specifications),
+      attributeText: "",
       sku: product.sku || "",
       brand: product.brand || "",
       gtin: product.gtin || "",
@@ -3936,15 +3942,16 @@ function ShopProductsManager({ products, metaCatalog, runAction, busy }) {
 
   const save = () => runAction(async () => {
     const pricing = buildPricingPayload(form);
+    const { attributeText, ...fields } = form;
     const payload = {
-      ...form,
+      ...fields,
       mrp: pricing.mrp,
       discountPercent: pricing.discountPercent,
       price: pricing.price,
       quantity: clampAdminQuantity(form.quantity),
       displayOrder: Number(form.displayOrder || 0),
       tags: linesToArray(form.tags),
-      specifications: productAttributePayload(form.specifications),
+      specifications: productAttributePayload(form.specifications, attributeText),
       images: form.images,
       weight: { value: form.weightValue === "" ? null : Number(form.weightValue), unit: form.weightUnit },
       dimensions: {
@@ -4135,7 +4142,12 @@ function ShopProductsManager({ products, metaCatalog, runAction, busy }) {
           ))}</div>}
         </div>
         <Textarea label="Tags / Keywords (comma or line separated)" rows={3} value={form.tags} onChange={(tags) => setForm({ ...form, tags })} />
-        <ProductAttributesEditor rows={form.specifications} onChange={(specifications) => setForm((current) => ({ ...current, specifications }))} />
+        <ProductAttributesEditor
+          rows={form.specifications}
+          onChange={(specifications) => setForm((current) => ({ ...current, specifications }))}
+          attributeText={form.attributeText}
+          onAttributeTextChange={(attributeText) => setForm((current) => ({ ...current, attributeText }))}
+        />
         <div className="admin-form-section">
           <h3>Merchant &amp; product identity</h3>
           <p className="muted">Use real manufacturer identifiers only. Leave GTIN or MPN blank when the manufacturer has not issued one.</p>
@@ -4962,14 +4974,6 @@ function emailStatusClass(status) {
   if (status === "retrying" || status === "queued") return "warning";
   if (status === "not_configured") return "warning";
   return "";
-}
-
-function customerEmailStatusLabel(status) {
-  if (status === "sent") return "Email sent";
-  if (status === "failed") return "Email failed";
-  if (status === "not_configured") return "Email not configured";
-  if (status === "not_requested") return "Not requested";
-  return "Not sent";
 }
 
 function formatCountdown(totalSeconds) {

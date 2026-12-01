@@ -239,7 +239,8 @@ export function OrderHistory({ renderDetails }) {
       } else {
         setPaymentMessage(result.processing
           ? "Razorpay is confirming your payment. Check again in a moment before retrying."
-          : "This order is no longer eligible for payment.");
+          : result.recoveryPending ? "Your payment link is being prepared. We’ll send it to your WhatsApp number."
+            : "This order is no longer eligible for payment.");
       }
     } catch (err) {
       if (paymentTask.current === task) {

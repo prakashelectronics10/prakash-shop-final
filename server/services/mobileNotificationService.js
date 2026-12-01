@@ -85,7 +85,6 @@ function bookingPushBody(booking) {
   return [
     `Name: ${cleanText(booking.fullName, "Customer")}`,
     `Phone: ${cleanText(booking.phoneNumber, "N/A")}`,
-    `Email: ${cleanText(booking.customerEmail, "N/A")}`,
     `Address: ${cleanText(booking.address, "N/A")}`,
     `Pincode: ${cleanText(booking.pincode, "N/A")}`,
     `Landmark: ${cleanText(booking.landmark, "N/A")}`,
@@ -151,7 +150,6 @@ async function notifyBookingCreated(booking) {
   const image = bookingImageUrl(booking);
   const metadata = {
     customerName: cleanText(booking.fullName),
-    customerEmail: cleanText(booking.customerEmail),
     status: booking.status,
     phoneNumber: booking.phoneNumber,
     address: cleanText(booking.address),
@@ -171,7 +169,6 @@ async function notifyBookingCreated(booking) {
     type: "booking",
     bookingId: String(booking._id),
     customerName: cleanText(booking.fullName),
-    customerEmail: cleanText(booking.customerEmail),
     phoneNumber: cleanText(booking.phoneNumber),
     address: cleanText(booking.address),
     pincode: cleanText(booking.pincode),
@@ -198,21 +195,7 @@ async function notifyBookingCreated(booking) {
       relatedBooking: booking._id,
     });
     if (existing) {
-      console.log("[notification] Duplicate booking notification prevented:", {
-        bookingId: String(booking._id),
-        targetAdmin: String(admin._id),
-        notificationId: String(existing._id),
-      });
-      existing.isRead = false;
-      existing.readAt = undefined;
-      existing.title = title;
-      existing.message = message;
-      existing.body = message;
-      existing.image = image;
-      existing.deepLinkData = { ...pushData, notificationId: String(existing._id) };
-      existing.metadata = { ...metadata, duplicatePreventedAt: new Date() };
-      await existing.save();
-      return { notification: existing, shouldPush: false };
+      return { notification: existing, created: false, shouldPush: existing.metadata?.bookingPushPending === true };
     }
     const notification = await Notification.create({
       type: "booking",
@@ -227,19 +210,19 @@ async function notifyBookingCreated(booking) {
       icon: "calendar",
       screen: "BookingDetail",
       deepLinkData: pushData,
-      metadata,
+      metadata: { ...metadata, bookingPushPending: true },
     });
-    return { notification, shouldPush: true };
+    return { notification, created: true, shouldPush: true };
   }))).filter(Boolean);
 
-  await Promise.all(notifications.filter((item) => item.shouldPush).map(({ notification }) => {
+  const pushes = Promise.allSettled(notifications.filter((item) => item.shouldPush).map(async ({ notification }) => {
     console.log("[push] Booking push notification triggered:", {
       bookingId: String(booking._id),
       notificationId: String(notification._id),
       targetAdmin: String(notification.targetAdmin),
       source: "notifyBookingCreated",
     });
-    return sendPushToAdmins([notification.targetAdmin], {
+    const delivery = await sendPushToAdmins([notification.targetAdmin], {
       ...(notification.toObject?.() || notification),
       data: {
         notificationId: String(notification._id),
@@ -247,13 +230,20 @@ async function notifyBookingCreated(booking) {
       },
       channelId: "bookings",
     });
+    const accepted = delivery.tickets?.some((ticket) => ticket?.status === "ok");
+    const noDevices = delivery.sent === 0 && !delivery.error && !delivery.tickets?.length;
+    if (!accepted && !noDevices) throw new Error("Push provider did not accept the booking notification");
+    await Notification.updateOne({ _id: notification._id }, { $unset: { "metadata.bookingPushPending": 1 } });
   }));
 
-  await Promise.all(notifications.map(async ({ notification }) => {
+  const realtime = Promise.all(notifications.filter((item) => item.created).map(async ({ notification }) => {
     const unreadCount = await Notification.countDocuments({ targetAdmin: notification.targetAdmin, isRead: false });
     emitNotificationToAdmins([notification.targetAdmin], "notification:new", { notification, unreadCount });
     emitNotificationToAdmins([notification.targetAdmin], "notification:unread-count", { unreadCount });
   }));
+  const [pushResults] = await Promise.all([pushes, realtime]);
+  const failedPush = pushResults.find((result) => result.status === "rejected");
+  if (failedPush) throw failedPush.reason;
 
   return notifications.map((item) => item.notification);
 }

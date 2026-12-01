@@ -11,12 +11,35 @@ export function productAttributeRows(specifications) {
   return Array.isArray(specifications) ? specifications.filter(Boolean).map((item) => createRow(item)) : [];
 }
 
-export function productAttributePayload(rows) {
-  return rows.map(({ label, value }) => ({ label: label.trim(), value: value.trim() }))
+export function productAttributePayload(rows, attributeText = "") {
+  const attributes = rows.map(({ label, value }) => ({ label: label.trim(), value: value.trim() }))
     .filter(({ label, value }) => label || value);
+  const indexByName = new Map();
+  attributes.forEach(({ label }, index) => {
+    const name = label.toLowerCase();
+    if (!indexByName.has(name)) indexByName.set(name, index);
+  });
+
+  attributeText.split(/\r\n?|\n/).forEach((line, index) => {
+    if (!line.trim()) return;
+    const separator = line.indexOf(":");
+    const label = separator > 0 ? line.slice(0, separator).trim() : "";
+    if (!label) {
+      throw new Error(`Extra attributes line ${index + 1} needs the Name: Value format.`);
+    }
+    const value = line.slice(separator + 1).trim();
+    const name = label.toLowerCase();
+    if (indexByName.has(name)) {
+      attributes[indexByName.get(name)].value = value;
+    } else {
+      indexByName.set(name, attributes.length);
+      attributes.push({ label, value });
+    }
+  });
+  return attributes;
 }
 
-export function ProductAttributesEditor({ rows, onChange }) {
+export function ProductAttributesEditor({ rows, onChange, attributeText, onAttributeTextChange }) {
   const id = useId();
   const focusNext = useRef(null);
   const addButtonRef = useRef(null);
@@ -72,6 +95,20 @@ export function ProductAttributesEditor({ rows, onChange }) {
       <button ref={addButtonRef} type="button" className="ghost-button admin-product-attribute-add" onClick={addRow}>
         <Plus size={16} aria-hidden="true" /> Add attribute
       </button>
+      <div className="field admin-product-attribute-text">
+        <label htmlFor={`${id}-text`}>Paste attributes</label>
+        <textarea
+          id={`${id}-text`}
+          rows={3}
+          value={attributeText}
+          onChange={(event) => onAttributeTextChange(event.target.value)}
+          placeholder={"Model: meginite55\nRated power: 75 W"}
+          aria-describedby={`${id}-text-hint`}
+        />
+        <small className="field-hint" id={`${id}-text-hint`}>
+          Enter one attribute per line in Name: Value format. Matching names update existing values when you save.
+        </small>
+      </div>
     </section>
   );
 }

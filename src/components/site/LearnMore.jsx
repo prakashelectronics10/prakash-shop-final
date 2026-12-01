@@ -2,6 +2,7 @@ import {
   ArrowLeft,
   CalendarCheck,
   CheckCircle2,
+  ChevronRight,
   Clock,
   IndianRupee,
   ShieldCheck,
@@ -13,8 +14,10 @@ import { getWhatsappHref, REPAIR_WHATSAPP_NUMBER } from "../../utils/contactDefa
 import { getSeedImageAspectRatio } from "../../utils/media";
 import { getServiceBookingHref } from "../../utils/routes";
 import { getServiceWhatsAppDraft } from "../../utils/serviceWhatsAppDraft";
-import { SectionFallback } from "./SectionFallback";
+import { Footer } from "./Footer";
+import { Navbar } from "./Navbar";
 import { OptimizedImage } from "./OptimizedImage";
+import { getIcon } from "./iconMap";
 import { WhatsAppSuggestionButton } from "./WhatsAppSuggestionButton";
 import "./LearnMore.css";
 
@@ -22,51 +25,102 @@ export function LearnMore() {
   const params = new URLSearchParams(window.location.search);
   const slugs = params.getAll("service");
   const service = slugs.length === 1 ? slugs[0].trim() : "";
-  const { products, loading, error } = useSiteData();
-  const product = service ? products.find((item) => item.slug === service && item.isActive !== false) : null;
-  const detail = product?.detail || {};
-  const title = product?.title;
-  const whatsappHref = product
-    ? getWhatsappHref({ whatsappNumber: REPAIR_WHATSAPP_NUMBER }, getServiceWhatsAppDraft(product))
-    : "";
-  const imageUrl = product?.imageUrl;
+  const { products, loading, error, data } = useSiteData();
+  const services = products.filter((item) => item.slug && item.title && item.isActive !== false);
+  const product = service ? services.find((item) => item.slug === service) : null;
+  const directoryLoading = loading && !services.length;
+  const missing = !directoryLoading && Boolean(service || slugs.length > 1);
+
+  return (
+    <div className="App repair-services-page">
+      <Navbar />
+      <main className="repair-services-main">
+        {product ? <ServiceDetails product={product} /> : (
+          <ServiceDirectory
+            services={services}
+            loading={directoryLoading}
+            missing={missing}
+            catalogueUnavailable={Boolean(error || data?.serviceCatalogueUnavailable)}
+          />
+        )}
+      </main>
+      <Footer />
+    </div>
+  );
+}
+
+function ServiceDirectory({ services, loading, missing, catalogueUnavailable }) {
+  const missingMessage = catalogueUnavailable
+    ? "We couldn’t load this service. Please try again shortly."
+    : "This service is currently unavailable.";
+
+  return (
+    <div className="repair-directory">
+      <header className="repair-directory-heading">
+        <div>
+          <h1 className="font-display">{missing ? "Service unavailable" : <>Browse <span className="text-gradient">repair services</span></>}</h1>
+          <p>{missing ? missingMessage : "Choose an appliance to see what we repair and how to book."}</p>
+        </div>
+        <a className="repair-directory-book" href={getServiceBookingHref()}>
+          <CalendarCheck size={18} aria-hidden="true" />
+          Book a repair
+        </a>
+      </header>
+
+      {loading ? <p className="repair-directory-message" role="status">Loading repair services…</p> : null}
+      {!loading && !services.length && !missing ? (
+        <p className="repair-directory-message" role="status">
+          {catalogueUnavailable ? "We couldn’t load the service list. Please try again shortly." : "There are no repair services listed right now."}
+        </p>
+      ) : null}
+      {services.length > 0 && (
+        <ul className="repair-directory-grid" aria-label="Repair services">
+          {services.map((service) => <ServiceDirectoryCard key={service.slug} service={service} />)}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function ServiceDirectoryCard({ service }) {
+  const Icon = getIcon(service.iconName || service.icon || service.iconKey, Wrench);
+  const iconImage = service.iconImageUrl || service.iconUrl;
+  const description = service.shortDescription || service.description;
+  const detailHref = `/learn-more?service=${encodeURIComponent(service.slug)}`;
+
+  return (
+    <li>
+      <a className="repair-directory-card" href={detailHref}>
+        <span className="repair-directory-icon" aria-hidden="true">
+          {iconImage ? (
+            <OptimizedImage src={iconImage} alt="" width={40} height={40} maxWidth={120} sizes="40px" />
+          ) : <Icon size={24} />}
+        </span>
+        <span className="repair-directory-card-copy">
+          <strong>{service.title}</strong>
+          {description ? <span>{description}</span> : null}
+        </span>
+        <ChevronRight className="repair-directory-arrow" size={18} aria-hidden="true" />
+      </a>
+    </li>
+  );
+}
+
+function ServiceDetails({ product }) {
+  const { title, imageUrl } = product;
+  const detail = product.detail || {};
+  const whatsappHref = getWhatsappHref({ whatsappNumber: REPAIR_WHATSAPP_NUMBER }, getServiceWhatsAppDraft(product));
   // An uncropped seed photo may need more pixels across to fill a portrait frame.
   const imageScale = Math.max(1, getSeedImageAspectRatio(imageUrl) * 4 / 3);
   const imageSizes = `min(${Math.ceil(480 * imageScale)}px, calc(${100 * imageScale}vw - ${32 * imageScale}px))`;
 
-  if (!product && loading) {
-    return (
-      <div className="min-h-screen bg-background text-foreground">
-        <SectionFallback />
-      </div>
-    );
-  }
-
-  if (!product) {
-    const missing = service || slugs.length > 1;
-    return (
-      <main className="storefront-initial-content">
-        <h1>{missing ? "Service unavailable" : "Browse services"}</h1>
-        {missing && <p>{error ? "Please try again shortly." : "This service is currently unavailable."}</p>}
-        {!missing && (
-          <ul>
-            {products.filter((item) => item.slug && item.title && item.isActive !== false).map((item) => (
-              <li key={item.slug}><a href={`/learn-more?service=${encodeURIComponent(item.slug)}`}>${item.title}</a></li>
-            ))}
-          </ul>
-        )}
-        <a href="/#services">Back to services</a>
-      </main>
-    );
-  }
-
   return (
-    <div className="min-h-screen overflow-hidden bg-background text-foreground">
-      <div className="pointer-events-none fixed inset-0 grid-bg opacity-30" />
-      <div className="pointer-events-none fixed -right-32 top-10 hidden h-96 w-96 rounded-full bg-gradient-primary opacity-20 blur-3xl md:block" />
-      <div className="relative mx-auto max-w-7xl px-4 py-8 md:py-12">
-        <a href="/#services" className="inline-flex items-center gap-2 rounded-full glass px-4 py-2 text-sm text-muted-foreground transition hover:text-foreground">
-          <ArrowLeft className="h-4 w-4" />
+    <div className="relative overflow-hidden">
+      <div className="pointer-events-none absolute inset-0 grid-bg opacity-30" />
+      <div className="pointer-events-none absolute -right-32 top-10 hidden h-96 w-96 rounded-full bg-gradient-primary opacity-20 blur-3xl md:block" />
+      <div className="relative mx-auto max-w-7xl px-4">
+        <a href="/learn-more" className="internal-page-back">
+          <ArrowLeft size={17} aria-hidden="true" />
           Back to services
         </a>
 

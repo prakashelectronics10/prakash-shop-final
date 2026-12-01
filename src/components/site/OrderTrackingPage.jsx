@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Check, ChevronDown, Clock3, Download, MapPin, PackageCheck, Phone, Search, Truck, UserRound, WalletCards } from "lucide-react";
 import { apiRequest, apiUrl } from "../../api/client";
 import { invoiceThemePresets } from "../../admin/invoiceUtils";
 import { formatINR } from "../../utils/productPricing";
+import { prefersReducedMotion } from "../../hooks/usePageScroll";
 import trackOrderHero from "../../assets/track-order-hero.webp";
 import trackOrderHero480 from "../../assets/track-order-hero-480.webp";
 import trackOrderHero800 from "../../assets/track-order-hero-800.webp";
@@ -102,19 +103,21 @@ function InvoiceThemeSelector({ id, value, onChange }) {
   );
 }
 
-function OrderResult({ order, invoiceTheme, onInvoiceThemeChange, inSheet = false }) {
+function OrderResult({ order, invoiceTheme, onInvoiceThemeChange, inSheet = false, resultRef }) {
+  const headingId = useId();
   const activeIndex = order.orderStatus === "cancelled" ? -1 : STEPS.findIndex((step) => step.key === order.orderStatus);
   const unpaid = ["failed", "pending"].includes(order.paymentStatus);
+  const paymentVerified = order.paymentStatus === "paid" && order.paymentMethod !== "cod";
   const chargeRows = Array.isArray(order.additionalCharges) && order.additionalCharges.length
     ? order.additionalCharges
     : [{ name: "Delivery charge", slug: "delivery-charge", amount: order.deliveryCharge || 0 }];
   const customer = order.customer || { name: order.customerName };
 
   return (
-    <section className="tracking-result">
+    <section className="tracking-result" ref={resultRef} tabIndex={resultRef ? -1 : undefined} aria-labelledby={inSheet ? undefined : headingId}>
       <header className="tracking-order-head">
         <div>
-          {!inSheet && <><p className="order-kicker">Order details</p><h2>{order.orderId}</h2></>}
+          {!inSheet && <><p className="order-kicker">Order details</p><h2 id={headingId}>{order.orderId}</h2></>}
           <span>Placed {formatDate(order.placedAt)}</span>
         </div>
         <strong className={`tracking-status-pill ${order.orderStatus}`}>{order.orderStatus.replaceAll("_", " ")}</strong>
@@ -191,7 +194,9 @@ function OrderResult({ order, invoiceTheme, onInvoiceThemeChange, inSheet = fals
             </p>
           ))}
           <p className="tracking-total"><span>{order.paymentMethod === "cod" ? "Due on delivery" : unpaid ? "Amount due" : order.paymentStatus === "refunded" ? "Order total" : "Paid total"}</span><strong>{formatINR(order.total)}</strong></p>
-          {!unpaid && <small><Check size={15} /> {order.paymentMethod === "cod" ? "Cash on delivery — payment due" : order.paymentStatus === "refunded" ? "Refund processed" : "Payment verified"}</small>}
+          {paymentVerified && <span className="tracking-payment-chip"><Check size={14} aria-hidden="true" /> Payment verified</span>}
+          {!unpaid && order.paymentMethod === "cod" && <small><Check size={15} aria-hidden="true" /> Cash on delivery — payment due</small>}
+          {!unpaid && order.paymentMethod !== "cod" && order.paymentStatus === "refunded" && <small><Check size={15} aria-hidden="true" /> Refund processed</small>}
           {order.invoiceDownloadUrl && (
             <div className="tracking-invoice-actions">
               <InvoiceThemeSelector
@@ -213,26 +218,31 @@ function OrderResult({ order, invoiceTheme, onInvoiceThemeChange, inSheet = fals
 export function OrderTrackingPage() {
   const queryId = new URLSearchParams(window.location.search).get("id") || "";
   const [orderId, setOrderId] = useState(queryId.toUpperCase());
-  const [order, setOrder] = useState(null);
+  const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [invoiceTheme, setInvoiceTheme] = useState("blue");
+  const resultRef = useRef(null);
+  const latestRequest = useRef(0);
 
   const findOrder = async (event) => {
     event?.preventDefault();
     const value = orderId.trim().toUpperCase();
     if (!value) return setError("Enter your Order ID");
+    const request = ++latestRequest.current;
     setBusy(true);
     setError("");
     try {
       const response = await apiRequest(`/orders/track/${encodeURIComponent(value)}`, { cache: "no-store" });
-      setOrder(response.data);
+      if (request !== latestRequest.current) return;
+      setResult({ order: response.data, focusResult: Boolean(event) });
       window.history.replaceState({}, "", `/orders?id=${encodeURIComponent(value)}`);
     } catch (requestError) {
-      setOrder(null);
+      if (request !== latestRequest.current) return;
+      setResult(null);
       setError(requestError.message || "Order not found");
     } finally {
-      setBusy(false);
+      if (request === latestRequest.current) setBusy(false);
     }
   };
 
@@ -241,6 +251,13 @@ export function OrderTrackingPage() {
     // Query ID is intentionally loaded only once on entry.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    const details = resultRef.current;
+    if (!result?.focusResult || !details) return;
+    details.focus({ preventScroll: true });
+    details.scrollIntoView({ block: "start", behavior: prefersReducedMotion() ? "instant" : "smooth" });
+  }, [result]);
 
   return (
     <div className="App order-page">
@@ -276,7 +293,7 @@ export function OrderTrackingPage() {
         <OrderHistory renderDetails={(selected) => (
           <OrderResult order={selected} invoiceTheme={invoiceTheme} onInvoiceThemeChange={setInvoiceTheme} inSheet />
         )} />
-        {order && <OrderResult order={order} invoiceTheme={invoiceTheme} onInvoiceThemeChange={setInvoiceTheme} />}
+        {result?.order && <OrderResult order={result.order} invoiceTheme={invoiceTheme} onInvoiceThemeChange={setInvoiceTheme} resultRef={resultRef} />}
       </main>
       <Footer />
     </div>

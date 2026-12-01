@@ -3750,6 +3750,25 @@ a.cart-item-image:focus-visible {
   white-space: nowrap;
 }
 
+.ai-formatted-text .ai-md-discount {
+  display: inline-block;
+  padding: 0.08rem 0.45rem;
+  border: 1px solid #365f9b;
+  border-radius: 999px;
+  color: #bfdbfe;
+  background: #17345c;
+  font-size: 0.84em;
+  font-weight: 750;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.light .ai-formatted-text .ai-md-discount {
+  color: #1e40af;
+  border-color: #bfdbfe;
+  background: #eff6ff;
+}
+
 .ai-md-heading {
   color: var(--ai-format-accent);
   font-weight: 900;
@@ -3757,12 +3776,15 @@ a.cart-item-image:focus-visible {
 }
 
 .ai-md-heading.level-1 {
-  font-size: 1.1rem;
+  font-size: 1.2rem;
 }
 
-.ai-md-heading.level-2,
+.ai-md-heading.level-2 {
+  font-size: 1.12rem;
+}
+
 .ai-md-heading.level-3 {
-  font-size: 1rem;
+  font-size: 1.05rem;
 }
 
 .ai-md-list-item {
@@ -3776,6 +3798,16 @@ a.cart-item-image:focus-visible {
   color: var(--ai-format-accent);
   font-weight: 850;
   line-height: 1.65;
+}
+
+.ai-md-list-item:not(.numbered) {
+  padding-inline-start: 0.55rem;
+}
+
+.ai-md-list-item.numbered > p {
+  font-size: 1.1em;
+  font-weight: 700;
+  line-height: 1.45;
 }
 
 .ai-md-break {
@@ -6491,10 +6523,8 @@ a.cart-item-image:focus-visible {
 }
 
 .science-ai-page .ai-suggestion-grid {
-  display: grid;
-  grid-template-columns: none;
-  grid-auto-flow: column;
-  grid-auto-columns: min(76%, 290px);
+  --ai-suggestion-card-width: min(76%, 290px);
+  display: flex;
   gap: clamp(0.7rem, 2vw, 0.95rem);
   align-items: start;
   width: 100%;
@@ -6576,6 +6606,7 @@ a.cart-item-image:focus-visible {
   grid-template-columns: 1fr;
   grid-template-rows: auto auto;
   align-self: start;
+  flex: 0 0 var(--ai-suggestion-card-width);
   min-width: 0;
   min-height: 0;
   padding: 0;
@@ -6587,8 +6618,16 @@ a.cart-item-image:focus-visible {
   backdrop-filter: blur(10px) saturate(125%);
   -webkit-backdrop-filter: blur(10px) saturate(125%);
   transition: border-color 160ms ease, background-color 160ms ease;
-  scroll-snap-align: start;
-  scroll-snap-stop: normal;
+  scroll-snap-align: center;
+  scroll-snap-stop: always;
+}
+
+.science-ai-page .ai-suggestion-card:first-child {
+  margin-inline-start: calc((100% - var(--ai-suggestion-card-width)) / 2);
+}
+
+.science-ai-page .ai-suggestion-card:last-child {
+  margin-inline-end: calc((100% - var(--ai-suggestion-card-width)) / 2);
 }
 
 .science-ai-page.light .ai-suggestion-card {
@@ -6608,6 +6647,7 @@ a.cart-item-image:focus-visible {
 }
 
 .science-ai-page .ai-suggestion-image {
+  position: relative;
   display: grid;
   place-items: center;
   width: 100%;
@@ -6900,8 +6940,7 @@ a.cart-item-image:focus-visible {
 
 @media (max-width: 760px) {
   .science-ai-page .ai-suggestion-grid {
-    grid-template-columns: none;
-    grid-auto-columns: min(86%, 330px);
+    --ai-suggestion-card-width: min(86%, 330px);
   }
 
   .science-ai-page .ai-suggestion-card {
@@ -6932,10 +6971,6 @@ a.cart-item-image:focus-visible {
 
   .science-ai-page .ai-suggestion-card {
     grid-template-columns: 1fr;
-  }
-
-  .science-ai-page .ai-suggestion-grid {
-    grid-auto-columns: min(86%, 300px);
   }
 
   .science-ai-page .ai-suggestion-image {
@@ -9259,13 +9294,11 @@ body.public-light-theme .wiring-filter-hint {
   background: linear-gradient(180deg, rgba(7, 17, 31, 0.04) 22%, rgba(7, 17, 31, 0.58) 62%, rgba(7, 17, 31, 0.94) 100%);
 }
 
-.public-site-theme .about-reason-card,
 .public-site-theme .service-fan-card {
   color: #ffffff;
   background: #0b1728;
 }
 
-.public-site-theme .about-reason-image,
 .public-site-theme .service-fan-card img,
 .public-site-theme .gallery-tile-image {
   opacity: 1;
@@ -9283,15 +9316,30 @@ body.public-light-theme .wiring-filter-hint {
 
 .public-site-theme .service-fan-card h3,
 .public-site-theme .service-fan-card p,
-.public-site-theme .service-fan-card span,
-.public-site-theme .about-reason-card h3,
-.public-site-theme .about-reason-card p {
+.public-site-theme .service-fan-card span {
   color: #ffffff;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
 }
 
-.public-site-theme .about-reason-card > div:last-child > div:last-child > span {
-  color: #7dd3fc;
+.about-card-stack {
+  --about-shadow-opacity: 13%;
+  background:
+    radial-gradient(ellipse 44% 17% at 50% 78%, rgb(30 49 75 / var(--about-shadow-opacity)), rgb(30 49 75 / 4%) 54%, transparent 100%),
+    radial-gradient(ellipse 48% 43% at 50% 53%, rgb(83 136 195 / 12%), transparent 100%);
+}
+
+@media (max-width: 767px) {
+  .about-card-stack { --about-shadow-opacity: 10%; }
+}
+
+.about-reason-card picture {
+  display: block;
+  height: 100%;
+}
+
+.about-reason-card img[data-optimized-image].optimized-image--loading {
+  animation: none;
+  background: transparent;
 }
 
 .public-site-theme .snap-carousel-viewport {
@@ -9321,6 +9369,9 @@ body.public-light-theme .wiring-filter-hint {
 
 .public-site-theme .card-stack-card {
   border-color: rgba(255, 255, 255, 0.86);
+}
+
+.public-site-theme .card-stack-card.shadow-xl {
   box-shadow: 0 14px 34px rgba(15, 23, 42, 0.18);
 }
 
@@ -9930,6 +9981,14 @@ body.pulse-ai-route-active .science-ai-chat {
   font-weight: 700;
   line-height: 1.25;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-website-link-action {
+  flex: 0 0 auto;
+  color: var(--ai-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -12349,7 +12408,7 @@ body.pulse-ai-route-active .science-ai-chat {
 
 @media (max-width: 520px) {
   .science-ai-page .ai-suggestion-grid {
-    grid-auto-columns: min(88%, 300px);
+    --ai-suggestion-card-width: min(88%, 300px);
   }
 
   .science-ai-page .ai-suggestion-content {
@@ -12549,43 +12608,4 @@ img[data-optimized-image].optimized-image--loading,
     animation: none;
     background-image: none;
   }
-}
-.storefront-initial-content {
-  width: min(56rem, calc(100% - 2rem));
-  margin: 2rem auto;
-  color: #0f172a;
-  line-height: 1.65;
-}
-
-.storefront-initial-content h1 {
-  margin-block: 0.75rem;
-  font-size: clamp(1.8rem, 4vw, 3rem);
-  font-weight: 750;
-  line-height: 1.2;
-}
-
-.storefront-initial-content h2 {
-  margin-top: 1rem;
-  font-size: 1.25rem;
-  font-weight: 700;
-}
-
-.storefront-initial-content p,
-.storefront-initial-content ul {
-  margin-block: 0.75rem;
-}
-
-.storefront-initial-content ul {
-  padding-inline-start: 1.25rem;
-  list-style: disc;
-}
-
-.storefront-initial-content img {
-  width: min(100%, 24rem);
-  border-radius: 1rem;
-}
-
-.storefront-initial-content a {
-  color: #1d4ed8;
-  text-decoration: underline;
 }

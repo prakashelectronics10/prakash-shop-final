@@ -11,7 +11,7 @@ const { startOrderInvoiceWhatsAppWorker } = require("./services/orderInvoiceWhat
 const { startWebsiteCheckoutWhatsAppWorker } = require("./services/websiteCheckoutWhatsAppService");
 const { startReviewWhatsAppWorker } = require("./services/reviewWhatsAppService");
 const { startVoiceCleanup } = require("./services/whatsappVoiceService");
-const { startVoiceBookingNotifications } = require("./services/bookingNotificationService");
+const { startBookingNotifications } = require("./services/bookingNotificationService");
 
 let server;
 
@@ -33,7 +33,7 @@ async function startServer() {
     startWebsiteCheckoutWhatsAppWorker();
     startReviewWhatsAppWorker();
     startVoiceCleanup();
-    startVoiceBookingNotifications();
+    startBookingNotifications();
     await ensureMetaCatalogIndexes();
     logger.info("mongodb.meta_catalog_indexes_ready");
     startMetaCatalogWorker();

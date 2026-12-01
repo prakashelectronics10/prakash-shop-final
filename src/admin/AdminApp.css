@@ -3365,7 +3365,8 @@ button.stat-card:focus-visible {
 .admin-product-attribute-row .field input,
 .admin-product-attribute-row .field textarea { min-height: 42px; }
 .admin-product-attribute-row .field textarea { resize: vertical; }
-.admin-product-attribute-row .field :is(input, textarea):focus-visible { border-color: #60a5fa; }
+.admin-product-attribute-row .field :is(input, textarea):focus-visible,
+.admin-product-attribute-text textarea:focus-visible { border-color: #60a5fa; }
 .admin-product-attribute-row .admin-product-attribute-remove {
   grid-area: remove;
   align-self: start;

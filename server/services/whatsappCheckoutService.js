@@ -24,17 +24,15 @@ const reply = (text, buttons = []) => ({ text, buttons, images: [], model: "chec
 const button = (label, action, token) => ({ type: "quick_reply", label, payload: `checkout:${action}:${token}` });
 const money = (value) => `Rs. ${Number(value).toFixed(2)}`;
 
-function onlineCheckoutIssue({ voice = false } = {}) {
+function onlineCheckoutIssue() {
   if (!env.razorpay.webhookSecret || !env.razorpay.keyId || !env.razorpay.keySecret) return "razorpay_not_configured";
-  const stagingVoice = voice && env.nodeEnv !== "production" && env.razorpay.keyId.startsWith("rzp_test_");
-  if (!env.razorpay.keyId.startsWith("rzp_live_") && !stagingVoice) return "razorpay_live_key_required";
+  if (!env.razorpay.keyId.startsWith("rzp_live_")) return "razorpay_live_key_required";
   return undefined;
 }
 
 async function getCheckoutOptions(account) {
   const settings = await WhatsAppAISettings.findOne({ account: account._id }).lean();
-  const onlineIssue = onlineCheckoutIssue({ voice: true });
-  return { online: !onlineIssue, cod: settings?.codEnabled === true, ...(onlineIssue && { onlineIssue }) };
+  return { online: true, cod: settings?.codEnabled === true };
 }
 
 function fingerprint(quote) {
@@ -150,16 +148,23 @@ function orderReply(order, token) {
   if (order.paymentStatus === "cod") return reply(`*Order confirmed — Cash on Delivery*\nOrder ID: ${order.orderId}\nDelivery par ${money(order.total)} pay karein.`);
   if (["paid", "refunded"].includes(order.paymentStatus)) return reply(`Order ID: ${order.orderId}\nPayment: ${order.paymentStatus}\nOrder status: ${order.orderStatus}\nTotal: ${money(order.total)}`);
   if (order.paymentLinkExpiresAt && new Date(order.paymentLinkExpiresAt) <= new Date()) return reply(`Order ${order.orderId} ka payment link expire ho gaya. Order confirm nahi hua. Cancel unpaid tap karke naya order shuru kar sakte hain.`, [button("Cancel unpaid", "cancel", token)]);
-  const paymentButton = order.whatsappVoiceCall ? "WhatsApp ke Pay now button" : "WhatsApp payment card ke Review and Pay button";
-  return { ...reply(`Order ${order.orderId} *payment ka wait kar raha hai; confirm nahi hua*.\nTotal: ${money(order.total)}\n${order.paymentLinkUrl ? `${paymentButton} se payment karein. Payment verify hone par confirmation milega.` : "Payment request abhi taiyar nahi hua. Check payment button se retry karein."}`,
+  const queued = order.paymentRequestFormat === "order_details";
+  const paymentButton = order.whatsappVoiceCall && !queued ? "WhatsApp ke Pay now button" : "WhatsApp payment card ke Review and Pay button";
+  const paymentStatus = queued && !order.paymentRequestMessageId ? "WhatsApp payment request bheji jayegi."
+    : order.paymentLinkUrl ? `${paymentButton} se payment karein. Payment verify hone par confirmation milega.`
+      : "Payment request abhi taiyar nahi hua. Check payment button se retry karein.";
+  return { ...reply(`Order ${order.orderId} *payment ka wait kar raha hai; confirm nahi hua*.\nTotal: ${money(order.total)}\n${paymentStatus}`,
     token ? [button("Check payment", "status", token), button("Cancel unpaid", "cancel", token)] : []),
-    ...(order.paymentLinkUrl ? { paymentRequestOrderId: order.orderId } : {}) };
+    ...(!queued && order.paymentLinkUrl ? { paymentRequestOrderId: order.orderId } : {}) };
 }
 
 function checkoutOrderReply(order, token, conversation) {
   const result = orderReply(order, token);
   return conversation.voiceCallId ? { ...result, voiceOrder: {
     orderStatus: order.orderStatus, paymentStatus: order.paymentStatus,
+    ...(order.paymentRequestFormat === "order_details" && {
+      whatsappQueued: !order.paymentRequestMessageId, whatsappAccepted: Boolean(order.paymentRequestMessageId),
+    }),
   } } : result;
 }
 
@@ -180,10 +185,11 @@ async function confirmLinkPayment(order, link, payment) {
     _id: order._id, razorpayPaymentLinkId: link.id,
     paymentStatus: { $in: ["pending", "failed"] }, orderStatus: "awaiting_payment",
   }, { $set: { paymentStatus: "paid", orderStatus: "confirmed", razorpayPaymentId: payment.id,
-    razorpayOrderId: payment.order_id, paidAt: now, statusUpdatedAt: now,
+    ...(!order.websitePaymentRecoveryRequestedAt && { razorpayOrderId: payment.order_id }),
+    paidAt: now, statusUpdatedAt: now,
     invoiceWhatsAppNextAttemptAt: now,
     ...(order.source === "website" && { websiteWhatsAppNextAttemptAt: now }),
-  } }, { new: true });
+  }, ...(order.paymentRequestFormat === "order_details" && { $unset: { websiteWhatsAppNextAttemptAt: 1 } }) }, { new: true });
   if (updated) {
     enqueueOrderPaidNotification(updated);
     if (updated.source === "website") require("./websiteCheckoutWhatsAppService").wakeWebsiteCheckoutWhatsApp();
@@ -191,16 +197,21 @@ async function confirmLinkPayment(order, link, payment) {
   return Boolean(updated);
 }
 
-async function ensurePaymentLink(order) {
-  if (order.razorpayPaymentLinkId) return order;
+async function findOrCreateOrderPaymentLink(order, options = {}) {
   // Recover a provider success followed by a timeout / process restart before creating again.
   const found = await findPaymentLinks(order.orderId);
   const existing = (found.payment_links || []).find((link) => link.reference_id === order.orderId);
-  const link = existing || await createPaymentLink({ amount: Math.round(order.total * 100), referenceId: order.orderId, customer: order.customer });
+  const link = existing || await createPaymentLink({ ...options, amount: Math.round(order.total * 100), referenceId: order.orderId, customer: order.customer });
   if (!link.id || !link.short_url || link.reference_id !== order.orderId
     || Number(link.amount) !== Math.round(order.total * 100) || link.currency !== "INR") {
     throw new Error("Invalid payment link response");
   }
+  return link;
+}
+
+async function ensurePaymentLink(order) {
+  if (order.razorpayPaymentLinkId) return order;
+  const link = await findOrCreateOrderPaymentLink(order);
   order.razorpayPaymentLinkId = link.id;
   order.paymentLinkUrl = link.short_url;
   order.paymentLinkExpiresAt = link.expire_by ? new Date(link.expire_by * 1000) : undefined;
@@ -218,6 +229,9 @@ async function handleCheckoutButton({ account, conversation, buttonReplyId }) {
   let order = await Order.findOne({ checkoutKey: `${conversation._id}:${token}` });
   if (order) {
     if (order.orderStatus === "cancelled") return checkoutOrderReply(order, token, conversation);
+    if (order.paymentRequestFormat === "order_details" && (conversation.voiceCallId || action === "online")) {
+      return checkoutOrderReply(order, token, conversation);
+    }
     if (order.razorpayOrderId && ["pending", "failed"].includes(order.paymentStatus)) {
       return reply(`Order ${order.orderId} ka payment website par resume hua hai. Status ya payment ke liye View all orders kholein: https://prakashshop.in/orders`);
     }
@@ -265,20 +279,19 @@ async function handleCheckoutButton({ account, conversation, buttonReplyId }) {
     const quote = await buildOrderQuote(draft.items, draft.couponCode);
     if (fingerprint(quote) !== draft.quoteHash) return previewCheckout({ account, conversation, patch: {} });
     await require("./whatsappCheckoutIndexes").ensureWhatsAppCheckoutIndexes();
-    if (action === "online") {
-      if (!conversation.voiceCallId && (!env.metaCatalog.catalogId || quote.items.some((item) => !item.retailerId))) {
+    const queueVoicePayment = action === "online" && Boolean(conversation.voiceCallId);
+    if (action === "online" && !queueVoicePayment) {
+      if (!env.metaCatalog.catalogId || quote.items.some((item) => !item.retailerId)) {
         return blocked("In products ki WhatsApp catalog listing abhi available nahi hai. Shop team se contact karein.",
           env.metaCatalog.catalogId ? "catalog_item_not_linked" : "catalog_not_configured");
       }
-      const issue = onlineCheckoutIssue({ voice: Boolean(conversation.voiceCallId) });
+      const issue = onlineCheckoutIssue();
       if (issue) return blocked("Online payments abhi available nahi hain. Shop team se contact karein; order confirm nahi hua.", issue);
-      if (!conversation.voiceCallId) {
-        try {
-          await require("./whatsappPaymentRequestService").getPaymentTemplate({ account, settings });
-        } catch (_error) {
-          return blocked("WhatsApp Pay now service abhi available nahi hai. Shop team se contact karein; order confirm nahi hua.",
-            settings?.enhancedPaymentsEnabled === true ? "payment_template_unavailable" : "whatsapp_payments_disabled");
-        }
+      try {
+        await require("./whatsappPaymentRequestService").getPaymentTemplate({ account, settings });
+      } catch (_error) {
+        return blocked("WhatsApp Pay now service abhi available nahi hai. Shop team se contact karein; order confirm nahi hua.",
+          settings?.enhancedPaymentsEnabled === true ? "payment_template_unavailable" : "whatsapp_payments_disabled");
       }
     }
     try {
@@ -287,6 +300,7 @@ async function handleCheckoutButton({ account, conversation, buttonReplyId }) {
         source: "whatsapp", whatsappAccount: account._id, whatsappConversation: conversation._id,
         whatsappVoiceCall: conversation.voiceCallId,
         whatsappVoiceMessaging: conversation.voiceMessaging,
+        ...(queueVoicePayment && { paymentRequestFormat: "order_details", websiteWhatsAppNextAttemptAt: new Date() }),
         checkoutKey: `${conversation._id}:${token}`, paymentMethod: action,
         paymentStatus: action === "cod" ? "cod" : "pending", orderStatus: action === "cod" ? "confirmed" : "awaiting_payment",
       });
@@ -297,7 +311,7 @@ async function handleCheckoutButton({ account, conversation, buttonReplyId }) {
     }
     await saveDraft(conversation, { ...draft, orderId: order.orderId });
     if (order.paymentMethod === "cod") enqueueOrderPaidNotification(order);
-    else await ensurePaymentLink(order);
+    else if (!queueVoicePayment) await ensurePaymentLink(order);
     return checkoutOrderReply(order, token, conversation);
   } catch (error) {
     return reply(`Order paid confirm nahi hua. ${error.statusCode && error.statusCode < 500 ? error.message : "Order process nahi ho paya. Thodi der baad retry karein."}`, [button("Check payment", "status", token)]);
@@ -323,7 +337,11 @@ async function handlePaymentLinkWebhook(event) {
   await confirmLinkPayment(order, link, payment);
 }
 
-async function resumeHostedPayment(order) {
+async function resumeHostedPayment(order, { directPaymentChecked = false } = {}) {
+  if (order.websitePaymentRecoveryRequestedAt && !directPaymentChecked) {
+    const direct = await require("./orderGatewayPaymentService").reconcileOrderPayment(order);
+    if (direct.processing || !["pending", "failed"].includes(direct.order.paymentStatus)) return direct;
+  }
   await ensurePaymentLink(order);
   const link = await getPaymentLink(order.razorpayPaymentLinkId);
   if (link.id !== order.razorpayPaymentLinkId || link.reference_id !== order.orderId || Number(link.amount) !== Math.round(order.total * 100) || link.currency !== "INR") {
@@ -351,4 +369,4 @@ async function resumeHostedPayment(order) {
   return { order, paymentUrl: url.href };
 }
 
-module.exports = { previewCheckout, handleCheckoutButton, getCheckoutOptions, handlePaymentLinkWebhook, validLinkPayment, confirmLinkPayment, orderPatchSchema, fingerprint, resumeHostedPayment };
+module.exports = { previewCheckout, handleCheckoutButton, getCheckoutOptions, handlePaymentLinkWebhook, validLinkPayment, confirmLinkPayment, orderPatchSchema, fingerprint, resumeHostedPayment, findOrCreateOrderPaymentLink };

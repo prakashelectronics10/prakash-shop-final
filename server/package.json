@@ -9,6 +9,7 @@
     "start": "node server.js",
     "start:voice": "node agents/pulseWhatsAppVoice.mjs start --log-level fatal",
     "test": "node --test",
+    "remove-booking-customer-email": "node scripts/removeBookingCustomerEmail.js",
     "validate:amp": "node scripts/validateAmp.js",
     "create-admin": "node scripts/createAdmin.js",
     "seed": "node scripts/seed.js",

@@ -3,7 +3,6 @@ const mongoose = require("mongoose");
 const bookingSchema = new mongoose.Schema(
   {
     fullName: { type: String, required: true, trim: true },
-    customerEmail: { type: String, default: "", lowercase: true, trim: true },
     phoneNumber: { type: String, required: true, trim: true },
     whatsappNumber: { type: String, required: true, trim: true },
     address: { type: String, required: true, trim: true },
@@ -39,6 +38,10 @@ const bookingSchema = new mongoose.Schema(
       sourceId: { type: String, default: "", trim: true },
     }],
     bookingSource: { type: String, default: "manual", trim: true },
+    adminNotificationNextAttemptAt: { type: Date, index: { sparse: true } },
+    adminNotificationClaimUntil: Date,
+    adminNotificationAttempts: Number,
+    adminAppNotifiedAt: Date,
     voiceNotificationNextAttemptAt: { type: Date, index: { sparse: true } },
     voiceNotificationClaimUntil: Date,
     voiceNotificationAttempts: Number,
@@ -79,29 +82,6 @@ const bookingSchema = new mongoose.Schema(
           at: { type: Date, default: Date.now },
         },
       ],
-    },
-    customerConfirmation: {
-      status: {
-        type: String,
-        enum: ["not_requested", "not_configured", "sent", "failed"],
-        default: "not_requested",
-      },
-      sentAt: Date,
-      attemptedAt: Date,
-      messageId: { type: String, default: "" },
-      error: { type: String, default: "" },
-    },
-    repairNotification: {
-      status: {
-        type: String,
-        enum: ["not_requested", "not_configured", "sent", "failed"],
-        default: "not_requested",
-      },
-      sentAt: Date,
-      attemptedAt: Date,
-      messageId: { type: String, default: "" },
-      provider: { type: String, default: "" },
-      error: { type: String, default: "" },
     },
     status: { type: String, enum: ["pending", "repaired"], default: "pending", index: true },
     requestedAt: { type: Date, default: Date.now, index: true },

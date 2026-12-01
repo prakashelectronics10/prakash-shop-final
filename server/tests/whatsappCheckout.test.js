@@ -31,23 +31,17 @@ test("COD defaults off in both storage and admin validation; unpaid orders defau
   assert.equal(new Order().orderStatus, "awaiting_payment");
 });
 
-test("payment options report missing worker configuration without offering COD when disabled", async (t) => {
-  t.mock.method(Settings, "findOne", () => ({ lean: async () => ({ enhancedPaymentsEnabled: true, codEnabled: false }) }));
+test("voice options defer online payment to the web service and use current COD settings", async (t) => {
+  let codEnabled = false;
+  t.mock.method(Settings, "findOne", () => ({ lean: async () => ({ codEnabled }) }));
   const env = require("../config/env");
   const { razorpay } = env;
   const secret = razorpay.keySecret;
-  const keyId = razorpay.keyId;
-  const nodeEnv = env.nodeEnv;
-  t.after(() => { razorpay.keySecret = secret; razorpay.keyId = keyId; env.nodeEnv = nodeEnv; });
+  t.after(() => { razorpay.keySecret = secret; });
   razorpay.keySecret = "";
-  assert.deepEqual(await getCheckoutOptions(account), { online: false, cod: false, onlineIssue: "razorpay_not_configured" });
-  razorpay.keySecret = secret;
   assert.deepEqual(await getCheckoutOptions(account), { online: true, cod: false });
-  razorpay.keyId = "rzp_test_checkout_fixture";
-  env.nodeEnv = "development";
-  assert.deepEqual(await getCheckoutOptions(account), { online: true, cod: false });
-  env.nodeEnv = "production";
-  assert.deepEqual(await getCheckoutOptions(account), { online: false, cod: false, onlineIssue: "razorpay_live_key_required" });
+  codEnabled = true;
+  assert.deepEqual(await getCheckoutOptions(account), { online: true, cod: true });
 });
 
 test("only full captured payment for the exact link, reference, order and currency qualifies", () => {
@@ -80,61 +74,70 @@ test("repeated paid webhook atomically confirms and notifies once", async (t) =>
 test("a voice order uses shared checkout and becomes confirmed only after captured Razorpay payment", async (t) => {
   const { createVoiceTools, createConfirmation } = require("../services/whatsappVoiceTools");
   const consent = createConfirmation();
+  enqueued.length = 0;
   let stored;
-  const voiceMessages = [];
   const call = { _id: "voice-call-test", phone: "919876543210" };
   t.mock.method(Order, "findOne", async () => stored || null);
-  t.mock.method(Order, "findOneAndUpdate", async (_filter, { $set }) => {
+  t.mock.method(Order, "findOneAndUpdate", async (_filter, { $set, $unset }) => {
     if (stored.paymentStatus === "paid") return null;
     Object.assign(stored, $set);
+    for (const field of Object.keys($unset || {})) delete stored[field];
     return stored;
   });
-  const { metaCatalog } = require("../config/env");
+  const { metaCatalog, razorpay } = require("../config/env");
   const priorCatalog = metaCatalog.catalogId;
+  const workerKeys = { ...razorpay };
   metaCatalog.catalogId = "";
-  t.after(() => { metaCatalog.catalogId = priorCatalog; });
+  Object.assign(razorpay, { keyId: "", keySecret: "", webhookSecret: "" });
+  t.after(() => { metaCatalog.catalogId = priorCatalog; Object.assign(razorpay, workerKeys); });
   t.mock.method(Settings, "findOne", () => ({ lean: async () => ({ codEnabled: false, enhancedPaymentsEnabled: false }) }));
-  t.mock.method(controller, "buildOrderQuote", async () => ({ ...quote, items: quote.items.map(({ retailerId, ...item }) => item) }));
+  t.mock.method(controller, "buildOrderQuote", async () => quote);
   const create = t.mock.method(Order, "create", async (data) => { stored = { ...data, _id: online._id, async save() {} }; return stored; });
-  const paymentTemplate = t.mock.method(require("../services/whatsappPaymentRequestService"), "getPaymentTemplate", async () => { throw new Error("voice does not use catalog cards"); });
-  t.mock.method(globalThis, "fetch", async (url, options) => {
-    if (String(url).includes("reference_id=")) return Response.json({ payment_links: [] });
-    assert.equal(options.method, "POST");
-    assert.equal(JSON.parse(options.body).amount, 52500);
-    return Response.json({ id: "plink_test", reference_id: stored.orderId, amount: 52500,
-      currency: "INR", short_url: "https://rzp.io/rzp/test", status: "created" });
-  });
+  const provider = t.mock.method(globalThis, "fetch", async () => { throw new Error("The voice worker must not call the payment provider"); });
+  const template = t.mock.fn(async () => { throw new Error("The web service must send the payment request"); });
   const tools = createVoiceTools({ call, account, consent, services: {
     Call: { exists: async () => true }, getConversation: async () => ({ _id: conversation()._id }),
-    sendPaymentRequest: async ({ orderId }) => { voiceMessages.push(orderId); return { sent: true }; },
+    sendPaymentRequest: template,
   } });
   assert.deepEqual(await tools.get_order_options.execute({}), { online: true, cod: false });
   const { name, address, pincode } = customer;
-  const draft = { items, customer: { name, address, pincode } };
+  const draft = { items, customer: { name, phone: "9000000001", address, pincode } };
+  assert.equal((await tools.review_order.execute({ ...draft, customer: { name }, method: "online" })).status, "invalid_details");
+  assert.equal((await tools.submit_order.execute({})).status, "review_required");
   assert.equal((await tools.review_order.execute({ ...draft, method: "cod" })).status, "cod_unavailable");
   assert.equal((await tools.review_order.execute({ ...draft, method: "online" })).summary.total, 525);
   assert.equal((await tools.submit_order.execute({})).status, "awaiting_confirmation");
   assert.equal(create.mock.callCount(), 0);
 
   consent.speechStarted(Date.now() + 1, "voice-consent");
-  consent.transcript({ isFinal: true, itemId: "voice-consent", transcript: "Order confirm kar do aur WhatsApp pe link bhej do" });
+  consent.transcript({ isFinal: true, itemId: "voice-consent", transcript: "Haan, kar dijiye." });
   const placed = await tools.submit_order.execute({});
   assert.equal(placed.status, "awaiting_payment");
   assert.equal(placed.reference, stored.orderId);
-  assert.equal(placed.whatsappAccepted, true);
+  assert.equal(placed.whatsappQueued, true);
+  assert.equal(placed.whatsappAccepted, false);
   assert.equal(stored.whatsappVoiceCall, call._id);
-  assert.equal(stored.customer.phone, customer.phone);
+  assert.equal(stored.customer.phone, draft.customer.phone);
+  assert.equal(stored.customer.whatsappNumber, customer.whatsappNumber);
   assert.equal(stored.orderStatus, "awaiting_payment");
+  assert.equal(stored.paymentRequestFormat, "order_details");
+  assert.equal(stored.whatsappVoiceMessaging, true);
+  assert.ok(stored.websiteWhatsAppNextAttemptAt instanceof Date);
+  assert.equal(stored.razorpayPaymentLinkId, undefined);
   await tools.submit_order.execute({});
   assert.equal(create.mock.callCount(), 1);
-  assert.equal(paymentTemplate.mock.callCount(), 0);
-  assert.deepEqual(voiceMessages, [stored.orderId]);
+  assert.equal(template.mock.callCount(), 0);
+  assert.equal(provider.mock.callCount(), 0);
+  assert.equal(enqueued.length, 0);
 
+  stored.razorpayPaymentLinkId = link.id;
   const capturedLink = { ...link, reference_id: stored.orderId };
   assert.equal(await confirmLinkPayment(stored, capturedLink, { ...payment, status: "authorized" }), false);
   assert.equal(await confirmLinkPayment(stored, capturedLink, payment), true);
   assert.equal(stored.orderStatus, "confirmed");
   assert.equal(stored.paymentStatus, "paid");
+  assert.equal(stored.websiteWhatsAppNextAttemptAt, undefined);
+  assert.equal(enqueued.length, 1);
 });
 
 test("stale review button does not query or create an order", async (t) => {
@@ -286,15 +289,20 @@ test("Razorpay webhook rejects an invalid signature before looking up orders", a
   assert.equal(lookup.mock.callCount(), 0);
 });
 
-test("signed payment_link.paid webhook confirms a matching pending WhatsApp order", async (t) => {
+test("signed payment_link.paid webhook confirms a matching voice order and clears the payment request schedule", async (t) => {
   const crypto = require("node:crypto");
   enqueued.length = 0;
-  t.mock.method(Order, "findOne", async () => online);
-  t.mock.method(Order, "findOneAndUpdate", async (_filter, update) => ({ ...online, ...update.$set }));
+  const voiceOrder = { ...online, paymentRequestFormat: "order_details", whatsappVoiceCall: "voice-call-test" };
+  t.mock.method(Order, "findOne", async () => voiceOrder);
+  t.mock.method(Order, "findOneAndUpdate", async (_filter, update) => {
+    assert.deepEqual(update.$unset, { websiteWhatsAppNextAttemptAt: 1 });
+    return { ...voiceOrder, ...update.$set };
+  });
   const body = Buffer.from(JSON.stringify({ event: "payment_link.paid", payload: { payment_link: { entity: link }, payment: { entity: payment } } }));
   const signature = crypto.createHmac("sha256", process.env.RAZORPAY_WEBHOOK_SECRET).update(body).digest("hex");
   const result = await new Promise((resolve, reject) => controller.handleRazorpayWebhook({ body, get: () => signature }, { json: resolve }, reject));
   assert.equal(result.success, true);
   assert.equal(enqueued.length, 1);
   assert.equal(enqueued[0].paymentStatus, "paid");
+  assert.equal(enqueued[0].orderStatus, "confirmed");
 });

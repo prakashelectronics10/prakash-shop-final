@@ -77,7 +77,7 @@ test("the repair chat button opens the shared WhatsApp card before offering a li
 test("prefills and submits the selected service separately from a leftover product selection", async () => {
   sessionStorage.setItem("selectedProjectPartBooking", JSON.stringify({ productName: "Spare part" }));
   const { rootElement, fill, cleanup } = setup("/booking?service=ac%20repair");
-  apiRequest.mockResolvedValueOnce({ valid: true }).mockResolvedValueOnce({ success: true });
+  apiRequest.mockResolvedValueOnce({ success: true });
   try {
     expect(rootElement.querySelector("form").textContent).toContain("Selected serviceAC Repair");
     expect(rootElement.querySelector('input[placeholder="Fan, induction, torch..."]').value).toBe("AC Repair");
@@ -85,16 +85,14 @@ test("prefills and submits the selected service separately from a leftover produ
 
     act(() => {
       fill("e.g. Rahul kumar", "Test customer");
-      fill("name@example.com", "customer@example.com");
       fill("10 digit mobile number", "9876543210");
       fill("10 digit WhatsApp number", "9876543210");
       fill("Area, city or delivery address", "Test address");
       fill("6 digit PIN code", "825101");
     });
-    await act(async () => { jest.advanceTimersByTime(650); });
     await act(async () => rootElement.querySelector('button[type="submit"]').click());
 
-    const { body } = apiRequest.mock.calls[1][1];
+    const { body } = apiRequest.mock.calls[0][1];
     expect(body.get("serviceSlug")).toBe("ac repair");
     expect(body.get("repairType")).toBe("AC Repair");
     expect(body.has("products")).toBe(false);
@@ -105,28 +103,28 @@ test("prefills and submits the selected service separately from a leftover produ
   }
 });
 
-test("submits a valid booking directly while retaining the WhatsApp contact number", async () => {
+test("submits a valid booking with a WhatsApp contact number and no email", async () => {
   const { rootElement, fill, cleanup } = setup();
-  apiRequest.mockResolvedValueOnce({ valid: true }).mockResolvedValueOnce({ success: true });
+  apiRequest.mockResolvedValueOnce({ success: true });
   try {
+    expect(rootElement.querySelector('form input[type="email"]')).toBeNull();
     act(() => {
       fill("e.g. Rahul kumar", "Test customer");
-      fill("name@example.com", "customer@example.com");
       fill("10 digit mobile number", "9876543210");
       fill("10 digit WhatsApp number", "9876543210");
       fill("Fan, induction, torch...", "Fan repair");
       fill("Area, city or delivery address", "Test address");
       fill("6 digit PIN code", "825101");
     });
-    await act(async () => { jest.advanceTimersByTime(650); });
     const submitButton = rootElement.querySelector('button[type="submit"]');
     expect(submitButton.disabled).toBe(false);
     await act(async () => submitButton.click());
 
-    expect(apiRequest.mock.calls.map(([path]) => path)).toEqual(["/public/validate-email", "/public/bookings"]);
-    const [, options] = apiRequest.mock.calls[1];
+    expect(apiRequest.mock.calls.map(([path]) => path)).toEqual(["/public/bookings"]);
+    const [, options] = apiRequest.mock.calls[0];
     expect(options.method).toBe("POST");
     expect(options.body.get("whatsappNumber")).toBe("9876543210");
+    expect(options.body.has("customerEmail")).toBe(false);
     expect(options.body.has("whatsappOtpToken")).toBe(false);
     expect(options.body.has("whatsappOtpChallengeId")).toBe(false);
     expect(rootElement.textContent).toContain("Booking success overlay");

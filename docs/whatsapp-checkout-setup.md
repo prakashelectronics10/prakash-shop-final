@@ -10,7 +10,8 @@ Voice checkout creates an order ID after spoken confirmation. During the Meta cu
 
 ## Website checkout notifications
 
-- Website checkout and the WhatsApp order card share one Razorpay Payment Link per order. Customers who opt into WhatsApp updates receive one `awaiting_payments` reminder (Meta template ID `1194916849722522`). A decline webhook with the order reference or a return to checkout can trigger it as soon as Razorpay shows the payment is incomplete. The worker checks after two minutes when the customer leaves without returning.
+- The website Pay button opens Razorpay Standard Checkout for the saved order. If Razorpay declines the payment, the customer closes checkout without paying, or the 10-minute checkout expires, the worker checks Razorpay before creating a Payment Link for that same Order ID. Authorized or processing payments get another status check first.
+- The worker sends the recovery link in one `awaiting_payments` message (Meta template ID `1194916849722522`) to the WhatsApp number entered at checkout.
 - A verified payment queues `order_confirmed_with_details` (Meta template ID `1164060856171166`) with the customer name, order ID, product summary, paid amount and tracking URL. The worker retries while the template is awaiting Meta approval. Button labels come from WhatsApp Manager.
 - Keep the active WhatsApp sender connected to the catalog. Web checkout needs the catalog's retailer IDs for its Review and Pay card.
 
@@ -28,7 +29,7 @@ Send REPAIR to begin. The customer supplies booking details, adds up to eight ph
 
 - Configure `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and **`RAZORPAY_WEBHOOK_SECRET`** on the backend.
 - In Razorpay Dashboard, add/update the webhook URL to `https://<your-backend-domain>/api/orders/webhook` and use the same webhook secret.
-- Subscribe to **`payment_link.paid`** and **`payment.failed`**. Preserve existing `payment.captured`, `refund.processed`, and `refund.failed` subscriptions.
+- Subscribe to **`payment.captured`**, **`payment.failed`**, and **`payment_link.paid`**. Preserve existing `refund.processed` and `refund.failed` subscriptions.
 - The server verifies the signature on the raw request body, link ID, internal reference, INR currency, full amount, provider order association, and captured payment state. Screenshots, customer claims, authorization-only status and partial payments cannot confirm an order.
 - The **Check payment** button also fetches the link and captured payment from Razorpay if the webhook is delayed. Repeated confirmation taps reuse the order and payment link. An unpaid link can be cancelled before restarting checkout.
 - Production creates the unique checkout index explicitly, because this project disables Mongoose auto-indexing in production. Index creation failure blocks checkout creation.

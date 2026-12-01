@@ -13,7 +13,6 @@ import { SuggestionSheet } from "./FirstVisitSuggestions";
 
 const initialForm = {
   fullName: "",
-  customerEmail: "",
   phoneNumber: "",
   whatsappNumber: "",
   address: "",
@@ -84,7 +83,6 @@ export function Booking() {
   const [images, setImages] = useState([]);
   const [previews, setPreviews] = useState([]);
   const [status, setStatus] = useState("");
-  const [emailCheck, setEmailCheck] = useState({ status: "idle", message: "" });
   const [busy, setBusy] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [selectedProducts, setSelectedProducts] = useState([]);
@@ -98,45 +96,6 @@ export function Booking() {
   const update = (key, value) => setForm((current) => ({ ...current, [key]: value }));
   const updateDigits = (key, value) => update(key, value.replace(/\D/g, "").slice(0, 10));
   const updatePincode = (value) => update("pincode", value.replace(/\D/g, "").slice(0, 6));
-
-  useEffect(() => {
-    const email = form.customerEmail.trim().toLowerCase();
-    if (!email) {
-      setEmailCheck({ status: "idle", message: "" });
-      return undefined;
-    }
-
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
-      setEmailCheck({ status: "invalid", message: "Invalid email address" });
-      return undefined;
-    }
-
-    let active = true;
-    setEmailCheck({ status: "checking", message: "Verifying email..." });
-    const timer = window.setTimeout(async () => {
-      try {
-        const response = await apiRequest("/public/validate-email", {
-          method: "POST",
-          body: JSON.stringify({ email }),
-          cache: "no-store",
-          timeout: 8000,
-        });
-        if (!active) return;
-        setEmailCheck({
-          status: response.valid ? "valid" : "invalid",
-          message: response.message || (response.valid ? "Email verified" : "Invalid email address"),
-        });
-      } catch (error) {
-        if (!active) return;
-        setEmailCheck({ status: "invalid", message: error.message || "Invalid email address" });
-      }
-    }, 650);
-
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-    };
-  }, [form.customerEmail]);
 
   useEffect(() => {
     if (serviceSlug || selectionLoadedRef.current) return;
@@ -285,14 +244,6 @@ export function Booking() {
       setStatus("WhatsApp number must be a valid 10-digit number.");
       return false;
     }
-    if (emailCheck.status === "checking") {
-      setStatus("Please wait while we verify your email address.");
-      return false;
-    }
-    if (emailCheck.status !== "valid") {
-      setStatus(emailCheck.message || "Invalid email address");
-      return false;
-    }
     if (!/^\d{6}$/.test(form.pincode)) {
       setStatus("Pincode must be exactly 6 digits.");
       return false;
@@ -337,7 +288,6 @@ export function Booking() {
       setImages([]);
       setPreviews([]);
       setSelectedProducts([]);
-      setEmailCheck({ status: "idle", message: "" });
       if (!serviceSlug) {
         sessionStorage.removeItem("selectedProjectPartBooking");
         sessionStorage.removeItem("selectedCartBooking");
@@ -385,20 +335,20 @@ export function Booking() {
               <button
                 type="button"
                 aria-haspopup="dialog"
-                className="mt-4 inline-flex items-center gap-2 rounded-xl border px-4 py-2 font-semibold disabled:opacity-60"
+                className="mt-4 inline-flex items-center gap-2 rounded-xl bg-[#28D045] px-4 py-2 font-semibold text-green-950 hover:brightness-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-green-800 disabled:opacity-60"
                 onClick={() => setShowWhatsAppSuggestion(true)}
                 disabled={busy || showSuccessAnimation}
               >
                 <MessageCircle size={18} aria-hidden="true" /> Book a repair on WhatsApp
               </button>
             )}
-            <div className="mt-5 flex items-start gap-3 rounded-2xl border p-4 text-sm" style={{ backgroundColor: "rgba(250, 31, 31, 0.51)", borderColor: "rgb(251, 57, 36)", color: "#92400e" }}>
-              <span className="inline-flex w-8 items-center justify-center rounded-full text-amber-900" style={{ backgroundColor: "rgba(255, 0, 0, 0.95)", color: "#fff", padding: "6px" }}>
-                <AlertTriangle className="h-4 w-4" />
+            <div className="mt-5 flex items-start gap-3 rounded-2xl border border-amber-400 bg-amber-50 p-4 text-sm text-amber-950">
+              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-amber-200 text-amber-950">
+                <AlertTriangle className="h-4 w-4" aria-hidden="true" />
               </span>
               <div>
-                <p className="font-semibold" style={{ color: "#fb7070" }}>Warning</p>
-                <p style={{ color: "white" }}>Enter your valid email address to receive booking confirmation and updates.</p>
+                <p className="font-semibold">Booking confirmation</p>
+                <p className="mt-1">Enter a valid WhatsApp number to receive your booking confirmation.</p>
               </div>
             </div>
             <div className="mt-6 flex items-center gap-3 rounded-2xl glass p-4 text-sm text-muted-foreground">
@@ -470,14 +420,6 @@ export function Booking() {
             )}
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Full Name" placeholder="e.g. Rahul kumar" value={form.fullName} onChange={(v) => update("fullName", v)} required />
-              <div>
-                <Field label="Email" type="email" placeholder="name@example.com" value={form.customerEmail} onChange={(v) => update("customerEmail", v)} required />
-                {emailCheck.message && (
-                  <p className={`mt-2 text-xs ${emailCheck.status === "valid" ? "text-emerald-400" : "text-red-300"}`}>
-                    {emailCheck.message}
-                  </p>
-                )}
-              </div>
               <Field label="Phone Number" type="tel" inputMode="numeric" maxLength={10} pattern="\d{10}" placeholder="10 digit mobile number" value={form.phoneNumber} onChange={(v) => updateDigits("phoneNumber", v)} required />
               <Field label="WhatsApp Number" type="tel" inputMode="numeric" maxLength={10} pattern="\d{10}" placeholder="10 digit WhatsApp number" value={form.whatsappNumber} onChange={(v) => updateDigits("whatsappNumber", v)} required />
               <Field label="What do you want Repair or Service?" value={repairType} onChange={(v) => update("repairType", v)} placeholder="Fan, induction, torch..." required />
@@ -607,8 +549,6 @@ export function Booking() {
               disabled={
                 busy
                 || Boolean(serviceSlug && !selectedService)
-                || emailCheck.status === "checking"
-                || emailCheck.status !== "valid"
                 || form.pincode.length !== 6
                 || !form.address.trim()
               }

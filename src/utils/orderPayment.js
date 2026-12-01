@@ -29,7 +29,7 @@ export function savePaymentRecovery(payment, options = {}) {
   const recovery = {
     orderId: payment.orderId, razorpayOrderId: payment.razorpayOrderId, keyId: payment.keyId,
     ...(payment.paymentLinkId && { paymentLinkId: payment.paymentLinkId }),
-    amount: payment.amount, currency: payment.currency, ...options,
+    amount: payment.amount, currency: payment.currency, checkoutExpiresAt: payment.checkoutExpiresAt, ...options,
   };
   try { window.sessionStorage.setItem(RECOVERY_KEY, JSON.stringify(recovery)); } catch (_error) { /* Live verification still works. */ }
   return recovery;
@@ -75,6 +75,8 @@ export function verifyCheckoutPayment(payment, response) {
 }
 
 export function openRazorpayCheckout(payment, { onCaptured, onDismiss, onFailed }) {
+  const remainingSeconds = payment.checkoutExpiresAt && Math.ceil((new Date(payment.checkoutExpiresAt).getTime() - Date.now()) / 1000);
+  if (Number.isFinite(remainingSeconds) && remainingSeconds <= 0) throw new Error("This checkout session has ended. We’re checking your order status.");
   const razorpay = new window.Razorpay({
     key: payment.keyId,
     amount: payment.amount,
@@ -87,6 +89,8 @@ export function openRazorpayCheckout(payment, { onCaptured, onDismiss, onFailed 
     notes: { orderId: payment.orderId },
     theme: { color: "#2563eb", backdrop_color: "rgba(15, 23, 42, 0.58)" },
     modal: { ondismiss: onDismiss, escape: true, confirm_close: true },
+    retry: { enabled: false },
+    ...(Number.isFinite(remainingSeconds) && { timeout: remainingSeconds }),
     handler: onCaptured,
   });
   razorpay.on("payment.failed", onFailed);

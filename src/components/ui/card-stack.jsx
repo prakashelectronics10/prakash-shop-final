@@ -59,6 +59,7 @@ export function CardStack({
 
   showDots = true,
   showArrows = true,
+  showCardShadows = true,
   className,
 
   onChangeIndex,
@@ -189,7 +190,7 @@ export function CardStack({
     <div className={cn("card-stack-shell w-full", className)}>
       <div
         className="relative w-full outline-none"
-        style={{ height: Math.max(320, cardHeight + 80) }}
+        style={{ height: cardHeight + 80 }}
         tabIndex={0}
         onKeyDown={onKeyDown}
         onMouseEnter={() => setCardsHovering(true)}
@@ -204,14 +205,12 @@ export function CardStack({
         aria-roledescription="carousel"
         aria-label="Card stack"
       >
-        <div
-          className="pointer-events-none absolute inset-x-0 top-6 mx-auto hidden h-48 w-[70%] rounded-full bg-black/5 blur-3xl md:block dark:bg-white/5"
-          aria-hidden="true"
-        />
-        <div
-          className="pointer-events-none absolute inset-x-0 bottom-0 mx-auto hidden h-40 w-[76%] rounded-full bg-black/10 blur-3xl md:block dark:bg-black/30"
-          aria-hidden="true"
-        />
+        {showCardShadows && (
+          <>
+            <div className="pointer-events-none absolute inset-x-0 top-6 mx-auto hidden h-48 w-[70%] rounded-full bg-black/5 blur-3xl md:block dark:bg-white/5" aria-hidden="true" />
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 mx-auto hidden h-40 w-[76%] rounded-full bg-black/10 blur-3xl md:block dark:bg-black/30" aria-hidden="true" />
+          </>
+        )}
 
         <div
           className="absolute inset-0 flex items-end justify-center"
@@ -257,7 +256,8 @@ export function CardStack({
                 <motion.div
                   key={item.id}
                   className={cn(
-                    "card-stack-card absolute bottom-0 overflow-hidden rounded-2xl border-4 border-black/10 shadow-xl dark:border-white/10",
+                    "card-stack-card absolute bottom-0 overflow-hidden rounded-2xl border-4 border-black/10 dark:border-white/10",
+                    showCardShadows && "shadow-xl",
                     "will-change-transform select-none",
                     isActive
                       ? "is-active cursor-grab active:cursor-grabbing"

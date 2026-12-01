@@ -142,6 +142,7 @@ function buildAllowedLinks(site, catalogProducts) {
       description: "Service details",
       kind: "service",
       imageUrl: service.iconImageUrl || service.iconUrl,
+      iconName: service.iconName || service.icon || service.iconKey || "Plug",
     });
   }
   for (const product of catalogProducts) {

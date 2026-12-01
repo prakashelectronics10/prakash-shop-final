@@ -1,3 +1,168 @@
+.repair-services-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+.repair-services-main {
+  flex: 1;
+  padding-block-start: clamp(7rem, 10vw, 9rem);
+}
+
+.repair-directory {
+  width: min(72rem, calc(100% - 2rem));
+  margin-inline: auto;
+}
+
+.repair-directory-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1.25rem;
+  padding: clamp(1.25rem, 4vw, 2.5rem);
+  border: 1px solid var(--border);
+  border-radius: 1.5rem;
+  background: linear-gradient(125deg, var(--card), var(--secondary));
+}
+
+.repair-directory-heading h1 {
+  margin: 0;
+  font-size: clamp(2rem, 5vw, 3.5rem);
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+
+.repair-directory-heading p {
+  max-width: 34rem;
+  margin: 0.65rem 0 0;
+  color: var(--muted-foreground);
+  line-height: 1.6;
+}
+
+.repair-directory-book {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-height: 2.75rem;
+  padding-inline: 1rem;
+  border-radius: 0.85rem;
+  background: var(--gradient-primary);
+  color: var(--primary-foreground);
+  font-size: 0.9rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.repair-directory-book:hover {
+  background: var(--primary);
+}
+
+.repair-directory-grid {
+  display: grid;
+  gap: 0.85rem;
+  margin: clamp(1rem, 3vw, 1.75rem) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.repair-directory-grid > li {
+  min-width: 0;
+}
+
+.repair-directory-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: clamp(0.65rem, 2.4vw, 1rem);
+  height: 100%;
+  min-height: 5.4rem;
+  padding: clamp(0.75rem, 2vw, 1.15rem);
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  background: var(--card);
+  color: var(--card-foreground);
+  box-shadow: 0 3px 12px rgb(15 23 42 / 4%);
+  text-decoration: none;
+  transition: border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
+}
+
+.repair-directory-card:hover {
+  border-color: var(--primary-glow);
+  background: #fcfdff;
+  box-shadow: 0 6px 18px rgb(37 99 235 / 9%);
+}
+
+.repair-directory-book:focus-visible,
+.repair-directory-card:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.repair-directory-icon {
+  display: grid;
+  place-items: center;
+  width: clamp(2.5rem, 10vw, 3.15rem);
+  aspect-ratio: 1;
+  border-radius: 0.85rem;
+  background: var(--secondary);
+  color: var(--primary);
+}
+
+.repair-directory-icon picture {
+  display: contents;
+}
+
+.repair-directory-icon img {
+  display: block;
+  width: 78%;
+  height: auto;
+  max-height: 78%;
+  aspect-ratio: 1;
+  object-fit: contain;
+}
+
+.repair-directory-card-copy {
+  display: grid;
+  gap: 0.25rem;
+  overflow-wrap: anywhere;
+}
+
+.repair-directory-card-copy strong {
+  font-size: 1rem;
+  font-weight: 720;
+  line-height: 1.25;
+}
+
+.repair-directory-card-copy > span,
+.repair-directory-message {
+  color: var(--muted-foreground);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
+.repair-directory-arrow {
+  color: var(--primary);
+}
+
+.repair-directory-message {
+  margin-block: 1.25rem 0;
+}
+
+@media (min-width: 40rem) {
+  .repair-directory-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 64rem) {
+  .repair-directory-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 .service-detail-visual {
   position: relative;
   width: min(100%, 30rem);

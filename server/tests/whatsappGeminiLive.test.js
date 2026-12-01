@@ -131,8 +131,7 @@ test("official Gemini plugin sets up all Pulse tools and streams audio in both d
     assert.deepEqual(order.properties.method.enum, ["online", "cod"]);
     assert.ok(order.properties.items.items.required.includes("quantity"));
     const repair = declarations.find((tool) => tool.name === "review_repair").parameters;
-    assert.deepEqual(repair.properties.customerEmail, { type: "string" });
-    assert.ok(!repair.required?.includes("customerEmail"));
+    assert.equal(repair.properties.customerEmail, undefined);
     assert.ok(declarations.some((tool) => tool.name === "end_call"));
     assert.equal(declarations.find((tool) => tool.name === "submit_order").parameters, undefined);
     connectArgs.callbacks.onmessage({ serverContent: { modelTurn: { parts: [

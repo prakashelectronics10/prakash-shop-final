@@ -2,15 +2,12 @@ const mongoose = require("mongoose");
 const Booking = require("../models/Booking");
 const { downloadInboundMedia } = require("./whatsappMediaService");
 const { uploadBuffer } = require("./cloudinaryService");
-const { validateEmailDeliverability } = require("../utils/validateEmail");
-const { enqueueBookingNotification } = require("./bookingNotificationService");
 const { logger } = require("../utils/logger");
 
-const fieldLimits = { fullName: 120, customerEmail: 254, phoneNumber: 20, repairType: 200,
+const fieldLimits = { fullName: 120, phoneNumber: 20, repairType: 200,
   address: 500, pincode: 6, landmark: 200, message: 1000 };
 const requiredFields = {
   fullName: "naam",
-  customerEmail: "email address",
   phoneNumber: "10-digit contact number",
   repairType: "kis item ki repair chahiye",
   address: "service address",
@@ -29,14 +26,14 @@ function review(draft) {
     "*Repair booking review*",
     ["*Repair details*", "Item: " + data.repairType, data.message && "Problem: " + data.message,
       draft.images.length && "Photos: " + draft.images.length].filter(Boolean).join("\n"),
-    ["*Contact and service address*", "Name: " + data.fullName, "Email: " + data.customerEmail,
+    ["*Contact and service address*", "Name: " + data.fullName,
       "Contact: " + data.phoneNumber, "WhatsApp: " + data.whatsappNumber,
       "Address: " + data.address, "PIN: " + data.pincode, data.landmark && "Landmark: " + data.landmark].filter(Boolean).join("\n"),
     "Sab sahi hai toh CONFIRM BOOKING bhejein. Koi correction ho toh yahin bata dein.",
   ].join("\n\n");
 }
 
-async function mergeDetails(data, patch) {
+function mergeDetails(data, patch) {
   const next = { ...data };
   const invalid = new Set();
   for (const [field, limit] of Object.entries(fieldLimits)) {
@@ -62,14 +59,6 @@ async function mergeDetails(data, patch) {
     if (field === "pincode" && !/^\d{6}$/.test(value)) {
       invalid.add(field);
       continue;
-    }
-    if (field === "customerEmail") {
-      const email = await validateEmailDeliverability(value);
-      if (!email.valid) {
-        invalid.add(field);
-        continue;
-      }
-      value = email.email || value;
     }
     next[field] = value;
   }
@@ -118,7 +107,8 @@ async function handleRepairBooking({ account, conversation, customerMessage, med
 
   // Existing step-based drafts retain their collected fields and images.
   const { step, ...current } = draft;
-  draft = current;
+  const { customerEmail: _legacyEmail, ...data } = current.data;
+  draft = { ...current, data };
   let photoResult = "";
   if (media?.type === "image") {
     if (draft.images.length >= 8) {
@@ -139,7 +129,7 @@ async function handleRepairBooking({ account, conversation, customerMessage, med
   if (input && !confirm && !restart) {
     try {
       const patch = await extractDetails({ message: input, draft, recoverHistory: draft.recoverHistory });
-      ({ data: draft.data, invalid } = await mergeDetails(draft.data, patch));
+      ({ data: draft.data, invalid } = mergeDetails(draft.data, patch));
       delete draft.recoverHistory;
     } catch (error) {
       logger.warn("whatsapp.repair_details_unavailable", { code: error.code });
@@ -166,12 +156,14 @@ async function handleRepairBooking({ account, conversation, customerMessage, med
 }
 
 async function createRepairBooking({ id, data, images = [], source = "whatsapp", voicePhoneNumberId }) {
+  const { customerEmail: _legacyEmail, ...details } = data;
   try {
-    const booking = await Booking.create({ _id: id, ...data, images,
+    const booking = await Booking.create({ _id: id, ...details, images,
       imageUrl: images[0]?.url, imagePublicId: images[0]?.publicId, bookingSource: source,
-      ...(source === "whatsapp-voice" && { voiceNotificationNextAttemptAt: new Date(),
-        voiceWhatsAppPhoneNumberId: voicePhoneNumberId, emailNotification: { status: "queued" } }) });
-    if (source !== "whatsapp-voice") enqueueBookingNotification(booking);
+      emailNotification: { status: "queued" },
+      ...(source === "whatsapp-voice"
+        ? { voiceNotificationNextAttemptAt: new Date(), voiceWhatsAppPhoneNumberId: voicePhoneNumberId }
+        : { adminNotificationNextAttemptAt: new Date() }) });
     return booking;
   } catch (error) {
     if (error.code !== 11000) throw error;

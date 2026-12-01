@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, BadgePercent, Check, Copy, CreditCard, LockKeyhole, MapPin, PackageCheck, ShieldCheck } from "lucide-react";
+import { ArrowLeft, BadgePercent, Check, Copy, CreditCard, MapPin, PackageCheck, ShieldCheck } from "lucide-react";
 import toast from "react-hot-toast";
 import { apiRequest, apiUrl } from "../../api/client";
 import { useCart } from "../../context/CartContext";
@@ -76,7 +76,6 @@ function OrderSuccess({ order }) {
 export function CheckoutPage() {
   const { items, totals, clearCart } = useCart();
   const [form, setForm] = useState({ name: "", phone: "", whatsappNumber: "", address: "", pincode: "", landmark: "", message: "" });
-  const [whatsappOrderGreetingOptIn, setWhatsAppOrderGreetingOptIn] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
   const [busy, setBusy] = useState(false);
   const [confirmedOrder, setConfirmedOrder] = useState(null);
@@ -86,6 +85,7 @@ export function CheckoutPage() {
   const booted = useRef(false);
   const checking = useRef(false);
   const finished = useRef(false);
+  const checkoutInterrupted = useRef(false);
   const captureReported = useRef(Boolean(recovery?.awaitingConfirmation));
   const fieldRefs = {
     name: useRef(null),
@@ -133,22 +133,24 @@ export function CheckoutPage() {
   }, [clearCart]);
 
   const checkPayment = useCallback(async (payment, resume = false, reportIncomplete = false) => {
+    if (reportIncomplete) checkoutInterrupted.current = true;
     if (checking.current || finished.current) return null;
     checking.current = true;
     setPaymentState("checking");
     try {
-      const status = await getPaymentStatus(payment, resume, reportIncomplete);
+      const status = await getPaymentStatus(payment, resume, checkoutInterrupted.current && !captureReported.current);
       if (finished.current) return null;
       if (status.order) completePayment(status.order, payment);
       else if (status.expired) setPaymentState("expired");
       else if (status.processing || captureReported.current) setPaymentState("processing");
+      else if (status.recoveryPending) setPaymentState("awaiting-link");
       else setPaymentState("unpaid");
       if (payment.paymentLinkId && status.amount && payment.amount !== status.amount) {
         setRecovery(savePaymentRecovery({ ...payment, amount: status.amount }, {
           clearCart: payment.clearCart, awaitingConfirmation: payment.awaitingConfirmation,
         }));
       }
-      return !status.order && !status.expired && !status.processing && !captureReported.current ? status : null;
+      return !status.order && !status.expired && !status.processing && !status.recoveryPending && !captureReported.current ? status : null;
     } catch (error) {
       if (finished.current) return null;
       if (resume) toast.error(error.message || "Unable to resume payment");
@@ -160,7 +162,7 @@ export function CheckoutPage() {
   }, [completePayment]);
 
   useEffect(() => {
-    if (!recovery || confirmedOrder || !["processing", "unavailable"].includes(paymentState)) return undefined;
+    if (!recovery || confirmedOrder || !["processing", "unavailable", "awaiting-link"].includes(paymentState)) return undefined;
     const timer = window.setTimeout(() => { void checkPayment(recovery); }, 8000);
     return () => window.clearTimeout(timer);
   }, [recovery, confirmedOrder, paymentState, checkPayment]);
@@ -209,7 +211,7 @@ export function CheckoutPage() {
   };
 
   const launchPayment = useCallback(async (payment, clearCartOnSuccess) => {
-    if (!payment.paymentLinkId) await loadRazorpayCheckout();
+    checkoutInterrupted.current = false;
     const saved = savePaymentRecovery(payment, { clearCart: clearCartOnSuccess });
     window.history.replaceState(window.history.state, "", PAYMENT_RECOVERY_URL);
     setRecovery(saved);
@@ -220,14 +222,15 @@ export function CheckoutPage() {
     }
     let callbackReceived = false;
     try {
+      await loadRazorpayCheckout();
       openRazorpayCheckout(payment, {
         onDismiss: () => {
           setBusy(false);
-          if (!callbackReceived) void checkPayment(saved);
+          if (!callbackReceived) void checkPayment(saved, false, true);
         },
         onFailed: () => {
           if (!callbackReceived) void reportFailedPayment(saved).catch(() => {});
-          toast.error("The payment attempt was declined. You can retry from the payment window.");
+          toast.error("Payment was declined. We’re checking your order status.");
         },
         onCaptured: async (response) => {
           callbackReceived = true;
@@ -244,7 +247,7 @@ export function CheckoutPage() {
         },
       });
     } catch (error) {
-      setPaymentState("unpaid");
+      void checkPayment(saved, false, true);
       throw error;
     }
   }, [checkPayment, completePayment]);
@@ -258,14 +261,14 @@ export function CheckoutPage() {
       window.history.replaceState(window.history.state, "", PAYMENT_RECOVERY_URL);
     }
     if (!payment.startPayment) {
-      void checkPayment(payment, false, Boolean(payment.paymentLinkId && !payment.awaitingConfirmation));
+      void checkPayment(payment, false, !payment.awaitingConfirmation);
       return;
     }
     const saved = savePaymentRecovery(payment);
     setRecovery(saved);
     setBusy(true);
     void checkPayment(saved, true).then((status) => {
-      if (status) return launchPayment({ ...saved, paymentUrl: status.paymentUrl }, false);
+      if (status) return launchPayment({ ...saved, paymentLinkId: status.paymentLinkId || saved.paymentLinkId, paymentUrl: status.paymentUrl }, false);
       setBusy(false);
       return undefined;
     }).catch((error) => {
@@ -282,7 +285,7 @@ export function CheckoutPage() {
       const created = await apiRequest("/orders/payment", {
         method: "POST",
         cache: "no-store",
-        body: JSON.stringify({ customer: form, ...payload, whatsappOrderGreetingOptIn }),
+        body: JSON.stringify({ customer: form, ...payload }),
       });
       setPaymentQuote(created.data);
       await launchPayment(created.data, true);
@@ -297,7 +300,7 @@ export function CheckoutPage() {
     setBusy(true);
     try {
       const status = await checkPayment(recovery, true);
-      if (status) await launchPayment({ ...recovery, paymentUrl: status.paymentUrl }, recovery.clearCart);
+      if (status) await launchPayment({ ...recovery, paymentLinkId: status.paymentLinkId || recovery.paymentLinkId, paymentUrl: status.paymentUrl }, recovery.clearCart);
       else setBusy(false);
     } catch (error) {
       setBusy(false);
@@ -321,12 +324,13 @@ export function CheckoutPage() {
             <p className="order-kicker">Order {recovery.orderId}</p>
             <h1>{{
               checking: "Checking payment", opening: "Secure payment", processing: "Payment confirmation pending",
-              unpaid: "Continue your payment", unavailable: "Payment status unavailable", refunded: "Payment refunded", expired: "Payment link expired",
+              "awaiting-link": "Awaiting payment", unpaid: "Continue your payment", unavailable: "Payment status unavailable", refunded: "Payment refunded", expired: "Payment link expired",
             }[paymentState]}</h1>
             <p>{{
               checking: "We’re checking the payment status with Razorpay.",
               opening: "Complete your payment securely with Razorpay.",
               processing: "Razorpay is confirming your payment. You can refresh this page without losing your order.",
+              "awaiting-link": "Your order is saved. We’ll send a payment link to the WhatsApp number you entered.",
               unpaid: "You can pay for this same order without creating another one.",
               unavailable: "We couldn’t check your payment right now. If you were charged, check the status again before paying.",
               refunded: "This order has been refunded. View your order for details.",
@@ -356,10 +360,9 @@ export function CheckoutPage() {
         <header className="checkout-heading">
           <div className="checkout-heading-pills">
             <a href="/cart"><ArrowLeft size={18} /> Back to cart</a>
-            <p className="order-kicker"><LockKeyhole size={15} /> Secure checkout</p>
           </div>
-          <h1>Delivery & payment</h1>
-          <p>Complete your delivery details, then pay securely with Razorpay.</p>
+          <h1>Delivery and payment</h1>
+          <p>Enter your delivery details and pay with Razorpay.</p>
         </header>
 
         <form className="checkout-layout" onSubmit={beginPayment} noValidate>
@@ -393,11 +396,7 @@ export function CheckoutPage() {
                   aria-invalid={Boolean(fieldErrors.whatsappNumber)}
                 />
                 {fieldErrors.whatsappNumber && <small>{fieldErrors.whatsappNumber}</small>}
-              </label>
-              <label className="checkout-whatsapp-opt-in checkout-field-wide">
-                <input type="checkbox" checked={whatsappOrderGreetingOptIn}
-                  onChange={(event) => setWhatsAppOrderGreetingOptIn(event.target.checked)} />
-                <span>I agree to receive a welcome message, a payment reminder if needed, and order updates from Prakash Electronics on WhatsApp.</span>
+                <span className="checkout-field-hint">We’ll use this number for order updates and any payment link you need.</span>
               </label>
               <label className="checkout-field checkout-field-wide">
                 <span>Complete address *</span>

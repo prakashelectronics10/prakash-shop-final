@@ -25,7 +25,7 @@ const {
 const router = express.Router();
 const customerOrderLimiter = rateLimit({ windowMs: 60 * 1000, limit: 30, standardHeaders: "draft-7", legacyHeaders: false });
 
-router.post("/payment", createPaymentOrder);
+router.post("/payment", customerOrderLimiter, createPaymentOrder);
 router.post("/quote", getOrderQuote);
 router.post("/payment/verify", customerOrderLimiter, verifyPayment);
 router.post("/payment/failed", customerOrderLimiter, markPaymentFailed);

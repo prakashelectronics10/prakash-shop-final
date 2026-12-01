@@ -189,7 +189,7 @@ export function Hero() {
       <div className="pointer-events-none absolute bottom-0 right-0 hidden h-[400px] w-[400px] rounded-full bg-accent/20 blur-3xl md:block" />
 
       <div className="relative mx-auto grid max-w-7xl gap-12 px-4 lg:grid-cols-2 lg:gap-8 lg:items-center">
-        <div className="animate-fade-up">
+        <div>
           <div className="inline-flex items-center gap-2 rounded-full glass px-4 py-1.5 text-xs font-medium text-muted-foreground">
             <Sparkles className="h-3.5 w-3.5 text-accent" />
             Book Karo, Repair Karo !

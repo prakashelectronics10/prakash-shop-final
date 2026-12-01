@@ -109,6 +109,7 @@ async function sendPaymentRequest({ account, conversation, orderId }) {
   const order = await Order.findOne({ orderId, whatsappAccount: account._id, whatsappConversation: conversation._id });
   if (!order || order.orderStatus !== "awaiting_payment" || !["pending", "failed"].includes(order.paymentStatus)) return { skipped: true };
   if (order.paymentRequestMessageId) return { sent: true, reused: true };
+  if (order.paymentRequestFormat === "order_details") return { skipped: true };
   const recipient = { phoneNumberId: account.phoneNumberId, accessToken: account.accessToken, to: conversation.customerWaId };
   const isVoiceOrder = Boolean(order.whatsappVoiceCall);
   let send;

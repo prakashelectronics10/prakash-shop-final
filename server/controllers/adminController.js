@@ -27,7 +27,6 @@ const { clearSitePayloadCache } = require("../services/siteService");
 const { collectPublicIdsFromSources, deleteImagesStrict } = require("../services/cloudinaryService");
 const {
   sendBookingAdminNotification,
-  sendRepairCompletedNotification,
 } = require("../services/bookingNotificationService");
 
 const allowedContentKeys = new Set([
@@ -801,19 +800,21 @@ const upsertContent = asyncHandler(async (req, res) => {
   res.json({ success: true, data: doc });
 });
 
+const bookingResponseProjection = "-customerEmail -customerConfirmation -repairNotification";
+
 const listBookings = asyncHandler(async (_req, res) => {
-  const items = await Booking.find({}).sort({ requestedAt: -1, createdAt: -1 }).lean();
+  const items = await Booking.find({}, bookingResponseProjection).sort({ requestedAt: -1, createdAt: -1 }).lean();
   res.json({ success: true, data: items });
 });
 
 const getBooking = asyncHandler(async (req, res) => {
-  const booking = await Booking.findById(req.params.id).lean();
+  const booking = await Booking.findById(req.params.id, bookingResponseProjection).lean();
   if (!booking) throw new AppError("Booking not found", 404);
   res.json({ success: true, data: booking });
 });
 
 const retryBookingEmail = asyncHandler(async (req, res) => {
-  const booking = await Booking.findById(req.params.id);
+  const booking = await Booking.findById(req.params.id, bookingResponseProjection);
   if (!booking) throw new AppError("Booking not found", 404);
   await sendBookingAdminNotification(booking);
   res.json({ success: true, data: booking });
@@ -823,15 +824,9 @@ const markBookingRepaired = asyncHandler(async (req, res) => {
   const booking = await Booking.findByIdAndUpdate(
     req.params.id,
     { status: "repaired" },
-    { new: true, runValidators: true },
+    { new: true, runValidators: true, projection: bookingResponseProjection },
   );
   if (!booking) throw new AppError("Booking not found", 404);
-  await sendRepairCompletedNotification(booking).catch((error) => {
-    console.error("Repair completion notification failed:", {
-      bookingId: String(booking._id),
-      error: error.message,
-    });
-  });
   res.json({ success: true, data: booking });
 });
 
