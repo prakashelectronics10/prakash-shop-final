@@ -1,6 +1,12 @@
 const { formatINR } = require("../utils/productPricing");
 const { cloudinaryOgImage } = require("./productMetadataService");
 const { normalizePublicContact } = require("../utils/contactDefaults");
+const LEGACY_SERVICE_SLUGS = new Map([
+  ["ac-repairing", "ac repair"],
+  ["lcd-led-tv-repair", "lcd-led-tv-repair-service-chitarpur"],
+  ["ceiling-fan-repair", "fan-repair-service-chitarpur"],
+  ["cooler-repair", "cooler repair"],
+]);
 
 function escapeHtml(value) {
   return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;")
@@ -15,14 +21,38 @@ function publishedServices(site) {
   return (site?.products || []).filter((item) => item?.slug && item.title && item.isActive !== false);
 }
 
+function serviceRedirectPath(services, slug) {
+  const matching = services.filter((service) => service.previousSlugs?.includes(slug));
+  if (matching.length > 1) return "";
+  const replacement = matching[0] || services.find((service) => service.slug === LEGACY_SERVICE_SLUGS.get(slug));
+  return replacement ? servicePath(replacement.slug) : slug === "quick-repair-booking" ? "/booking" : "";
+}
+
 function imageUrl(value, origin) {
   if (!value) return "";
   try {
     const url = new URL(value, origin);
-    return /^https?:$/.test(url.protocol) && !url.username && !url.password ? url.href : "";
+    if (!/^https?:$/.test(url.protocol) || url.username || url.password) return "";
+    url.protocol = "https:";
+    url.hash = "";
+    return url.href;
   } catch {
     return "";
   }
+}
+
+function serviceImages(service, origin) {
+  const images = [
+    { url: service.imageUrl, alt: service.title },
+    ...(service.gallery || []),
+  ];
+  const seen = new Set();
+  return images.flatMap((image) => {
+    const url = imageUrl(image?.url, origin);
+    if (!url || seen.has(url)) return [];
+    seen.add(url);
+    return [{ url, alt: String(image.alt || service.title).trim() || service.title }];
+  });
 }
 
 function serviceMetadata(service, origin) {
@@ -32,21 +62,23 @@ function serviceMetadata(service, origin) {
     .map((value) => String(value || "").trim()).find(Boolean)
     || `Explore ${name} and book service with Prakash Electronics in Chitarpur.`;
   const description = overview.replace(/\s+/g, " ");
-  const image = imageUrl(service.imageUrl || service.iconImageUrl, origin);
+  const images = serviceImages(service, origin);
+  const image = images[0];
   return {
     name,
     title: `${name}${/\bchitarpur\b/i.test(name) ? "" : " in Chitarpur"} | Prakash Electronics`,
     description: description.length > 160 ? `${description.slice(0, 159).replace(/\s+\S*$/, "").trim() || description.slice(0, 159)}…` : description,
     overview,
-    ogImage: image ? cloudinaryOgImage(image) : "/og-image.jpg",
-    ogImageAlt: name,
-    image,
+    ogImage: image ? cloudinaryOgImage(image.url) : "/og-image.jpg",
+    ogImageAlt: image?.alt || name,
+    images,
     canonicalPath: servicePath(service.slug),
   };
 }
 
-function withInitialContent(html, body) {
-  return html.replace('<div id="root"></div>', () => `<div id="root"><main class="storefront-initial-content" data-storefront-initial>${body}</main></div>`);
+function withInitialContent(html, body, visible = false) {
+  const visibility = visible ? " data-visible-initial" : "";
+  return html.replace('<div id="root"></div>', () => `<div id="root"><main class="storefront-initial-content" data-storefront-initial${visibility}>${body}</main></div>`);
 }
 
 function withStructuredData(html, attribute, data) {
@@ -78,8 +110,8 @@ function detailList(title, items) {
   return `<section><h2>${title}</h2><ul>${items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul></section>`;
 }
 
-function renderServiceDetails(html, service, meta, origin) {
-  const { canonicalPath, name, overview, image } = meta;
+function renderServiceDetails(html, service, meta, origin, services) {
+  const { canonicalPath, name, overview, images } = meta;
   const url = `${origin}${canonicalPath}`;
   const type = service.category?.name || service.categoryName;
   const withSchema = withStructuredData(html, "data-service-seo", {
@@ -90,25 +122,38 @@ function renderServiceDetails(html, service, meta, origin) {
         name,
         url,
         description: overview,
-        ...(image ? { image } : {}),
+        ...(images.length ? { image: images.map(({ url, alt }) => ({
+          "@type": "ImageObject", contentUrl: url, name: alt,
+        })) } : {}),
         ...(type ? { serviceType: type } : {}),
         areaServed: { "@type": "Place", name: "Chitarpur, Jharkhand" },
         provider: { "@id": `${origin}/#store` },
       },
-      breadcrumbData(origin, name, url),
+      breadcrumbData(origin, name, url, { name: "Repair services", path: "/learn-more" }),
     ],
   });
   const detail = service.detail || {};
-  return withInitialContent(withInitialServices(withSchema, [service]), `
+  const related = services.filter((item) => item.slug !== service.slug);
+  const initial = [service, ...related.map(({ slug, title, shortDescription }) => ({ slug, title, shortDescription }))];
+  return withInitialContent(withInitialServices(withSchema, initial), `
     <a href="/learn-more">Back to services</a>
     <h1>${escapeHtml(name)}</h1>
     <p>${escapeHtml(overview)}</p>
-    ${imageBlock(image, name)}
+    ${images.map(({ url: src, alt }) => imageBlock(src, alt)).join("")}
     <p><a href="/booking?service=${encodeURIComponent(service.slug)}">Book this service</a></p>
     ${detailList("Best For", detail.idealFor)}
     ${detailList("Repair Process", detail.steps)}
     ${detailList("What You Get", detail.features)}
-  `);
+    ${serviceLinks(related, "More repair services")}
+  `, true);
+}
+
+function serviceLinks(services, heading) {
+  if (!services.length) return "";
+  return `<section>${heading ? `<h2>${heading}</h2>` : ""}
+    <ul>${services.map(({ title, slug, shortDescription, description }) => `<li><a href="${servicePath(slug)}">${escapeHtml(title)}</a>${
+      shortDescription || description ? `<p>${escapeHtml(shortDescription || description)}</p>` : ""
+    }</li>`).join("")}</ul></section>`;
 }
 
 function productCatalog(product) {
@@ -133,25 +178,27 @@ function renderProductDetails(html, product, origin) {
 }
 
 function renderServiceDirectory(html, services, origin, { home = false, promotions = [], featuredProducts = [] } = {}) {
-  const links = services.map(({ title, slug }) => `<li><a href="${servicePath(slug)}">${escapeHtml(title)}</a></li>`).join("");
-  const withSchema = home && links ? withStructuredData(html, "data-services-directory", {
-    "@context": "https://schema.org",
+  const itemList = {
     "@type": "ItemList",
-    name: "Services at Prakash Electronics",
+    name: "Repair services at Prakash Electronics",
     itemListElement: services.map(({ title, slug }, index) => ({
-      "@type": "ListItem",
-      position: index + 1,
-      name: title,
-      url: `${origin}${servicePath(slug)}`,
+      "@type": "ListItem", position: index + 1, name: title, url: `${origin}${servicePath(slug)}`,
     })),
-  }) : html;
+  };
+  const withSchema = withStructuredData(html, "data-services-directory", {
+    "@context": "https://schema.org",
+    ...(home ? itemList : { "@graph": [
+      { "@type": "CollectionPage", name: "Electronics repair services in Chitarpur", url: `${origin}/learn-more`, mainEntity: itemList },
+      breadcrumbData(origin, "Repair services", `${origin}/learn-more`),
+    ] }),
+  });
   return withInitialContent(home ? withSchema : withInitialServices(withSchema, services), `
     <h1>${home ? "Prakash Electronics and Electricals" : "Browse repair services"}</h1>
-    ${home ? "<p>Repair services, wiring accessories and electronics products in Chitarpur.</p><h2>Our Services</h2>" : "<p>Choose an appliance to see what we repair and how to book.</p>"}
-    <ul${home ? ' id="services"' : ""}>${links}</ul>
+    ${home ? '<p>Repair services, wiring accessories and electronics products in Chitarpur.</p><p><a href="/learn-more">Browse all repair services</a></p>' : '<p>See which appliances Prakash Electronics repairs in Chitarpur, what the diagnosis covers, and how to book a repair.</p><p><a href="/booking">Book a repair</a> · <a href="/contact">Contact the repair shop</a></p>'}
+    ${home ? `<div id="services">${serviceLinks(services, "Our Services")}</div>` : serviceLinks(services)}
     <p><a href="/products">Shop products</a> · <a href="/wiring-parts">Wiring accessories</a></p>
     ${home ? renderPromotionLinks(promotions, featuredProducts) : ""}
-  `);
+  `, !home);
 }
 
 function renderPromotionLinks(promotions, featuredProducts) {
@@ -265,5 +312,7 @@ module.exports = {
   renderServiceDirectory,
   renderUnavailable,
   serviceMetadata,
+  serviceImages,
   servicePath,
+  serviceRedirectPath,
 };

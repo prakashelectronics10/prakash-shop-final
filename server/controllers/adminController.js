@@ -569,14 +569,16 @@ const updateProduct = asyncHandler(async (req, res) => {
   if (!existing) throw new AppError("Product not found", 404);
   const payload = {
     ...req.body,
-    slug: req.body.slug || slugify(req.body.title),
+    slug: req.body.slug || existing.slug || slugify(req.body.title),
     category: req.body.category || null,
     detail: {
       ...req.body.detail,
       whatsappDraft: req.body.detail?.whatsappDraft ?? existing.detail?.whatsappDraft,
     },
   };
-  const product = await withContentImageCleanup(Product, existing, payload, () => Product.findByIdAndUpdate(req.params.id, payload, {
+  const update = { $set: payload };
+  if (existing.slug && existing.slug !== payload.slug.toLowerCase()) update.$addToSet = { previousSlugs: existing.slug };
+  const product = await withContentImageCleanup(Product, existing, payload, () => Product.findByIdAndUpdate(req.params.id, update, {
     new: true,
     runValidators: true,
   }));

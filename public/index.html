@@ -9,6 +9,7 @@
     /* Keep the server fallback from flashing before React mounts. */
     body { margin: 0; }
     #root > [data-storefront-initial] { display: none; }
+    #root > [data-visible-initial] { display: block; }
     body:has(#root:empty, #root > [data-storefront-initial]) {
       min-height: 100vh;
       background: #f7faff;
@@ -18,7 +19,7 @@
     .storefront-initial-content h2 { margin-top: 1rem; font-size: 1.25rem; font-weight: 700; }
     .storefront-initial-content p, .storefront-initial-content ul { margin-block: 0.75rem; }
     .storefront-initial-content ul { padding-inline-start: 1.25rem; list-style: disc; }
-    .storefront-initial-content img { width: min(100%, 24rem); border-radius: 1rem; }
+    .storefront-initial-content img { width: min(100%, 24rem); height: auto; border-radius: 1rem; }
     .storefront-initial-content a { color: #1d4ed8; text-decoration: underline; }
   </style>
   <noscript>
@@ -143,7 +144,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
           "Prakash Electronics Jharkhand"
         ],
         "keywords": "electronics shop, home appliances repairing, cooler repairing, AC repairing, wiring accessories, RGB lights, electrical accessories, TV repair, fan repair, electronics repair Chitarpur",
-        "sameAs": []
+        "sameAs": ["https://www.instagram.com/prakash_electronics1/"]
       }
     </script>
 </head>

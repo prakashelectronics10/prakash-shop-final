@@ -40,7 +40,7 @@ export function LearnMore() {
   const { products, loading, error, data, contact } = useSiteData();
   const [initialServices] = useState(readInitialServices);
   const catalogueUnavailable = Boolean(error || data?.serviceCatalogueUnavailable);
-  const source = initialServices.length && (loading || catalogueUnavailable) ? initialServices : products;
+  const source = initialServices.length && (!data || loading || catalogueUnavailable) ? initialServices : products;
   const services = source.filter((item) => item.slug && item.title && item.isActive !== false);
   const product = service ? services.find((item) => item.slug === service) : null;
   const directoryLoading = loading && !services.length;
@@ -50,7 +50,7 @@ export function LearnMore() {
     <div className="App repair-services-page">
       <Navbar />
       <main className="repair-services-main">
-        {product ? <ServiceDetails product={product} /> : (
+        {product ? <ServiceDetails product={product} related={services.filter((item) => item.slug !== product.slug)} /> : (
           <ServiceDirectory
             services={services}
             loading={directoryLoading}
@@ -75,7 +75,7 @@ function ServiceDirectory({ services, loading, missing, catalogueUnavailable, wh
       <header className="repair-directory-heading">
         <div>
           <h1 className="font-display">{missing ? "Service unavailable" : <>Browse <span className="text-gradient">repair services</span></>}</h1>
-          <p>{missing ? missingMessage : "Choose an appliance to see what we repair and how to book."}</p>
+          <p>{missing ? missingMessage : "See which appliances Prakash Electronics repairs in Chitarpur, what the diagnosis covers, and how to book a repair."}</p>
         </div>
         <div className="repair-directory-actions">
           <a className="repair-directory-book" href={getServiceBookingHref()}>
@@ -125,8 +125,12 @@ function ServiceDirectoryCard({ service }) {
   );
 }
 
-function ServiceDetails({ product }) {
-  const { title, imageUrl } = product;
+function ServiceDetails({ product, related }) {
+  const { title } = product;
+  const gallery = [...new Map((product.gallery || []).filter((image) => image?.url).map((image) => [image.url, image])).values()];
+  const cover = product.imageUrl ? { url: product.imageUrl, alt: title } : gallery[0];
+  const imageUrl = cover?.url;
+  const photos = gallery.filter(({ url }) => url !== imageUrl);
   const detail = product.detail || {};
   const whatsappHref = getWhatsappHref({ whatsappNumber: REPAIR_WHATSAPP_NUMBER }, getServiceWhatsAppDraft(product));
   // An uncropped seed photo may need more pixels across to fill a portrait frame.
@@ -177,7 +181,7 @@ function ServiceDetails({ product }) {
               {imageUrl && (
                 <OptimizedImage
                   src={imageUrl}
-                  alt={title}
+                  alt={cover.alt || title}
                   width={480}
                   height={640}
                   maxWidth={1440}
@@ -217,6 +221,27 @@ function ServiceDetails({ product }) {
             ))}
           </Panel>
         </section>
+        {photos.length > 0 && (
+          <section className="mt-12" aria-labelledby="repair-gallery-heading">
+            <h2 className="mb-4 font-display text-2xl font-bold" id="repair-gallery-heading">{title} photos</h2>
+            <ul className="grid grid-cols-2 gap-4 md:grid-cols-3">
+              {photos.map(({ url, alt }) => (
+                <li key={url}>
+                  <OptimizedImage src={url} alt={alt || title} width={480} height={360} maxWidth={960}
+                    aspectRatio="4:3" sizes="(min-width: 768px) 33vw, 50vw" className="aspect-[4/3] w-full rounded-2xl object-cover" />
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        {related.length > 0 && (
+          <nav className="mt-12" aria-labelledby="related-repairs-heading">
+            <h2 className="mb-4 font-display text-2xl font-bold" id="related-repairs-heading">More repair services</h2>
+            <ul className="grid gap-3 md:grid-cols-2">
+              {related.map((service) => <ServiceDirectoryCard key={service.slug} service={service} />)}
+            </ul>
+          </nav>
+        )}
       </div>
     </div>
   );

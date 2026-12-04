@@ -23,6 +23,7 @@ let htmlShellMetaExpiresAt = 0;
 const productListProjection = [
   "title",
   "slug",
+  "previousSlugs",
   "shortDescription",
   "description",
   "price",
@@ -34,6 +35,8 @@ const productListProjection = [
   "badge",
   "highlights",
   "imageUrl",
+  "gallery.url",
+  "gallery.alt",
   "detail",
   "ctaLabel",
   "isActive",

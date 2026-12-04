@@ -15,6 +15,8 @@ const service = {
   categoryName: "Repair services",
   detail: { overview: "Diagnose weak cooling and water leaks.", idealFor: ["Split AC & window AC"] },
   imageUrl: "/seed-assets/gallery-1.jpg",
+  gallery: [{ url: "/seed-assets/gallery-3.jpg", alt: "Split AC inspection" }],
+  previousSlugs: ["previous-ac-service"],
   isActive: true,
 };
 const product = {
@@ -141,10 +143,24 @@ test("published services and products advertise the same canonical URLs that ope
   assert.equal(schema["@type"], "Service");
   assert.equal(schema.url, `${origin}${path}`);
   assert.equal(schema.provider["@id"], `${origin}/#store`);
+  assert.match(detailHtml, /data-visible-initial/);
+  assert.match(detailHtml, /alt="Split AC inspection"/);
+  assert.equal(schema.image[1].contentUrl, `${origin}/seed-assets/gallery-3.jpg`);
+  assert.ok(sitemap.includes(`<image:loc>${origin}/seed-assets/gallery-3.jpg</image:loc>`));
+  assert.equal(readSchema(detailHtml, "data-service-seo")["@graph"][1].itemListElement[1].item, `${origin}/learn-more`);
+  for (const [oldSlug, destination] of [
+    ["ac-repairing", path], ["previous-ac-service", path], ["quick-repair-booking", "/booking"],
+  ]) {
+    const redirected = await fetch(`${base}/learn-more?service=${oldSlug}&utm_source=search`, { redirect: "manual" });
+    assert.equal(redirected.status, 301);
+    assert.equal(redirected.headers.get("location"), `${destination}${destination.includes("?") ? "&" : "?"}utm_source=search`);
+    assert.ok(!sitemap.includes(`?service=${oldSlug}`));
+  }
 
   const home = await fetch(base).then((response) => response.text());
   const storeSchema = JSON.parse(home.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
   assert.equal(storeSchema["@type"], "ElectronicsStore");
+  assert.ok(storeSchema.sameAs.includes("https://www.instagram.com/prakash_electronics1/"));
   assert.equal(storeSchema["@id"], schema.provider["@id"]);
   assert.match(home, /href="\/learn-more\?service=ac%20repair">AC Repair/);
   assert.doesNotMatch(home, /href="\/learn-more\?service=hidden"/);
@@ -186,6 +202,16 @@ test("published services and products advertise the same canonical URLs that ope
   for (const path of ["/cart", "/api/health", "/sitemap.xml"]) {
     assert.equal((await fetch(`${base}${path}`, legacyHost)).status, 200, path);
   }
+  const proxiedAlias = await new Promise((resolve, reject) => {
+    http.get(`${base}/learn-more`, { headers: {
+      host: "www.prakashelectronics.in", "x-forwarded-host": "origin.example",
+    } }, (response) => {
+      response.resume();
+      resolve(response);
+    }).on("error", reject);
+  });
+  assert.equal(proxiedAlias.statusCode, 301);
+  assert.equal(proxiedAlias.headers.location, `${origin}/learn-more`);
 
   parts = [];
   const emptyWiringAmp = await fetch(`${base}/amp/wiring-parts`, { redirect: "manual" });
@@ -215,7 +241,7 @@ test("published services and products advertise the same canonical URLs that ope
   assert.equal(legacy.status, 301);
   assert.equal(legacy.headers.get("location"), "/product/wall-switch");
 
-  for (const removedPath of ["/learn-more?service=hidden", "/product/hidden", "/products/dead", expiredPath]) {
+  for (const removedPath of ["/learn-more?service=hidden", "/learn-more?service=home-appliances", "/learn-more?service=speaker-home-theater", "/product/hidden", "/products/dead", expiredPath]) {
     const removed = await fetch(`${base}${removedPath}`, { redirect: "manual" });
     assert.equal(removed.status, 404);
     assert.match(await removed.text(), /<meta name="robots" content="noindex, nofollow"/);
@@ -271,7 +297,8 @@ test("published services and products advertise the same canonical URLs that ope
 
   services = [];
   const emptyServicesSitemap = await fetch(`${base}/sitemap.xml`).then((response) => response.text());
-  assert.ok(!emptyServicesSitemap.includes(`${origin}/learn-more</loc>`));
+  assert.ok(emptyServicesSitemap.includes(`${origin}/learn-more</loc>`));
   const emptyDirectory = await fetch(`${base}/learn-more`).then((response) => response.text());
-  assert.match(emptyDirectory, /<meta name="robots" content="noindex, follow"/);
+  assert.doesNotMatch(emptyDirectory, /<meta name="robots" content="noindex/);
+  assert.match(emptyDirectory, /href="\/booking">Book a repair/);
 });

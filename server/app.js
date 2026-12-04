@@ -37,7 +37,7 @@ const { configureCloudinary } = require("./config/cloudinary");
 const { findProductForMetadata, absoluteUrl, productDetailPath } = require("./services/productMetadataService");
 const {
   breadcrumbData, productCatalog, promotionMetadata, publishedServices, renderProductDetails, renderProductDirectory, renderPromotion, renderPublicPage,
-  renderServiceDetails, renderServiceDirectory, renderUnavailable, serviceMetadata, servicePath,
+  renderServiceDetails, renderServiceDirectory, renderUnavailable, serviceImages, serviceMetadata, servicePath, serviceRedirectPath,
 } = require("./services/storefrontSeoService");
 const { STOREFRONT_ORIGIN, currentOffers, promotionSlides, publishedPromotions } = require("./services/promotionService");
 const { buildGoogleMerchantFeed } = require("./services/googleMerchantFeedService");
@@ -185,7 +185,8 @@ app.use("/api/science-ai", scienceAIRoutes);
 app.use("/api/whatsapp/admin", whatsappAdminRoutes);
 
 app.use((req, res, next) => {
-  if (!["GET", "HEAD"].includes(req.method) || !STOREFRONT_HOST_ALIASES.has(req.hostname?.toLowerCase())) return next();
+  const hosts = [req.hostname, req.get("host")?.split(":")[0]];
+  if (!["GET", "HEAD"].includes(req.method) || !hosts.some((host) => STOREFRONT_HOST_ALIASES.has(host?.toLowerCase()))) return next();
   const pathname = req.path.replace(/\/+$/, "") || "/";
   const route = getRouteShareMeta(pathname);
   const isLegacyPage = ["/science-ai", "/projects-parts", "/projects-parts/product-detail", "/wiring-parts/product-detail"].includes(pathname);
@@ -290,7 +291,7 @@ app.get("/google-merchant-feed.xml", async (req, res, next) => {
 });
 
 app.get("/robots.txt", (_req, res) => {
-  res.set("Cache-Control", "public, max-age=86400");
+  res.set("Cache-Control", "public, max-age=300, must-revalidate");
   res.type("text/plain").send([
     "User-agent: *",
     "Allow: /",
@@ -507,7 +508,7 @@ app.get("/sitemap.xml", async (req, res, next) => {
       { path: "/about", priority: "0.75", changefreq: "monthly" },
       { path: "/contact", priority: "0.75", changefreq: "monthly" },
       { path: "/gallery", priority: "0.7", changefreq: "weekly" },
-      ...(services.length ? [{ path: "/learn-more", priority: "0.8", changefreq: "weekly" }] : []),
+      { path: "/learn-more", priority: "0.8", changefreq: "weekly" },
       { path: "/privacy-policy", priority: "0.35", changefreq: "yearly" },
       { path: "/terms-and-conditions", priority: "0.35", changefreq: "yearly" },
       { path: "/shipping-policy", priority: "0.45", changefreq: "monthly" },
@@ -556,7 +557,7 @@ app.get("/sitemap.xml", async (req, res, next) => {
         lastmod: service.updatedAt ? new Date(service.updatedAt).toISOString().slice(0, 10) : "",
         changefreq: "monthly",
         priority: "0.8",
-        images: productSitemapImages(service, origin),
+        images: serviceImages(service, origin).map(({ url }) => ({ loc: url })),
       })),
       ...shopProducts.map((product) => {
         const updated = product.updatedAt ? new Date(product.updatedAt).toISOString().slice(0, 10) : "";
@@ -1208,10 +1209,19 @@ app.get("*", async (req, res, next) => {
     }
     const services = publishedServices(site);
     const service = needsServiceMetadata && serviceSlug ? services.find((item) => item.slug === serviceSlug) : null;
+    if (needsServiceMetadata && serviceSlug && !service && !site.serviceCatalogueUnavailable) {
+      const redirectPath = serviceRedirectPath(services, serviceSlug);
+      if (redirectPath) {
+        const params = new URL(req.originalUrl, origin).searchParams;
+        params.delete("service");
+        const extra = params.toString();
+        return res.redirect(301, redirectPath + (extra ? `${redirectPath.includes("?") ? "&" : "?"}${extra}` : ""));
+      }
+    }
     const serviceRouteMeta = service ? serviceMetadata(service, origin) : null;
     const serviceMissing = needsServiceMetadata && hasServiceQuery && !service;
-    const unavailable = productResult.unavailable || (serviceMissing && serviceSlug && site.serviceCatalogueUnavailable)
-      || (needsServiceMetadata && !hasServiceQuery && env.nodeEnv === "production" && site.serviceCatalogueUnavailable)
+    const unavailable = productResult.unavailable
+      || (needsServiceMetadata && site.serviceCatalogueUnavailable && (env.nodeEnv === "production" || serviceMissing))
       || (needsPromotion && !promotion && (promotionLookupFailed || site.serviceCatalogueUnavailable));
     const missing = !unavailable && (serviceMissing || (!staticRouteMeta && !productMeta && !promotion));
     const responseRouteMeta = unavailable || missing
@@ -1223,8 +1233,7 @@ app.get("*", async (req, res, next) => {
         robots: missing ? "noindex, nofollow" : undefined,
         }
       : serviceRouteMeta || (promotion ? promotionMetadata(promotion)
-        : needsServiceMetadata && !services.length ? { ...staticRouteMeta, robots: "noindex, follow" }
-          : catalogSource && !catalogProducts.length ? { ...staticRouteMeta, ampPath: "" } : staticRouteMeta);
+        : catalogSource && !catalogProducts.length ? { ...staticRouteMeta, ampPath: "" } : staticRouteMeta);
     res.set("Cache-Control", unavailable || missing ? "no-store" : "no-cache");
     if (unavailable) res.set("Retry-After", "60");
     const useGlobalOgImage = req.path === "/" && Boolean(site.webSettings?.ogImage?.url);
@@ -1259,7 +1268,7 @@ app.get("*", async (req, res, next) => {
     } else if (productMeta) {
       htmlWithSettings = renderProductDetails(injectProductMetadata(htmlWithSettings, productMeta), productMeta, origin);
     } else if (service) {
-      htmlWithSettings = renderServiceDetails(htmlWithSettings, service, serviceRouteMeta, origin);
+      htmlWithSettings = renderServiceDetails(htmlWithSettings, service, serviceRouteMeta, origin, services);
     } else if (promotion) {
       htmlWithSettings = renderPromotion(htmlWithSettings, promotion, origin);
     } else if (needsHomeImageMetadata || needsServiceMetadata) {

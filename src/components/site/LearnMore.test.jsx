@@ -84,11 +84,13 @@ test("keeps a published repair visible when the site API fails and uses the cata
     mockSiteData.error = "Failed to load site data";
     expect(render()).toContain("AC Repair");
     mockSiteData.error = "";
+    mockSiteData.data = { products: [] };
     expect(render()).toBe("Service unavailable");
   } finally {
     mockSiteData.products = mockServices;
     delete mockSiteData.loading;
     delete mockSiteData.error;
+    delete mockSiteData.data;
     act(() => root.unmount());
     initial.remove();
     window.history.replaceState(null, "", originalLocation);

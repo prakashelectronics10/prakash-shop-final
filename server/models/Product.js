@@ -5,6 +5,7 @@ const productSchema = new mongoose.Schema(
   {
     title: { type: String, required: true, trim: true },
     slug: { type: String, unique: true, lowercase: true, trim: true, index: true },
+    previousSlugs: [{ type: String, lowercase: true, trim: true }],
     shortDescription: { type: String, default: "" },
     description: { type: String, default: "" },
     price: { type: Number, default: null },
