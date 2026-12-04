@@ -33,6 +33,7 @@ import OrdersModule from "./OrdersModule";
 import ProductReviewsModule from "./ProductReviewsModule";
 import AdminToggle from "./AdminToggle";
 import AdminFormModal from "./AdminFormModal";
+import SpacesModule, { ChooseSpaceImage, SpacesProvider } from "./SpacesModule";
 import ProductVariantsManager from "./ProductVariantsManager";
 import { ProductAttributesEditor, productAttributePayload, productAttributeRows } from "./ProductAttributesEditor";
 import { GalleryPreview, GalleryRatioSelect } from "./GalleryPreview";
@@ -111,6 +112,7 @@ const sectionCards = [
   { key: "coupons", label: "Coupons & offers", note: "Public offers and private checkout coupons" },
   { key: "shopHighlights", label: "Shop Highlights", note: "Sticky linked image cards" },
   { key: "services", label: "Our Services", note: "Service/product cards" },
+  { key: "spaces", label: "Spaces", note: "Manage and reuse Cloudinary images" },
   { key: "gallery", label: "Gallery", note: "Website gallery photos" },
   { key: "testimonials", label: "Testimonials", note: "Customer reviews" },
   { key: "featuredRepairs", label: "Featured Repairs", note: "Highlighted repair cards" },
@@ -654,6 +656,7 @@ function App() {
   }
 
   return (
+    <SpacesProvider apiFetch={apiFetch} enabled={canAccessSection(admin, "spaces")}>
     <div className={`admin-shell ${theme} ${navOpen ? "nav-open" : "nav-closed"}`}>
       {navOpen ? (
         <button
@@ -848,8 +851,10 @@ function App() {
         {active === "webSettings" && (
           <WebSettingsManager settings={data.webSettings} runAction={runAction} busy={busy} />
         )}
+        {active === "spaces" && canAccessSection(admin, "spaces") && <SpacesModule />}
       </main>
     </div>
+    </SpacesProvider>
   );
 }
 
@@ -2472,7 +2477,7 @@ function GalleryManager({ content, runAction, busy }) {
       .map((image) => ({
         imageUrl: image.url,
         imagePublicId: image.publicId || "",
-        label: image.originalName ? image.originalName.replace(/\.[^.]+$/, "") : "Gallery image",
+        label: image.alt || image.name || (image.originalName ? image.originalName.replace(/\.[^.]+$/, "") : "Gallery image"),
         caption: "",
         aspectRatio: "1:1",
       }));
@@ -2560,9 +2565,9 @@ function ShopHighlightsManager({ content, runAction, busy }) {
         imageUrl: image.url,
         originalUrl: image.originalUrl || "",
         imagePublicId: image.publicId || "",
-        alt: image.originalName
+        alt: image.alt || image.name || (image.originalName
           ? image.originalName.replace(/\.[^.]+$/, "")
-          : `Shop highlight ${(form.items || []).length + index + 1}`,
+          : `Shop highlight ${(form.items || []).length + index + 1}`),
         linkUrl: "",
       }));
     if (!uploadedItems.length) return;
@@ -4750,6 +4755,14 @@ function WebSettingsManager({ settings, runAction, busy }) {
     publishSettingsUpdate(response.data);
   }, type === "og-image" ? "OG image removed" : "Favicon removed");
 
+  const applySpaceImage = async (type, image) => {
+    const response = await apiFetch(`/admin/web-settings/${type}/from-spaces`, {
+      method: "POST", body: JSON.stringify({ spaceImageId: image.id }), timeout: 45000,
+    });
+    await runAction(() => publishSettingsUpdate(response.data),
+      type === "og-image" ? "OG image processed and published" : "Favicon set processed and published");
+  };
+
   const ogImage = settings?.ogImage || {};
   const favicon = settings?.favicon || {};
   const appleTouchIcon = settings?.appleTouchIcon || {};
@@ -4773,6 +4786,7 @@ function WebSettingsManager({ settings, runAction, busy }) {
         current={ogImage}
         previewClassName="web-og-preview"
         onUpload={(file) => uploadAsset("og-image", file)}
+        onSelect={(image) => applySpaceImage("og-image", image)}
         onDelete={() => deleteAsset("og-image")}
         busy={busy}
       />
@@ -4786,6 +4800,7 @@ function WebSettingsManager({ settings, runAction, busy }) {
         secondary={appleTouchIcon}
         previewClassName="web-icon-preview"
         onUpload={(file) => uploadAsset("favicon", file)}
+        onSelect={(image) => applySpaceImage("favicon", image)}
         onDelete={() => deleteAsset("favicon")}
         busy={busy}
       />
@@ -4816,6 +4831,7 @@ function AssetUploadCard({
   secondary,
   previewClassName,
   onUpload,
+  onSelect,
   onDelete,
   busy,
 }) {
@@ -4893,6 +4909,12 @@ function AssetUploadCard({
           <small>{file ? "Preview ready. Save to process and publish." : "Drag an image here or click to browse"}</small>
         </label>
       </div>
+      <ChooseSpaceImage disabled={busy} onSelect={async (image) => {
+        await onSelect(image);
+        setFile(null);
+        setLocalPreview("");
+        setUploadError("");
+      }} />
       {uploadError && <span className="field-error">{uploadError}</span>}
 
       <div className="web-preview-grid">
@@ -5641,6 +5663,18 @@ function ImageField({ value, onChange, label = "Image URL", hint = "", multiple 
           />
         </label>
       </div>
+      <ChooseSpaceImage disabled={uploading || deleting} multiple={Boolean(multiple && onMultipleUpload)} onSelect={(selected) => {
+        const images = Array.isArray(selected) ? selected : [selected];
+        if (!images.length) return;
+        if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+        previewUrlRef.current = "";
+        setLocalPreview(images[0].url);
+        setPreviewHidden(false);
+        setUploadedPublicId("");
+        setUploadError("");
+        onChange(images[0].url);
+        onMultipleUpload?.(images);
+      }} />
       {uploading && (
         <div className="upload-progress" aria-label={`Upload progress ${uploadProgress}%`}>
           <span style={{ width: `${uploadProgress}%` }} />

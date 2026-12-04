@@ -31,6 +31,7 @@ const IMAGE_FIELDS = {
   ProjectPart: PRODUCT_FIELDS,
   ProjectPartSlider: COVER_FIELDS,
   ShopProduct: PRODUCT_FIELDS,
+  SpaceImage: ["publicId", "url"],
   SiteContent: [
     ...under("value.items", [...ASSET_FIELDS, ...ICON_FIELDS, "photoUrl", "coverImageUrl"]),
     ...under("value.reasons", [...ASSET_FIELDS, ...SOCIAL_FIELDS, "image", "image.url", "image.publicId", "photoUrl", "coverImageUrl"]),

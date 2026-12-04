@@ -34,8 +34,11 @@ const {
   deleteBooking,
 } = require("../controllers/adminController");
 const { deleteUploadedImage, upload, uploadImage, uploadImages } = require("../controllers/uploadController");
+const spaces = require("../controllers/spacesController");
 const {
   getWebSettings,
+  ogImageFromSpaces,
+  faviconFromSpaces,
   uploadOgImage,
   deleteOgImage,
   uploadFavicon,
@@ -166,9 +169,16 @@ router.get("/site-content/:key", requirePermission("gallery", "shopHighlights", 
 router.put("/site-content/:key", requirePermission("gallery", "shopHighlights", "testimonials", "about", "footer"), validateBody(siteContentSchema), upsertContent);
 
 router.get("/web-settings", requirePermission("webSettings"), getWebSettings);
+router.get("/spaces/images", requirePermission("spaces"), spaces.list);
+router.post("/spaces/images", requirePermission("spaces"), upload.single("image"), spaces.add);
+router.patch("/spaces/images/:id", requirePermission("spaces"), spaces.edit);
+router.put("/spaces/images/:id/file", requirePermission("spaces"), upload.single("image"), spaces.replace);
+router.post("/spaces/images/:id/select", requirePermission("spaces"), spaces.select);
 router.post("/web-settings/og-image", requirePermission("webSettings"), upload.single("image"), uploadOgImage);
+router.post("/web-settings/og-image/from-spaces", requirePermission("webSettings"), requirePermission("spaces"), ogImageFromSpaces);
 router.delete("/web-settings/og-image", requirePermission("webSettings"), deleteOgImage);
 router.post("/web-settings/favicon", requirePermission("webSettings"), upload.single("image"), uploadFavicon);
+router.post("/web-settings/favicon/from-spaces", requirePermission("webSettings"), requirePermission("spaces"), faviconFromSpaces);
 router.delete("/web-settings/favicon", requirePermission("webSettings"), deleteFavicon);
 
 router.post("/profile-image", upload.single("image"), updateProfileImage);

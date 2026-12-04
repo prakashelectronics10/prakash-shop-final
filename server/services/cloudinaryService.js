@@ -119,19 +119,20 @@ function collectPublicIdsFromSources(...sources) {
 
 async function uploadBuffer(buffer, options = {}) {
   assertConfigured();
+  const { exactPublicId, ...settings } = options;
   const resourceType = options.resourceType || options.resource_type || "image";
   const uploadOptions = {
-    folder: normalizeFolder(options.folder),
     resource_type: resourceType,
     use_filename: false,
     unique_filename: true,
     overwrite: false,
     invalidate: true,
     timeout: 25000,
-    ...options,
-    folder: normalizeFolder(options.folder),
+    ...settings,
+    ...(exactPublicId ? { public_id: exactPublicId } : { folder: normalizeFolder(options.folder) }),
     resource_type: resourceType,
   };
+  if (exactPublicId) delete uploadOptions.folder;
   if (resourceType === "image") {
     uploadOptions.allowed_formats = options.allowed_formats || ALLOWED_FORMATS;
     uploadOptions.transformation = options.transformation || [{ quality: "auto:good", fetch_format: "auto" }];

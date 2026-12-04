@@ -27,9 +27,9 @@ const { isExpoPushToken } = require("../services/mobilePushService");
 const { emitNotificationToAdmins } = require("../services/discussionSocket");
 const {
   collectPublicIdsFromSources,
-  deleteImagesStrict,
   uploadBuffer,
 } = require("../services/cloudinaryService");
+const { deleteUnreferencedImages } = require("../services/contentImageCleanupService");
 const { clearSitePayloadCache } = require("../services/siteService");
 
 function normalizeEmail(email) {
@@ -204,7 +204,7 @@ const updateAppLogo = asyncHandler(async (req, res) => {
   const previousPublicIds = collectPublicIdsFromSources(previous.logoPublicId, previous.logoUrl)
     .filter((publicId) => publicId !== uploaded.public_id);
   if (previousPublicIds.length) {
-    deleteImagesStrict(previousPublicIds).catch((error) => {
+    deleteUnreferencedImages(previousPublicIds).catch((error) => {
       console.warn("Previous app logo cleanup failed:", { error: error.message });
     });
   }
@@ -225,7 +225,7 @@ const updateProfileImage = asyncHandler(async (req, res) => {
   await admin.save();
 
   if (previousPublicIds.length) {
-    deleteImagesStrict(previousPublicIds).catch((error) => {
+    deleteUnreferencedImages(previousPublicIds).catch((error) => {
       console.warn("Previous admin profile logo cleanup failed:", {
         adminId: String(admin._id),
         error: error.message,

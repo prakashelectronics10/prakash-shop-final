@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { ChooseSpaceImage } from "./SpacesModule";
 import {
   ArrowDown,
   ArrowUp,
@@ -134,6 +135,11 @@ function VariantImageUpload({ apiFetch, value, onChange, onPublicIdChange }) {
           {uploading ? "Uploading…" : "Upload 4:3 image"}
         </label>
       )}
+      <ChooseSpaceImage disabled={uploading} onSelect={(image) => {
+        onChange(image.url);
+        onPublicIdChange?.(image.publicId);
+        setError("");
+      }} />
       {error ? <small className="pv-error">{error}</small> : null}
     </div>
   );

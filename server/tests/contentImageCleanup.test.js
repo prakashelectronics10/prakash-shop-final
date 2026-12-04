@@ -89,6 +89,17 @@ test("deleting content removes its cover, service icon and variant images while 
   assert.deepEqual(deleted.mock.calls[1].arguments[0], [prefix + "variant", prefix + "shared"]);
 });
 
+test("retains a Spaces image after its last content reference is removed", async (t) => {
+  const id = cloudinary.normalizeFolder("") + "/shared-space";
+  const url = cloudUrl(id);
+  const records = { Product: [{ imageUrl: url }], SpaceImage: [{ publicId: id, url }] };
+  mockRecords(t, records);
+  mockQueue(t);
+  const deleted = t.mock.method(cloudinary, "deleteImagesStrict", async () => {});
+  await withContentImageCleanup(Product, records.Product[0], null, async () => { records.Product = []; });
+  assert.deepEqual(deleted.mock.calls[0].arguments[0], []);
+});
+
 test("deleted gallery items and URL-only coupon images are cleaned, with failed deletion retried from the saved job", async (t) => {
   const prefix = cloudinary.normalizeFolder("") + "/";
   const records = {

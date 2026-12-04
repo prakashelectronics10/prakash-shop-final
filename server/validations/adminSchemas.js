@@ -62,6 +62,7 @@ const adminPermission = z.enum([
   "notificationEmails",
   "invoices",
   "manageWhatsApp",
+  "spaces",
 ]);
 
 const adminCreateSchema = z.object({

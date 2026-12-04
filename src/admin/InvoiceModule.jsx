@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ChooseSpaceImage } from "./SpacesModule";
 import toast from "react-hot-toast";
 import {
   CheckCircle2,
@@ -497,6 +498,7 @@ function InvoiceSettingsDialog({ settings, apiFetch, onSave, onClose }) {
               <label className="wide"><span>Business address</span><textarea required rows={2} maxLength={500} value={draft.business.address || ""} onChange={(event) => setBusiness("address", event.target.value)} /></label>
               <label><span>GSTIN (optional)</span><input maxLength={30} value={draft.business.gstNumber || ""} onChange={(event) => setBusiness("gstNumber", event.target.value)} /></label>
               <label><span>Logo</span><input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => uploadImage(event.target.files?.[0], "logo")} /></label>
+              <ChooseSpaceImage disabled={busy} onSelect={(image) => setBusiness("logoUrl", image.url)} />
             </div>
             {draft.business.logoUrl && <img className="invoice-settings-logo" src={draft.business.logoUrl} alt="Invoice logo preview" />}
           </section>
@@ -506,6 +508,7 @@ function InvoiceSettingsDialog({ settings, apiFetch, onSave, onClose }) {
               <label className="wide"><span>Notes</span><textarea rows={2} maxLength={500} value={draft.notes || ""} onChange={(event) => setDraft((current) => ({ ...current, notes: event.target.value }))} /></label>
               <label className="wide"><span>Signature label</span><input maxLength={100} value={draft.signatureLabel || ""} onChange={(event) => setDraft((current) => ({ ...current, signatureLabel: event.target.value }))} /></label>
               <label className="wide"><span>Upload signature image</span><input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => uploadImage(event.target.files?.[0], "signature")} /></label>
+              <ChooseSpaceImage disabled={busy} onSelect={(image) => setDraft((current) => ({ ...current, signatureUrl: image.url }))} />
             </div>
             <div className="invoice-settings-signature-area">
               <span>Or draw your signature</span>
@@ -754,7 +757,10 @@ function InvoiceForm({ form, setForm, totals, saving, editing, onSave, onCancel,
             <TextField label="Email Address" value={form.business.email} onChange={(value) => update("business.email", value)} type="email" required />
             <TextField label="Website URL" value={form.business.websiteUrl} onChange={(value) => update("business.websiteUrl", value)} />
             <TextField label="GST Number (optional)" value={form.business.gstNumber} onChange={(value) => update("business.gstNumber", value)} />
-            <LogoField value={form.business.logoUrl} onChange={(value) => update("business.logoUrl", value)} onUpload={onUploadLogo} />
+            <LogoField value={form.business.logoUrl} onChange={(value) => update("business.logoUrl", value)} onUpload={onUploadLogo}
+              onSelect={(image) => setForm((current) => ({
+                ...current, business: { ...current.business, logoUrl: image.url, logoPublicId: image.publicId },
+              }))} />
             <TextArea label="Shop Address" value={form.business.address} onChange={(value) => update("business.address", value)} required />
           </div>
         </div>
@@ -1181,7 +1187,7 @@ function SelectControl({ value, onChange, options, icon }) {
   );
 }
 
-function LogoField({ value, onChange, onUpload }) {
+function LogoField({ value, onChange, onUpload, onSelect }) {
   return (
     <div className="invoice-field">
       <span>Business Logo</span>
@@ -1195,6 +1201,7 @@ function LogoField({ value, onChange, onUpload }) {
           <input type="file" accept="image/*" onChange={(event) => onUpload(event.target.files?.[0])} />
         </label>
       </div>
+      <ChooseSpaceImage onSelect={onSelect} />
     </div>
   );
 }

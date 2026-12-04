@@ -12,6 +12,7 @@ import {
 import AdminToggle from "./AdminToggle";
 import WhatsAppVoiceCalls from "./WhatsAppVoiceCalls";
 import WhatsAppCustomers from "./WhatsAppCustomers";
+import { ChooseSpaceImage } from "./SpacesModule";
 import "./ManageWhatsAppModule.css";
 
 const TABS = [
@@ -562,6 +563,15 @@ export default function ManageWhatsAppModule({ apiFetch }) {
                         }}
                       />
                     </label>
+                    <ChooseSpaceImage disabled={busy} onSelect={(image) => {
+                      const urls = [...new Set([...(message.imageUrls || (message.imageUrl ? [message.imageUrl] : [])), image.whatsappUrl || image.url])];
+                      updateGreetingMessage(index, {
+                        imageUrl: urls[0],
+                        imageUrls: urls,
+                        imagePublicIds: [...new Set([...(message.imagePublicIds || []), image.publicId])],
+                        type: message.buttons?.length ? "interactive" : "image",
+                      });
+                    }} />
                     {(message.imageUrls || []).length ? (
                       <button
                         type="button"

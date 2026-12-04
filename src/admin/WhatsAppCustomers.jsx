@@ -1,6 +1,7 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import toast from "react-hot-toast";
 import { ArrowDown, ArrowLeft, Ban, FileText, Image as ImageIcon, MessageSquare, Paperclip, Search, Send, Trash2 } from "lucide-react";
+import { ChooseSpaceImage } from "./SpacesModule";
 
 const API_BASE = process.env.REACT_APP_API_URL || process.env.VITE_API_URL || "/api";
 const inboxApi = "/whatsapp/admin/conversations";
@@ -268,7 +269,7 @@ export default function WhatsAppCustomers({ apiFetch, accountId, accountSelect, 
     void loadThread(id);
   }
 
-  async function send(kind, value) {
+  async function send(kind, value, fromSpaces = false) {
     const id = activeId.current;
     if (!id || !value || active.blockedAt || sending || saving) return;
     setSending(true);
@@ -276,8 +277,8 @@ export default function WhatsAppCustomers({ apiFetch, accountId, accountSelect, 
       let payload = { conversationId: id };
       if (kind === "text") payload.text = value;
       if (kind === "image") {
-        const { url, publicId } = await uploadImage(value);
-        payload = { ...payload, mediaUrl: url, mediaPublicId: publicId };
+        const image = fromSpaces ? value : await uploadImage(value);
+        payload = { ...payload, mediaUrl: image.whatsappUrl || image.url, mediaPublicId: image.publicId };
       }
       if (kind === "document") {
         const body = new FormData();
@@ -395,6 +396,8 @@ export default function WhatsAppCustomers({ apiFetch, accountId, accountSelect, 
               <button type="submit" className="wa-send" disabled={disabled || !composer.trim()} aria-label="Send message"><Send size={17} /></button>
             </form>
           )}
+          {!active.blockedAt && <ChooseSpaceImage disabled={disabled} label="Send from Spaces"
+            onSelect={(image) => send("image", image, true)} />}
         </div> : <div className="wa-chat-placeholder"><MessageSquare size={26} aria-hidden="true" /><p>Select a customer to open their chat.</p></div>}
       </div>
     )}

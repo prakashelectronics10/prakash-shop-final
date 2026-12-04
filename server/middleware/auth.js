@@ -35,6 +35,7 @@ const allPermissions = [
   "productReviews",
   "pulseAI",
   "manageWhatsApp",
+  "spaces",
 ];
 
 const normalizeEmail = (email) => String(email || "").trim().toLowerCase();
