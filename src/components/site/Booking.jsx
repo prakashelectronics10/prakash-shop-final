@@ -2,14 +2,15 @@ import { useState, useRef, useCallback, useEffect, useId } from "react";
 import toast from "react-hot-toast";
 import { CalendarClock, MessageCircle, ShoppingBag, Trash2, UploadCloud, Wrench, X, AlertTriangle } from "lucide-react";
 import { useSiteData } from "../../context/SiteDataContext";
-import { getWhatsappHref } from "../../utils/contactDefaults";
+import { getWhatsappHref, REPAIR_WHATSAPP_NUMBER } from "../../utils/contactDefaults";
 import { apiRequest } from "../../api/client";
 import { cartItemToBookingProduct, cartStockMessage, getCartStockLimit, useCart } from "../../context/CartContext";
 import { Navbar } from "./Navbar";
 import { Footer } from "./Footer";
 import { OptimizedImage } from "./OptimizedImage";
 import { BookingSuccessOverlay } from "./BookingSuccessOverlay";
-import { SuggestionSheet } from "./FirstVisitSuggestions";
+
+const repairChatUrl = getWhatsappHref({ whatsappNumber: REPAIR_WHATSAPP_NUMBER }, "REPAIR");
 
 const initialForm = {
   fullName: "",
@@ -72,8 +73,7 @@ function selectedProductsSummary(products) {
 }
 
 export function Booking() {
-  const { contact, products = [], loading } = useSiteData();
-  const repairChatUrl = getWhatsappHref({ ...contact, whatsappMessage: "REPAIR" });
+  const { products = [], loading } = useSiteData();
   const { items: cartItems, clearCart } = useCart();
   const [serviceSlug] = useState(() => new URLSearchParams(window.location.search).get("service")?.trim() || "");
   const selectedService = serviceSlug ? products.find((product) => product.slug === serviceSlug && product.isActive !== false) : null;
@@ -87,7 +87,7 @@ export function Booking() {
   const [isDragging, setIsDragging] = useState(false);
   const [selectedProducts, setSelectedProducts] = useState([]);
   const [showSuccessAnimation, setShowSuccessAnimation] = useState(false);
-  const [showWhatsAppSuggestion, setShowWhatsAppSuggestion] = useState(false);
+  const repairChatDisabled = busy || showSuccessAnimation;
   const fileInputRef = useRef(null);
   const selectionLoadedRef = useRef(false);
   const bookingMessageId = useId();
@@ -311,13 +311,6 @@ export function Booking() {
         open={showSuccessAnimation}
         onDone={() => setShowSuccessAnimation(false)}
       />
-      {showWhatsAppSuggestion && (
-        <SuggestionSheet
-          suggestion="whatsapp"
-          whatsappHref={repairChatUrl}
-          onDismiss={() => setShowWhatsAppSuggestion(false)}
-        />
-      )}
       <main className="relative min-h-screen overflow-hidden pt-32 pb-20">
         <div className="pointer-events-none absolute left-1/2 top-20 hidden h-96 w-[80%] -translate-x-1/2 rounded-full bg-gradient-primary opacity-20 blur-3xl md:block" />
         <div className="relative mx-auto grid max-w-6xl gap-8 px-4 lg:grid-cols-[0.8fr_1.2fr] lg:items-start">
@@ -331,17 +324,15 @@ export function Booking() {
             <p className="mt-4 text-muted-foreground">
               Share your contact details, location, repair type and a photo. The booking time is recorded automatically.
             </p>
-            {repairChatUrl && (
-              <button
-                type="button"
-                aria-haspopup="dialog"
-                className="mt-4 inline-flex items-center gap-2 rounded-xl bg-[#28D045] px-4 py-2 font-semibold text-green-950 hover:brightness-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-green-800 disabled:opacity-60"
-                onClick={() => setShowWhatsAppSuggestion(true)}
-                disabled={busy || showSuccessAnimation}
-              >
-                <MessageCircle size={18} aria-hidden="true" /> Book a repair on WhatsApp
-              </button>
-            )}
+            <a
+              href={repairChatDisabled ? undefined : repairChatUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-disabled={repairChatDisabled || undefined}
+              className="mt-4 inline-flex items-center gap-2 rounded-xl bg-[#28D045] px-4 py-2 font-semibold text-green-950 hover:brightness-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-green-800 aria-disabled:opacity-60"
+            >
+              <MessageCircle size={18} aria-hidden="true" /> Book a repair on WhatsApp
+            </a>
             <div className="mt-5 flex items-start gap-3 rounded-2xl border border-amber-400 bg-amber-50 p-4 text-sm text-amber-950">
               <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-amber-200 text-amber-950">
                 <AlertTriangle className="h-4 w-4" aria-hidden="true" />

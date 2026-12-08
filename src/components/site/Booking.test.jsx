@@ -25,11 +25,7 @@ function setup(path = "/booking") {
   const rootElement = document.createElement("div");
   document.body.append(rootElement);
   const root = createRoot(rootElement);
-  const dialog = window.HTMLDialogElement.prototype;
-  const { showModal, close } = dialog;
   const previousActEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT;
-  dialog.showModal = function showModal() { this.setAttribute("open", ""); };
-  dialog.close = function close() { this.removeAttribute("open"); };
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   jest.useFakeTimers();
   apiRequest.mockReset();
@@ -44,8 +40,6 @@ function setup(path = "/booking") {
   function cleanup() {
     act(() => root.unmount());
     rootElement.remove();
-    dialog.showModal = showModal;
-    dialog.close = close;
     window.history.replaceState(null, "", originalLocation);
     globalThis.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
     jest.useRealTimers();
@@ -54,19 +48,11 @@ function setup(path = "/booking") {
   return { rootElement, fill, cleanup };
 }
 
-test("the repair chat button opens the shared WhatsApp card before offering a link to the configured shop number", () => {
+test("the repair chat link opens the dedicated repair number with the booking keyword", () => {
   const { rootElement, cleanup } = setup();
   try {
-    const trigger = rootElement.querySelector('button[aria-haspopup="dialog"]');
-    expect(trigger.textContent.trim()).toBe("Book a repair on WhatsApp");
-    expect(document.querySelector(".first-visit-suggestion[open]")).toBeNull();
-
-    act(() => trigger.click());
-    const sheet = document.querySelector(".first-visit-suggestion[open]");
-    expect(sheet.querySelector("h2").textContent).toBe("Connect with us on WhatsApp");
-    const link = sheet.querySelector("a");
-    expect(link.textContent).toBe("Open WhatsApp");
-    expect(link.getAttribute("href")).toBe("https://wa.me/919111111111?text=REPAIR");
+    const link = [...rootElement.querySelectorAll("a")].find((item) => item.textContent.trim() === "Book a repair on WhatsApp");
+    expect(link.getAttribute("href")).toBe("https://wa.me/916203526614?text=REPAIR");
     expect(link.getAttribute("target")).toBe("_blank");
     expect(apiRequest).not.toHaveBeenCalled();
   } finally {
