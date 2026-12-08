@@ -16,26 +16,62 @@ function previewFromPayload({ text, type, mediaFilename }) {
   return type ? String(type) : "Message";
 }
 
-async function loadVoiceChatContext({ accountId, customerWaId }) {
-  const conversation = await WhatsAppConversation.findOne({ account: accountId, customerWaId })
-    .select("conversationMemory").lean();
+function safeVoiceChatText(value, max, allowNumbers = false) {
+  const text = String(value ?? "").trim().replace(
+    /\b(?:otp(?: code)?|verification code|security code|upi pin|card pin)\s*(?:(?:is|hai)\s+)?[:=-]?\s*[\d -]{4,12}\b/gi,
+    "[private code]",
+  ).replace(/\b(?:\d[ -]?){13,19}\b/g, "[private number]").replace(/https?:\/\/\S+/gi, "[link]");
+  return !allowNumbers && /^\d{4,8}$/.test(text) ? "[private code]" : text.slice(0, max);
+}
+
+function voiceChatFields(source, fields) {
+  return Object.fromEntries(Object.entries(fields)
+    .filter(([key]) => typeof source?.[key] === "string" || typeof source?.[key] === "number")
+    .map(([key, max]) => [key, safeVoiceChatText(source[key], max, key === "pincode")])
+    .filter(([, value]) => value));
+}
+
+async function loadVoiceChatContext({ accountId, customerWaId, page = 1 }) {
+  if (!accountId || !/^91[6-9]\d{9}$/.test(customerWaId || "")) return null;
+  const conversation = await WhatsAppConversation.findOne({
+    account: accountId, customerWaId, blockedAt: null, awaitingCustomerMessage: { $ne: true },
+  }).select("conversationMemory checkout.items checkout.customer checkout.orderId checkout.updatedAt repairDraft.data lastCopyCodes")
+    .maxTimeMS(1500).lean();
   if (!conversation) return null;
 
+  const pageSize = 16;
   const messages = await WhatsAppMessage.find({
-    account: accountId, customerWaId, conversation: conversation._id, type: "text",
-    $or: [{ direction: "inbound", sender: "customer" }, { direction: "outbound", sender: "ai" }],
-  }).select("direction text").sort({ createdAt: -1 }).limit(10).lean();
-  const safeText = (value, max) => value.trim().replace(/^\d{4,8}$|\b(?:otp|upi pin|card pin)\s*(?:is\s+|hai\s+)?[:=]?\s*\d{4,8}\b/gi, "[private code]")
-    .replace(/https?:\/\/\S+/gi, "[link]").slice(0, max);
+    account: accountId, customerWaId, conversation: conversation._id,
+    type: { $in: ["text", "interactive", "button", "audio", "image", "document"] },
+    text: { $nin: ["", null] }, status: { $ne: "failed" }, "meta.isWelcomeRequest": { $ne: true },
+  }).select("sender text createdAt").sort({ createdAt: -1, _id: -1 })
+    .skip((page - 1) * pageSize).limit(pageSize + 1).maxTimeMS(1500).lean();
+  const recentMessages = messages.slice(0, pageSize).reverse().map((item) => ({
+    speaker: item.sender, text: safeVoiceChatText(item.text, 550), at: item.createdAt,
+  })).filter(({ text }) => text);
+  if (page > 1) return { page, hasMore: messages.length > pageSize, recentMessages };
+
   const { summary, importantFacts, openTopics } = sanitizeConversationMemory(conversation.conversationMemory || {});
+  const { checkout, repairDraft } = conversation;
+  const delivery = voiceChatFields(checkout?.customer, {
+    name: 100, phone: 20, address: 500, pincode: 6, landmark: 160, message: 500,
+  });
+  const repair = voiceChatFields(repairDraft?.data, {
+    fullName: 120, phoneNumber: 20, repairType: 200, message: 550, address: 500, pincode: 6, landmark: 160,
+  });
+  const items = Array.isArray(checkout?.items) ? checkout.items.filter(Boolean).slice(0, 20).map((item) => ({
+    ...voiceChatFields(item, { sourceType: 30, sourceId: 24, variantCombinationId: 100 }),
+    quantity: item.quantity,
+  })) : [];
   return {
-    summary: safeText(summary, 1500),
-    importantFacts: importantFacts.slice(0, 6).map((item) => safeText(item, 200)),
-    openTopics: openTopics.slice(0, 4).map((item) => safeText(item, 200)),
-    recentMessages: messages.reverse().filter((item) => item.text).map((item) => ({
-      speaker: item.direction === "inbound" ? "customer" : "Pulse AI",
-      text: safeText(item.text, 400),
-    })),
+    page, hasMore: messages.length > pageSize,
+    summary: safeVoiceChatText(summary, 2000),
+    importantFacts: importantFacts.slice(0, 10).map((item) => safeVoiceChatText(item, 280)),
+    openTopics: openTopics.slice(0, 6).map((item) => safeVoiceChatText(item, 240)),
+    references: voiceChatFields(conversation.lastCopyCodes, { orderId: 100, bookingId: 100 }),
+    ...(checkout && { checkout: { ...voiceChatFields(checkout, { orderId: 100 }), items, delivery, updatedAt: checkout.updatedAt } }),
+    ...(Object.keys(repair).length && { repairDraft: repair }),
+    recentMessages,
   };
 }
 

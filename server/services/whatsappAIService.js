@@ -13,8 +13,12 @@ const {
 } = require("./whatsappCloudApiService");
 const { recordMessage } = require("./whatsappConversationService");
 const { markdownToWhatsApp, formatCopyCodeMessage } = require("./whatsappFormatService");
+const { sendProductCarousel } = require("./whatsappProductCarouselService");
 const { productPath, toHttpsUrl } = require("./metaCatalogMapper");
+const { formatINR, resolveProductPricing } = require("../utils/productPricing");
+const { formatConversationMemoryForModel, mergeModelMemory } = require("./pulseAIConversationMemoryService");
 const { attachPublicProductRatings, formatPublicReviewDataForModel, PUBLIC_REVIEW_MODEL_GUIDANCE } = require("./productRatingService");
+const { rankProductsForDemand } = require("../controllers/scienceAIProductMatch");
 const { logger } = require("../utils/logger");
 
 const { downloadInboundMedia, transcribeAudio } = require("./whatsappMediaService");
@@ -69,6 +73,7 @@ function stripWhatsAppMetadata(text) {
   return String(text || "")
     .replace(/^WHATSAPP_ORDER:.*$/gmi, "")
     .replace(/^WHATSAPP_REPAIR:.*$/gmi, "")
+    .replace(/^WHATSAPP_PRODUCT_CATEGORY:.*$/gmi, "")
     .replace(/WHATSAPP_IMAGES:\s*(\{[\s\S]*?\}|\[[\s\S]*?\])/gi, "")
     .replace(/WHATSAPP_BUTTONS:\s*(\{[\s\S]*?\}|\[[\s\S]*?\])/gi, "")
     .replace(/CONVERSATION_MEMORY:\s*(\{[\s\S]*?\})/gi, "")
@@ -76,8 +81,9 @@ function stripWhatsAppMetadata(text) {
     .trim();
 }
 
-async function loadImageCatalog() {
+async function loadImageCatalog(customerMessage = "") {
   const now = new Date();
+  const fields = "name slug category subCategory imageUrl images price mrp discountPercent colors tags hasVariants variantGroups variantCombinations quantity stock";
   const [offers, shopProducts, projectParts] = await Promise.all([
     Offer.find({ isActive: true })
       .select("title description code imageUrl startsAt endsAt")
@@ -85,12 +91,12 @@ async function loadImageCatalog() {
       .limit(30)
       .lean(),
     ShopProduct.find({ isActive: { $ne: false } })
-      .select("name slug imageUrl images price colors tags hasVariants variantGroups variantCombinations quantity stock")
+      .select(fields)
       .sort({ updatedAt: -1 })
       .lean()
       .catch(() => []),
     ProjectPart.find({ isActive: { $ne: false } })
-      .select("name slug imageUrl images price colors tags hasVariants variantGroups variantCombinations quantity stock")
+      .select(fields)
       .sort({ updatedAt: -1 })
       .lean()
       .catch(() => []),
@@ -102,9 +108,12 @@ async function loadImageCatalog() {
     return Boolean(offer.imageUrl);
   });
 
-  const recentShopProducts = shopProducts.slice(0, 80);
-  const recentProjectParts = projectParts.slice(0, 80);
-  const products = [...recentShopProducts, ...recentProjectParts]
+  const rankedProducts = rankProductsForDemand(customerMessage, "", [...shopProducts, ...projectParts], true)
+    .map(({ product }) => product);
+  const prioritizeCheckoutProducts = (list) =>
+    [...new Set([...rankedProducts.filter((product) => list.includes(product)), ...list])].slice(0, 80);
+  const recentProducts = [...rankedProducts, ...shopProducts.slice(0, 80), ...projectParts.slice(0, 80)];
+  const products = [...new Map(recentProducts.map((product) => [String(product._id), product])).values()]
     .map((product) => {
       const imageUrl = product.imageUrl
         || (Array.isArray(product.images) && product.images[0]?.url)
@@ -115,7 +124,7 @@ async function loadImageCatalog() {
         slug: product.slug || "",
         imageUrl: imageUrl || "",
         productUrl: toHttpsUrl(productPath(product), env.productionUrl),
-        price: product.price,
+        price: resolveProductPricing(product).price,
         colors: product.colors || [],
         tags: product.tags || [],
         kind: "product",
@@ -133,8 +142,8 @@ async function loadImageCatalog() {
   }));
 
   const checkoutProducts = [
-    ...recentShopProducts.map((p) => ({ ...p, sourceType: "shop-product" })),
-    ...recentProjectParts.map((p) => ({ ...p, sourceType: "project-part" })),
+    ...prioritizeCheckoutProducts(shopProducts).map((p) => ({ ...p, sourceType: "shop-product" })),
+    ...prioritizeCheckoutProducts(projectParts).map((p) => ({ ...p, sourceType: "project-part" })),
   ].map((p) => ({ id: String(p._id), sourceType: p.sourceType, name: p.name,
     variants: p.hasVariants ? { groups: p.variantGroups, combinations: p.variantCombinations } : null }));
   const ratedProducts = await attachPublicProductRatings([
@@ -149,7 +158,7 @@ function formatImageCatalogForPrompt(catalog) {
     `${index + 1}. [offer:${item.id}] ${item.name}${item.code ? ` (code ${item.code})` : ""} | image=${item.imageUrl}`
   ));
   const productLines = catalog.products.slice(0, 40).map((item, index) => (
-    `${index + 1}. [product:${item.id}] ${item.name} | image=${item.imageUrl}`
+    `${index + 1}. [product:${item.id}] ${item.name}${item.price === null ? "" : ` | price=₹${item.price}`} | image=${item.imageUrl}`
   ));
   return [
     "AVAILABLE OFFER IMAGES (attach when customer asks about offers/updates/discounts):",
@@ -243,13 +252,14 @@ async function generateWhatsAppAIReply({
 
   const [knowledge, imageCatalog, history, existingOrder] = await Promise.all([
     getPulseAIKnowledge(),
-    loadImageCatalog(),
+    loadImageCatalog(customerMessage),
     buildHistoryForModel(conversation._id),
     conversation.checkout?.orderId
       ? Order.findOne({ orderId: conversation.checkout.orderId, whatsappConversation: conversation._id }).select("orderId paymentStatus orderStatus total").lean()
       : null,
   ]);
   const maxImages = Math.max(0, Math.min(5, Number(settings.maxImagesPerReply ?? 3)));
+  const carouselEnabled = maxImages > 0 && settings.sendProductImages !== false && settings.allowButtons !== false;
 
   const flowHint = conversation.flowState?.type
     ? `ACTIVE FLOW: ${JSON.stringify(conversation.flowState)}. Follow this flow carefully; do not send a normal greeting.`
@@ -293,6 +303,8 @@ ${knowledge.websiteKnowledge || ""}
 
 ${formatImageCatalogForPrompt(imageCatalog)}
 
+${formatConversationMemoryForModel(conversation.conversationMemory || {})}
+
 WHATSAPP CHECKOUT:
 - Customer can buy here. Collect full name, 10-digit Indian phone, complete address (house/street/area/city), 6-digit pincode. Landmark and delivery message optional. Do not invent missing details. Ask for them conversationally.
 - COD is ${settings.codEnabled === true ? "ENABLED" : "DISABLED; say abhi COD service available nahi hai"}.
@@ -311,9 +323,10 @@ OUTPUT RULES:
 2. If images help (offers/recent updates/product match), add one machine line:
 WHATSAPP_IMAGES: [{"id":"offer:ID or product:ID","reason":"short"}]
 Only use IDs from the lists above. Max ${maxImages} images. Prefer offer images for offer questions.
+${carouselEnabled ? "For product suggestions or comparisons, always include the IDs of up to 4 distinct matches, best first, even if they need no separate images. Include one result for a specific single-product inquiry. Add a separate WHATSAPP_PRODUCT_CATEGORY: line with a short singular category, e.g. Bluetooth speaker. Product cards have their own links, so omit separate buttons for the same URLs. Use IDs for the next relevant options when the customer asks to see more; avoid ones from earlier replies when possible." : ""}
 3. If helpful, add reply buttons (max 3) with:
 WHATSAPP_BUTTONS: [{"label":"max 20 chars","type":"url|quick_reply|copy_code","url":"https://...","code":"","payload":""}]
-4. Optionally end with:
+4. Optionally end with updated memory. Keep earlier useful facts that still apply, and remember customer-provided order, delivery and repair details or corrections. Never keep payment links, OTPs, card details or PINs other than a delivery postal PIN.
 CONVERSATION_MEMORY: {"summary":"...","importantFacts":[],"openTopics":[]}
 `;
 
@@ -358,7 +371,10 @@ CONVERSATION_MEMORY: {"summary":"...","importantFacts":[],"openTopics":[]}
   }
   const imageRefs = extractJsonBlock(raw, "WHATSAPP_IMAGES");
   const buttonRefs = extractJsonBlock(raw, "WHATSAPP_BUTTONS");
-  const memory = extractJsonBlock(raw, "CONVERSATION_MEMORY") || conversation.conversationMemory || {};
+  const generatedMemory = extractJsonBlock(raw, "CONVERSATION_MEMORY");
+  const memory = generatedMemory
+    ? mergeModelMemory(conversation.conversationMemory || {}, generatedMemory)
+    : conversation.conversationMemory || {};
   let text = markdownToWhatsApp(
     stripWhatsAppMetadata(raw) || "How can I help you with products, offers, or repairs today?",
   );
@@ -372,6 +388,7 @@ CONVERSATION_MEMORY: {"summary":"...","importantFacts":[],"openTopics":[]}
   ]);
 
   let images = [];
+  let carouselProducts = [];
   if (settings.sendOfferImages !== false || settings.sendProductImages !== false) {
     const refs = Array.isArray(imageRefs) ? imageRefs : [];
     images = refs
@@ -383,8 +400,13 @@ CONVERSATION_MEMORY: {"summary":"...","importantFacts":[],"openTopics":[]}
         if (item.kind === "product" && settings.sendProductImages === false) return null;
         return { ...item, reason: ref?.reason || "" };
       })
-      .filter(Boolean)
-      .slice(0, maxImages);
+      .filter(Boolean);
+    images = [...new Map(images.map((item) => [`${item.kind}:${item.id}`, item])).values()];
+    if (carouselEnabled) {
+      carouselProducts = images.filter((item) => item.kind === "product" && item.productUrl &&
+        typeof item.price === "number" && item.price >= 0).slice(0, 4);
+    }
+    images = images.slice(0, maxImages);
   }
 
   const buttons = settings.allowButtons === false
@@ -405,6 +427,8 @@ CONVERSATION_MEMORY: {"summary":"...","importantFacts":[],"openTopics":[]}
     text,
     images,
     buttons,
+    carouselProducts,
+    productCategory: raw.match(/^WHATSAPP_PRODUCT_CATEGORY:[^\S\r\n]*(.+)$/mi)?.[1],
     memory,
     model: geminiResult.usedModel || env.geminiModel,
     checkoutPatch,
@@ -507,7 +531,27 @@ async function sendAIOutbound({ account, conversation, reply }) {
     await sendReplyText(text, { copyCode: button.code });
   }
 
+  let carouselProductIds = new Set();
+  if (reply.carouselProducts?.length >= 2) {
+    try {
+      const carousel = await sendProductCarousel({ account, creds, products: reply.carouselProducts, category: reply.productCategory });
+      if (carousel) {
+        carouselProductIds = new Set(carousel.products.map(({ id }) => id));
+        await recordReply(carousel.result, {
+          type: "interactive",
+          text: carousel.products.map(({ name, price }) => `${name} · ${formatINR(price)}`).join("\n"),
+          mediaUrl: toHttpsUrl(carousel.products[0].imageUrl, env.productionUrl),
+          buttons: carousel.buttons,
+          meta: { kind: "product_carousel", template: carousel.templateName, productIds: [...carouselProductIds] },
+        });
+      }
+    } catch (error) {
+      logger.warn("whatsapp.ai.carousel_failed", { status: error.status, metaCode: error.payload?.error?.code });
+    }
+  }
+
   for (const image of reply.images || []) {
+    if (image.kind === "product" && carouselProductIds.has(image.id)) continue;
     const caption = image.kind === "offer"
       ? `${image.name}${image.code ? ` · Code: ${image.code}` : ""}`
       : image.name;

@@ -85,10 +85,13 @@ test("voice lists by the India calendar day, waits for a selection, and rechecks
 });
 
 test("voice instructions ask for a date and a specific order and use live storefront sections", () => {
-  const prompt = voiceInstructions({ languages: ["hi", "hinglish", "en"] }, "Store guidance");
+  const prompt = voiceInstructions({ languages: ["hi", "hinglish", "en"] }, "Store guidance",
+    { checkout: { delivery: { address: "Test Road", pincode: "834001" } } });
   assert.match(prompt, /first ask which date/);
   assert.match(prompt, /Ask which one they want/);
   assert.match(prompt, /sole identity for private order data/);
   assert.match(prompt, /Shop Highlights, Recent Updates/);
   assert.match(prompt, /Store guidance/);
+  assert.match(prompt, /Ask only for missing/);
+  assert.match(prompt, /"address":"Test Road","pincode":"834001"/);
 });

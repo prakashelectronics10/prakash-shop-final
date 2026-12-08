@@ -8,6 +8,7 @@ import Call from "../models/WhatsAppVoiceCall.js";
 import Account from "../models/WhatsAppAccount.js";
 import knowledgeService from "../services/pulseAIKnowledgeService.js";
 import lifecycle from "../services/whatsappVoiceService.js";
+import conversationService from "../services/whatsappConversationService.js";
 import voiceTools from "../services/whatsappVoiceTools.js";
 import voiceModels from "../services/whatsappVoiceModels.js";
 import audio from "../services/whatsappVoiceAudio.js";
@@ -16,6 +17,16 @@ import log from "../utils/logger.js";
 const { logger } = log;
 const identity = "whatsapp-caller";
 const config = env.pulseVoice;
+
+function preloadChatContext(account, call) {
+  if (!account || !call.phone) return null;
+  let timeout;
+  return Promise.race([
+    conversationService.loadVoiceChatContext({ accountId: account._id, customerWaId: call.phone })
+      .catch(() => { logger.warn("whatsapp.voice.chat_context_unavailable"); return null; }),
+    new Promise((resolve) => { timeout = setTimeout(() => resolve(null), 1500); }),
+  ]).finally(() => clearTimeout(timeout));
+}
 
 export default defineAgent({
   entry: async (ctx) => {
@@ -63,10 +74,13 @@ export default defineAgent({
       }, { $set: { workerClaim } }, { new: true }).lean();
       if (!call) return ctx.shutdown("call unavailable");
       timer = setTimeout(() => void finish("failed", "connection_timeout"), Math.max(0, +call.deadline - Date.now()));
-      const [storedAccount, instructionText] = await Promise.all([
-        Account.findOne({ phoneNumberId: call.phoneNumberId, businessAccountId: config.businessAccountId, isActive: true })
-          .select("_id phoneNumberId businessAccountId").lean(),
+      const accountLookup = Account.findOne({
+        phoneNumberId: call.phoneNumberId, businessAccountId: config.businessAccountId, isActive: true,
+      }).select("_id phoneNumberId businessAccountId").lean().exec();
+      const [storedAccount, instructionText, chatContext] = await Promise.all([
+        accountLookup,
         knowledgeService.loadVoiceInstructionText().catch(() => ""),
+        accountLookup.then((found) => preloadChatContext(found, call)),
         ctx.connect().then(() => ctx.waitForParticipant(identity)),
       ]);
       if (ended) return;
@@ -106,7 +120,7 @@ export default defineAgent({
       if (runtime.onSpeechBoundary) session.on("user_state_changed", runtime.onSpeechBoundary);
       usageTracker = audio.createUsageTracker(call.provider);
       audio.bindVoiceSession(session, finish, usageTracker.record);
-      const agent = new voice.Agent({ instructions: audio.voiceInstructions(call, instructionText), tools });
+      const agent = new voice.Agent({ instructions: audio.voiceInstructions(call, instructionText, chatContext), tools });
       await session.start({
         agent,
         room: ctx.room,

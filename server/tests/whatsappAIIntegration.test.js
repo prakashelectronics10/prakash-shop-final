@@ -26,6 +26,32 @@ test("captionless images reach vision, voice transcripts reach chat/history, and
     return null;
   });
   const sends = [];
+  const cloud = require("../services/whatsappCloudApiService");
+  const carouselSends = [];
+  const catalogSite = new URL(require("../config/env").productionUrl).origin;
+  const approvedNames = new Set(["pulse_product_carousel_2", "_pulse_product_carousel_3", "_pulse_product_carousel_4"]);
+  t.mock.method(cloud, "graphRequest", async ({ businessAccountId, path, query: params, body }) => {
+    if (path === "media") {
+      assert.equal(body.get("type"), "image/png");
+      return { id: "uploaded-product-photo" };
+    }
+    assert.equal(path, "message_templates");
+    if (businessAccountId !== "test-waba" || !approvedNames.has(params.name)) return { data: [] };
+    const count = Number(params.name.at(-1));
+    const card = { components: [
+      { type: "HEADER", format: "IMAGE" },
+      { type: "BODY", text: "Product: {{1}}\nPrice: ₹{{2}}\nView product details." },
+      { type: "BUTTONS", buttons: [{ type: "URL", text: "View product", url: `${catalogSite}/product/{{1}}` }] },
+    ] };
+    return { data: [{ name: params.name, language: "en_GB", status: "APPROVED", category: "MARKETING", components: [
+      { type: "BODY", text: "Here are {{1}} options." },
+      { type: "CAROUSEL", cards: Array(count).fill(card) },
+    ] }] };
+  });
+  t.mock.method(cloud, "sendTemplateMessage", async (args) => {
+    carouselSends.push(args);
+    return { messages: [{ id: `carousel-${carouselSends.length}` }] };
+  });
   t.mock.method(require("../services/whatsappCloudApiService"), "sendTextMessage", async (args) => { sends.push(args.text); return { messages: [{ id: "outbound" }] }; });
   let acceptInteractive = false;
   const interactive = t.mock.method(require("../services/whatsappCloudApiService"), "sendInteractiveMessage", async () => {
@@ -118,6 +144,40 @@ test("captionless images reach vision, voice transcripts reach chat/history, and
   assert.equal(card.header.image.link, product.imageUrl);
   assert.equal(card.action.parameters.display_text, "View product");
   assert.equal(new URL(card.action.parameters.url).pathname, "/product/test-speaker");
+
+  const speakers = Array.from({ length: 4 }, (_, index) => ({
+    _id: `66b00000000000000000001${10 + index}`, name: `Speaker ${index + 1}`, slug: `speaker-${index + 1}`,
+    price: 800 + index, imageUrl: `${catalogSite}/seed-assets/speaker-${index + 1}.png`,
+  }));
+  let activeSpeakerCount = 2;
+  t.mock.method(require("../models/ShopProduct"), "find", () => query(speakers.slice(0, activeSpeakerCount)));
+  t.mock.method(global, "fetch", async (url) => {
+    if (String(url).includes("/seed-assets/")) return new Response("image bytes", { headers: { "Content-Type": "image/png" } });
+    const refs = speakers.slice(0, activeSpeakerCount).map(({ _id }) => ({ id: `product:${_id}` }));
+    return Response.json({ candidates: [{ content: { parts: [{
+      text: `Ye speaker options dekhiye.\nWHATSAPP_IMAGES: ${JSON.stringify(refs)}\nWHATSAPP_PRODUCT_CATEGORY: Bluetooth speaker`,
+    }] } }] });
+  });
+  const productCardsBefore = interactive.mock.callCount();
+  for (const count of [2, 3, 4]) {
+    activeSpeakerCount = count;
+    const reply = await maybeReplyWithAI({ account: { ...account, businessAccountId: "test-waba" }, conversation,
+      customerMessage: "Bluetooth speaker dikhao" });
+    const sent = carouselSends.at(-1);
+    assert.equal(sent.templateName, count === 2 ? "pulse_product_carousel_2" : `_pulse_product_carousel_${count}`);
+    assert.equal(sent.languageCode, "en_GB");
+    assert.equal(sent.components[0].parameters[0].text, "Bluetooth speaker");
+    assert.deepEqual(sent.components[1].cards.map((entry) => entry.card_index), Array.from({ length: count }, (_, index) => index));
+    assert.equal(sent.components[1].cards[0].components[0].parameters[0].image.id, "uploaded-product-photo");
+    assert.equal(sent.components[1].cards[0].components[1].parameters[1].text, "800");
+    assert.equal(sent.components[1].cards[0].components[2].parameters[0].text, "speaker-1");
+    assert.doesNotMatch(reply.reply.text, /WHATSAPP_/);
+  }
+  assert.equal(interactive.mock.callCount(), productCardsBefore);
+  activeSpeakerCount = 2;
+  await maybeReplyWithAI({ account: { ...account, businessAccountId: "no-template" }, conversation, customerMessage: "Speaker dikhao" });
+  assert.equal(carouselSends.length, 3);
+  assert.equal(interactive.mock.callCount(), productCardsBefore + 2);
 
   t.mock.method(Messages, "find", (filter) => {
     assert.equal(filter.conversation, conversation._id);

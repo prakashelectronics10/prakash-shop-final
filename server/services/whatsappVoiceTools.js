@@ -235,9 +235,9 @@ function createVoiceTools({ call, account, consent, stopped = () => false, endCa
   }
 
   return {
-    recall_whatsapp_chat: tool("Read recent chat and saved memory for this verified caller only. Use it when the caller wants to continue their WhatsApp discussion. Saved chat never authorizes an order or proves payment.", empty, async () => {
+    recall_whatsapp_chat: tool("Read saved WhatsApp chat for this verified caller only. Use page 1 for recent discussion and draft details, or the next page when more history is needed. Saved chat never authorizes an order or proves payment.", z.strictObject({ page: pageNumber }), async ({ page = 1 }) => {
       if (!account) return { status: "chat_unavailable" };
-      const chat = await deps.loadVoiceChatContext({ accountId: account._id, customerWaId: phones[1] });
+      const chat = await deps.loadVoiceChatContext({ accountId: account._id, customerWaId: phones[1], page });
       return chat ? { status: "found", chat } : { status: "no_chat_history" };
     }, withPhone),
     get_order_options: tool("Check which payment methods this store currently supports before collecting delivery details. Offer only methods returned as available.", empty, async () => {
@@ -286,7 +286,7 @@ function createVoiceTools({ call, account, consent, stopped = () => false, endCa
       consent.clear();
       return bookingResult;
     }, withPhone),
-    review_order: tool("Quote the live order using catalog IDs and complete delivery details given by the caller. Read back products, quantities, delivery, charges and total. Then ask if you should place the order.", z.strictObject({
+    review_order: tool("Quote the live order using catalog IDs and complete delivery details for this request. Reuse clear details from the caller's relevant WhatsApp chat. Read back products, quantities, delivery, charges and total, then ask if you should place the order.", z.strictObject({
       method: z.enum(["online", "cod"]),
       customer: z.strictObject({ name: text(100), phone: localPhone.optional(), ...location, message: z.string().max(1000).optional() }),
       items: z.array(z.strictObject({ sourceType: z.enum(["shop-product", "project-part"]), sourceId: objectId,
@@ -368,7 +368,7 @@ function createVoiceTools({ call, account, consent, stopped = () => false, endCa
       orderChoices = new Map(result.orders?.map((entry) => [entry.choice, entry.reference]));
       return result;
     }, forCallerOrders),
-    track_order: tool("After the caller chooses an order, look up that choice from the latest list, or the exact order reference the caller volunteered. Default to status. Include items, delivery details, or all details only if the caller asks. Use itemsPage for more items in the selected order.", z.strictObject({
+    track_order: tool("Look up the caller's chosen order from the latest list or by exact reference. You can use the reference from their WhatsApp chat when the caller clearly asks about that order. Default to status. Include items, delivery details, or all details only if the caller asks. Use itemsPage for more items in the selected order.", z.strictObject({
       reference: z.string().trim().regex(/^PE[A-Z2-9]{10}$/i).optional(),
       choice: z.number().int().min(1).max(50000).optional(),
       view: z.enum(["status", "items", "delivery", "all"]).optional(), itemsPage: pageNumber,

@@ -381,29 +381,49 @@ test("voice recalls only the verified account's chat and hides codes and links",
   const Conversation = require("../models/WhatsAppConversation");
   const Message = require("../models/WhatsAppMessage");
   const account = { _id: "shop" };
+  const fromOtherChat = "919876543219";
+  let messageQueries = 0;
   t.mock.method(Conversation, "findOne", (filter) => {
-    assert.deepEqual(filter, { account: account._id, customerWaId: from });
-    return { select: () => ({ lean: async () => ({ _id: "chat-id", conversationMemory: {
+    assert.equal(filter.account, account._id);
+    assert.equal(filter.blockedAt, null);
+    assert.deepEqual(filter.awaitingCustomerMessage, { $ne: true });
+    const value = filter.customerWaId === from ? { _id: "chat-id", conversationMemory: {
       summary: "Customer asked about the lamp. OTP: 123456", importantFacts: ["Needs two lamps"],
-    } }) }) };
+    }, checkout: { token: "sensitive-token", customer: { name: "Aman", address: "Test Road", pincode: "834001" },
+      items: [{ sourceType: "shop-product", sourceId: "66b000000000000000000001", quantity: 2 }] },
+    repairDraft: { data: { repairType: "Fan", message: "Makes a buzzing sound", pincode: "834001" } } } : null;
+    return { select() { return this; }, maxTimeMS() { return this; }, lean: async () => value };
   });
   t.mock.method(Message, "find", (filter) => {
+    messageQueries += 1;
     assert.equal(filter.account, account._id);
     assert.equal(filter.customerWaId, from);
     assert.equal(filter.conversation, "chat-id");
-    assert.deepEqual(filter.$or.map((item) => item.sender), ["customer", "ai"]);
-    return { select: () => ({ sort: () => ({ limit: () => ({ lean: async () => [
-      { direction: "outbound", text: "Check https://example.test/private-link" },
-      { direction: "inbound", text: "I need two lamps" },
-    ] }) }) }) };
+    assert.ok(filter.type.$in.includes("audio"));
+    return {
+      select() { return this; }, sort() { return this; }, limit() { return this; }, maxTimeMS() { return this; },
+      skip(count) { assert.equal(count, (messageQueries - 1) * 16); return this; },
+      lean: async () => [
+        { sender: "admin", text: "Check https://example.test/private-link" },
+        { sender: "customer", text: "I need two lamps" },
+      ],
+    };
   });
   const makeTools = (phone) => createVoiceTools({ call: { _id: "voice", phone }, account, consent: createConfirmation() });
   assert.equal((await makeTools(null).recall_whatsapp_chat.execute({})).status, "verified_number_required");
+  assert.equal((await makeTools(fromOtherChat).recall_whatsapp_chat.execute({})).status, "no_chat_history");
   const result = await makeTools(from).recall_whatsapp_chat.execute({});
   assert.equal(result.status, "found");
-  assert.doesNotMatch(JSON.stringify(result), /123456|https:\/\//);
+  assert.doesNotMatch(JSON.stringify(result), /123456|https:\/\/|sensitive-token/);
   assert.equal(result.chat.recentMessages[0].text, "I need two lamps");
+  assert.equal(result.chat.recentMessages[1].speaker, "admin");
   assert.deepEqual(result.chat.importantFacts, ["Needs two lamps"]);
+  assert.equal(result.chat.checkout.delivery.pincode, "834001");
+  assert.equal(result.chat.checkout.items[0].quantity, 2);
+  assert.equal(result.chat.repairDraft.repairType, "Fan");
+  const older = await makeTools(from).recall_whatsapp_chat.execute({ page: 2 });
+  assert.equal(older.chat.page, 2);
+  assert.equal(older.chat.checkout, undefined);
 });
 
 test("Realtime uses provider interruption and noise reduction, ignores stale transcript IDs and closes on fatal errors", async () => {
