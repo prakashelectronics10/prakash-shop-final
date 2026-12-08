@@ -8,9 +8,13 @@ const { STOREFRONT_ORIGIN } = require("./promotionService");
 const { recordMessage } = require("./whatsappConversationService");
 const { getMarketingEligibility, registerMarketingContacts } = require("./whatsappMarketingAudienceService");
 const { buildMarketingComponents, loadMarketingTemplate, sendMarketingTemplate } = require("./whatsappMarketingDeliveryService");
+const { refreshMarketingReceipts } = require("./whatsappMarketingReceiptService");
 
 const INDIA_MARKETING_RATE = 0.8631;
 const CLAIM_EXPIRY_MS = 2 * 60 * 1000;
+const DELIVERY_GRACE_MS = 90_000;
+const META_MARKETING_LIMIT = 131049;
+const MARKETING_LIMIT_WAIT_MS = 24 * 60 * 60 * 1000;
 const BATCH_SIZE = 12;
 const marketingPricing = { indiaRate: INDIA_MARKETING_RATE, currency: "INR", effectiveDate: "2026-10-01" };
 const line = (value) => String(value || "").replace(/\s+/g, " ").trim();
@@ -23,21 +27,69 @@ function publishedOfferFilter(now = new Date()) {
   };
 }
 
-function serializeCampaign(campaign, { includeFailures = false } = {}) {
+function serializeCampaign(campaign, { includeFailures = false, now = Date.now() } = {}) {
   const counts = { queued: 0, sending: 0, sent: 0, failed: 0, skipped: 0, unconfirmed: 0 };
-  for (const recipient of campaign.recipients) counts[recipient.status] += 1;
-  const { queued, sending, sent, failed, skipped, unconfirmed } = counts;
+  const issues = [];
+  let delivered = 0;
+  let deliveryFailures = 0;
+  let limited = 0;
+  let waitingForReceipt = false;
+  for (const recipient of campaign.recipients) {
+    counts[recipient.status] += 1;
+    if (recipient.deliveryStatus === "delivered" || recipient.deliveryStatus === "read") delivered += 1;
+    else if (recipient.deliveryStatus === "failed") deliveryFailures += 1;
+    else if (recipient.status === "sent" && now - +(recipient.acceptedAt || campaign.updatedAt) < DELIVERY_GRACE_MS) {
+      waitingForReceipt = true;
+    }
+    if (recipient.errorCode === META_MARKETING_LIMIT || recipient.reason === "marketing_limit") limited += 1;
+    const state = recipient.deliveryStatus === "failed" ? "failed" : recipient.status;
+    if (includeFailures && issues.length < 100 && ["failed", "skipped", "unconfirmed"].includes(state)) {
+      const limitedAt = recipient.deliveryAt || recipient.acceptedAt || campaign.updatedAt;
+      const retryAfter = recipient.retryAfter || (recipient.errorCode === META_MARKETING_LIMIT && limitedAt
+        ? new Date(+limitedAt + MARKETING_LIMIT_WAIT_MS) : undefined);
+      issues.push({ number: recipient.number, status: state, errorCode: recipient.errorCode, reason: recipient.reason, retryAfter });
+    }
+  }
+  const { queued, sending, sent, skipped, unconfirmed } = counts;
+  const failed = counts.failed + deliveryFailures;
   const status = sending ? "sending" : queued ? (sent || failed || unconfirmed ? "sending" : "queued") :
-    failed || skipped || unconfirmed ? "completed_with_errors" : "completed";
+    waitingForReceipt ? "awaiting_delivery" : failed || skipped || unconfirmed ? "completed_with_errors" : "completed";
   const total = campaign.recipients.length;
   return {
     id: campaign._id, title: campaign.title, createdAt: campaign.createdAt,
-    status, total, sent, failed, skipped, unconfirmed,
+    status, total, sent, delivered, awaitingDelivery: sent - delivered - deliveryFailures, failed, skipped, unconfirmed, limited,
     estimatedCost: Math.round((total - skipped) * campaign.unitRate * 100) / 100,
-    ...(includeFailures && { recipients: campaign.recipients
-      .filter(({ status: state }) => ["failed", "skipped", "unconfirmed"].includes(state))
-      .slice(0, 100).map(({ number, status: state, errorCode }) => ({ number, status: state, errorCode })) }),
+    ...(includeFailures && { recipients: issues }),
   };
+}
+
+async function getMarketingLimits(account, numbers) {
+  if (numbers && !numbers.length) return new Map();
+  const now = Date.now();
+  const selected = numbers && new Set(numbers);
+  const campaigns = await Campaign.find({
+    account: account._id,
+    updatedAt: { $gte: new Date(now - MARKETING_LIMIT_WAIT_MS) },
+    recipients: { $elemMatch: {
+      ...(numbers && { number: { $in: numbers } }),
+      $or: [{ status: "sent", deliveryRank: null }, { errorCode: META_MARKETING_LIMIT }],
+    } },
+  }).select("account updatedAt recipients").lean();
+  for (const campaign of campaigns) {
+    campaign.recipients = campaign.recipients.filter(({ status, number, errorCode, deliveryRank }) =>
+      (!selected || selected.has(number)) && (errorCode === META_MARKETING_LIMIT || (status === "sent" && !deliveryRank)));
+  }
+  await refreshMarketingReceipts(campaigns, account.phoneNumberId);
+  const limited = new Map();
+  for (const campaign of campaigns) {
+    for (const recipient of campaign.recipients) {
+      if (recipient.errorCode !== META_MARKETING_LIMIT) continue;
+      const time = recipient.deliveryAt || recipient.acceptedAt || campaign.updatedAt;
+      const until = +time + MARKETING_LIMIT_WAIT_MS;
+      if (until > now && until > +(limited.get(recipient.number) || 0)) limited.set(recipient.number, new Date(until));
+    }
+  }
+  return limited;
 }
 
 function publicImageUrl(value) {
@@ -56,7 +108,10 @@ function publicImageUrl(value) {
 async function queueCampaign({ account, adminId, input }) {
   const id = createHash("sha256").update(`${account._id}:${input.requestId}`).digest("hex");
   const existing = await Campaign.findById(id).lean();
-  if (existing) return serializeCampaign(existing);
+  if (existing) {
+    await refreshMarketingReceipts([existing], account.phoneNumberId);
+    return serializeCampaign(existing);
+  }
 
   const offerId = input.offerId || input.offerUrlSuffix;
   const offer = offerId && await Offer.findOne({ ...publishedOfferFilter(), _id: offerId })
@@ -92,13 +147,21 @@ async function queueCampaign({ account, adminId, input }) {
   if (newContacts.length) await registerMarketingContacts(account, newContacts, adminId);
   const eligible = await getMarketingEligibility(account, numbers);
   if (!eligible.size) throw new AppError("Select at least one contact with marketing permission.", 400);
+  const limits = await getMarketingLimits(account, [...eligible]);
+  if ([...eligible].every((number) => limits.has(number))) {
+    throw new AppError("Meta recently limited delivery to the selected contacts. Wait at least 24 hours from the last refusal before trying them again.", 409);
+  }
 
   try {
     const campaign = await Campaign.create({
       _id: id, account: account._id, createdBy: adminId, offer: offer._id,
       title, description, imageUrl, code, templateId: template.id, withoutCode,
       unitRate: INDIA_MARKETING_RATE,
-      recipients: numbers.map((number) => ({ number, status: eligible.has(number) ? "queued" : "skipped" })),
+      recipients: numbers.map((number) => {
+        if (!eligible.has(number)) return { number, status: "skipped" };
+        const retryAfter = limits.get(number);
+        return retryAfter ? { number, status: "skipped", reason: "marketing_limit", retryAfter } : { number, status: "queued" };
+      }),
     });
     return serializeCampaign(campaign);
   } catch (error) {
@@ -139,6 +202,12 @@ async function deliverNextCampaignRecipient() {
       return true;
     }
 
+    const retryAfter = (await getMarketingLimits(account, [number])).get(number);
+    if (retryAfter) {
+      await finish("skipped", { reason: "marketing_limit", retryAfter });
+      return true;
+    }
+
     const template = await loadMarketingTemplate(account, { withoutCode: campaign.withoutCode });
     if (!template?.canSend || template.id !== campaign.templateId) {
       await finish("failed");
@@ -152,7 +221,9 @@ async function deliverNextCampaignRecipient() {
   } catch (error) {
     const errorCode = Number(error.payload?.error?.code);
     const rejected = error.status >= 400 && error.status < 500;
-    if (attempts < 3 && (!attempted || error.status === 429)) {
+    if (errorCode === META_MARKETING_LIMIT) {
+      await finish("failed", { errorCode, deliveryAt: new Date() });
+    } else if (attempts < 3 && (!attempted || error.status === 429)) {
       await finish("queued", { notBefore: new Date(Date.now() + 15_000 * attempts) });
     } else {
       await finish(attempted && !rejected ? "unconfirmed" : "failed", Number.isInteger(errorCode) ? { errorCode } : {});
@@ -165,7 +236,11 @@ async function deliverNextCampaignRecipient() {
     await finish("unconfirmed");
     return true;
   }
-  await finish("sent", { waMessageId });
+  const acceptedAt = new Date();
+  await finish("sent", { waMessageId, acceptedAt });
+  await refreshMarketingReceipts([{
+    _id: campaign._id, account: campaign.account, recipients: [{ number, waMessageId, status: "sent", acceptedAt }],
+  }], account.phoneNumberId).catch(() => logger.warn("whatsapp.marketing_receipt_sync_failed", { campaignId: campaign._id }));
   try {
     await recordMessage({
       accountId: account._id, customerWaId: number, direction: "outbound", sender: "admin",
@@ -208,5 +283,5 @@ function startWhatsAppMarketingWorker() {
   void run();
 }
 
-module.exports = { queueCampaign, serializeCampaign, publishedOfferFilter, marketingPricing,
+module.exports = { queueCampaign, serializeCampaign, getMarketingLimits, publishedOfferFilter, marketingPricing,
   deliverNextCampaignRecipient, startWhatsAppMarketingWorker };

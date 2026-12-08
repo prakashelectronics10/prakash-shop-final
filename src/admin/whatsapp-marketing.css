@@ -402,6 +402,13 @@
   overflow-wrap: anywhere;
 }
 
+.wam-contact-status small,
+.wam-result-recipient-status small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted, #536477);
+}
+
 .wam-empty {
   padding: 14px;
   color: var(--muted, #536477);
@@ -478,6 +485,10 @@
   justify-content: space-between;
   gap: 9px;
   padding: 7px 10px;
+}
+
+.wam-result-recipient-status {
+  text-align: end;
 }
 
 .wam-notice,

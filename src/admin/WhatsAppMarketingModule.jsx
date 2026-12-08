@@ -6,7 +6,8 @@ import "./whatsapp-marketing.css";
 
 const endpoint = "/whatsapp/admin/marketing";
 const approved = new Set(["APPROVED", "ACTIVE"]);
-const inProgress = new Set(["queued", "sending", "processing"]);
+const queueInProgress = new Set(["queued", "sending", "processing"]);
+const deliveryPollLimitMs = 95_000;
 const emptyDraft = { title: "", description: "", imageUrl: "", offerUrlSuffix: "", code: "" };
 const rupees = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" });
 const dateTime = new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" });
@@ -19,12 +20,26 @@ const reasonLabels = {
   no_opt_in: "Consent needed",
   consent_required: "Consent needed",
   invalid_number: "Invalid number",
+  marketing_limit: "WhatsApp marketing limit",
   unsupported_market: "Unsupported market",
   unsupported_number: "Unsupported number",
+};
+const deliveryErrorLabels = {
+  131049: "WhatsApp marketing limit",
+  131050: "Recipient opted out of marketing",
+};
+const campaignStatusLabels = {
+  awaiting_delivery: "Awaiting delivery",
+  completed_with_errors: "Completed with issues",
 };
 
 const idOf = (item) => String(item?.id || item?._id || "");
 const canUseTemplate = (template) => template?.canSend ?? approved.has(template?.status);
+
+function formatRetryAfter(value) {
+  const date = value && new Date(value);
+  return date && Number.isFinite(+date) ? dateTime.format(date) : "";
+}
 
 function normalizeNumber(value) {
   if (!/^\+?[\d ()-]+$/.test(value)) return "";
@@ -164,15 +179,23 @@ function RecipientPicker({ contacts, selected, setSelected, addContact, busy }) 
         <button type="button" className="wam-text-button" onClick={() => setSelected(new Set())} disabled={busy || !selected.size}>Clear</button>
       </div>
       <ul className="wam-contact-list" aria-label="WhatsApp contacts" tabIndex={0}>
-        {visibleContacts.map(({ number, name, eligible, reason, newContact }) => (
-          <li key={number}>
-            <label className="wam-contact">
-              <input type="checkbox" checked={eligible && selected.has(number)} disabled={!eligible || busy} onChange={() => toggle(number)} />
-              <span className="wam-contact-name"><strong>{name || "WhatsApp contact"}</strong><small>+{number}</small></span>
-              {(newContact || !eligible) && <span className="wam-contact-status">{newContact ? "Added" : reasonLabels[reason] || reason || "Unavailable"}</span>}
-            </label>
-          </li>
-        ))}
+        {visibleContacts.map(({ number, name, eligible, reason, newContact, retryAfter }) => {
+          const retryTime = formatRetryAfter(retryAfter);
+          return (
+            <li key={number}>
+              <label className="wam-contact">
+                <input type="checkbox" checked={eligible && selected.has(number)} disabled={!eligible || busy} onChange={() => toggle(number)} />
+                <span className="wam-contact-name"><strong>{name || "WhatsApp contact"}</strong><small>+{number}</small></span>
+                {(newContact || !eligible) && (
+                  <span className="wam-contact-status">
+                    {newContact ? "Added" : reasonLabels[reason] || reason || "Unavailable"}
+                    {retryTime && <small>Check again after {retryTime}</small>}
+                  </span>
+                )}
+              </label>
+            </li>
+          );
+        })}
         {!visibleContacts.length && <li className="wam-empty">{query ? "No contacts match your search." : "No saved contacts on this account."}</li>}
       </ul>
       <form className="wam-add-contact" onSubmit={addNumber}>
@@ -193,26 +216,48 @@ function RecipientPicker({ contacts, selected, setSelected, addContact, busy }) 
   );
 }
 
-function CampaignResult({ campaign, statusError }) {
-  const running = inProgress.has(campaign.status);
+function CampaignResult({ campaign, statusError, deliveryCheckPaused }) {
+  const { total, delivered = 0, awaitingDelivery = 0, failed = 0, skipped = 0, unconfirmed = 0, limited = 0 } = campaign;
+  const running = queueInProgress.has(campaign.status);
+  const hasLimitedRecipients = limited > 0 || campaign.recipients?.some(({ errorCode, reason }) =>
+    Number(errorCode) === 131049 || reason === "marketing_limit");
   return (
     <section className="wam-result" aria-live="polite">
       <h3>{running ? "Campaign in progress" : "Campaign summary"}</h3>
-      <p>{campaign.total} recipient{campaign.total === 1 ? "" : "s"}</p>
+      <p>{total} recipient{total === 1 ? "" : "s"}</p>
       <dl>
-        <div><dt>Accepted</dt><dd>{campaign.sent || 0}</dd></div>
-        <div><dt>Failed</dt><dd>{campaign.failed || 0}</dd></div>
-        <div><dt>Skipped</dt><dd>{campaign.skipped || 0}</dd></div>
-        {Boolean(campaign.unconfirmed) && <div><dt>Unconfirmed</dt><dd>{campaign.unconfirmed}</dd></div>}
+        <div><dt>Delivered</dt><dd>{delivered}</dd></div>
+        <div><dt>Awaiting delivery</dt><dd>{awaitingDelivery}</dd></div>
+        <div><dt>Failed</dt><dd>{failed}</dd></div>
+        <div><dt>Skipped</dt><dd>{skipped}</dd></div>
+        {unconfirmed > 0 && <div><dt>Unconfirmed</dt><dd>{unconfirmed}</dd></div>}
       </dl>
+      {hasLimitedRecipients && (
+        <p className="wam-notice">WhatsApp limited marketing delivery for one or more recipients (131049). Wait at least 24 hours before trying those numbers again.</p>
+      )}
+      {awaitingDelivery > 0 && (
+        <p className="wam-muted">
+          {deliveryCheckPaused || campaign.status !== "awaiting_delivery"
+            ? "Delivery receipts can arrive later. Use Refresh status to check again."
+            : "Waiting for delivery confirmation from WhatsApp."}
+        </p>
+      )}
       {statusError && <p className="wam-error" role="status">{statusError}</p>}
       {campaign.recipients?.length > 0 && (
         <ul className="wam-result-list" aria-label="Recipients who need attention">
-          {campaign.recipients.map(({ number, status, reason, errorCode }, index) => (
-            <li key={number || index}><strong>{number ? "+" + number : "WhatsApp contact"}</strong>
-              <span>{reasonLabels[reason] || status?.replace(/_/g, " ") || "Queued"}{errorCode ? " · " + errorCode : ""}</span>
-            </li>
-          ))}
+          {campaign.recipients.map(({ number, status, reason, errorCode, retryAfter }, index) => {
+            const label = deliveryErrorLabels[errorCode] || reasonLabels[reason] ||
+              campaignStatusLabels[status] || status?.replace(/_/g, " ") || "Queued";
+            const retryTime = formatRetryAfter(retryAfter);
+            return (
+              <li key={number || index}><strong>{number ? "+" + number : "WhatsApp contact"}</strong>
+                <span className="wam-result-recipient-status">
+                  {label}{errorCode ? " · Meta " + errorCode : ""}
+                  {retryTime && <small>Check again after {retryTime}</small>}
+                </span>
+              </li>
+            );
+          })}
         </ul>
       )}
     </section>
@@ -234,6 +279,7 @@ export default function WhatsAppMarketingModule({ offer, offers: availableOffers
   const [campaigns, setCampaigns] = useState(null);
   const [submitError, setSubmitError] = useState("");
   const [statusError, setStatusError] = useState("");
+  const [deliveryCheckPaused, setDeliveryCheckPaused] = useState(false);
   const [busy, setBusy] = useState(false);
   const audienceAccount = useRef("");
   const request = useRef(null);
@@ -274,9 +320,16 @@ export default function WhatsAppMarketingModule({ offer, offers: availableOffers
   }, [apiFetch, offer, activeAccount, refresh, activeCampaign, campaignState]);
 
   useEffect(() => {
-    if (!activeCampaign || !activeAccount || !inProgress.has(campaignState)) return undefined;
+    const awaitingReceipt = campaignState === "awaiting_delivery";
+    if (!activeCampaign || !activeAccount || (!queueInProgress.has(campaignState) && !awaitingReceipt)) return undefined;
     let timeout;
     const controller = new AbortController();
+    const receiptTimeout = awaitingReceipt ? window.setTimeout(() => {
+      controller.abort();
+      window.clearTimeout(timeout);
+      setStatusError("");
+      setDeliveryCheckPaused(true);
+    }, deliveryPollLimitMs) : undefined;
     async function updateStatus() {
       try {
         const query = new URLSearchParams({ accountId: activeAccount });
@@ -285,7 +338,7 @@ export default function WhatsAppMarketingModule({ offer, offers: availableOffers
         if (controller.signal.aborted) return;
         setCampaign(response.data);
         setStatusError("");
-        if (!inProgress.has(response.data?.status)) return;
+        if (response.data?.status !== "awaiting_delivery" && !queueInProgress.has(response.data?.status)) return;
       } catch {
         if (controller.signal.aborted) return;
         setStatusError("Could not refresh the campaign. Trying again shortly.");
@@ -293,7 +346,11 @@ export default function WhatsAppMarketingModule({ offer, offers: availableOffers
       timeout = window.setTimeout(updateStatus, 2500);
     }
     timeout = window.setTimeout(updateStatus, 1200);
-    return () => { controller.abort(); window.clearTimeout(timeout); };
+    return () => {
+      controller.abort();
+      window.clearTimeout(timeout);
+      window.clearTimeout(receiptTimeout);
+    };
   }, [apiFetch, activeCampaign, activeAccount, campaignState]);
 
   const contacts = useMemo(() => {
@@ -333,6 +390,11 @@ export default function WhatsAppMarketingModule({ offer, offers: availableOffers
       return "";
     }
     if (previous && !freshConsentReasons.has(previous.reason)) {
+      if (previous.reason === "marketing_limit") {
+        const retryTime = formatRetryAfter(previous.retryAfter);
+        return retryTime ? "WhatsApp marketing limit. Check again after " + retryTime + "." :
+          "WhatsApp marketing limit. Wait at least 24 hours before trying again.";
+      }
       return reasonLabels[previous.reason] || "This contact cannot receive marketing messages.";
     }
     setManual((values) => [...values, number]);
@@ -357,6 +419,7 @@ export default function WhatsAppMarketingModule({ offer, offers: availableOffers
     setSubmitError("");
     setStep("recipients");
     setModalOpen(true);
+    setRefresh((value) => value + 1);
   }
 
   function close() {
@@ -388,6 +451,7 @@ export default function WhatsAppMarketingModule({ offer, offers: availableOffers
       request.current = null;
       setCampaign(response.data);
       setStatusError("");
+      setDeliveryCheckPaused(false);
       setStep("result");
     } catch (error) {
       setSubmitError(error.message || "The campaign could not be submitted. Try again.");
@@ -405,6 +469,7 @@ export default function WhatsAppMarketingModule({ offer, offers: availableOffers
       const query = new URLSearchParams({ accountId: activeAccount });
       const { data } = await apiFetch(endpoint + "/campaigns/" + encodeURIComponent(id) + "?" + query, { cache: "no-store" });
       setCampaign(data);
+      setDeliveryCheckPaused(false);
       setStep("result");
       setModalOpen(true);
     } catch (error) {
@@ -495,7 +560,7 @@ export default function WhatsAppMarketingModule({ offer, offers: availableOffers
                 {campaigns.map((item) => (
                   <li key={idOf(item)}>
                     <div><strong>{item.title}</strong>
-                      <small>{item.createdAt && dateTime.format(new Date(item.createdAt))} · {item.status?.replace(/_/g, " ")} · {item.sent || 0}/{item.total} accepted</small>
+                      <small>{item.createdAt && dateTime.format(new Date(item.createdAt))} · {campaignStatusLabels[item.status] || item.status?.replace(/_/g, " ")} · {item.delivered || 0}/{item.total} delivered</small>
                     </div>
                     <button type="button" className="wam-text-button" disabled={busy || audienceLoading} onClick={() => openCampaign(idOf(item))}>View details</button>
                   </li>
@@ -508,7 +573,10 @@ export default function WhatsAppMarketingModule({ offer, offers: availableOffers
       {modalOpen && (
         <Modal title={step === "result" ? "WhatsApp campaign" : "Send WhatsApp offer"}
           subtitle={currentDraft.title} onClose={close} busy={busy}
-          footer={step === "result" ? <button type="button" className="wam-button wam-primary" onClick={close}><Check size={16} /> Done</button>
+          footer={step === "result" ? <>
+            <button type="button" className="wam-button" disabled={busy} onClick={() => openCampaign(activeCampaign)}><RefreshCw size={16} /> Refresh status</button>
+            <button type="button" className="wam-button wam-primary" disabled={busy} onClick={close}><Check size={16} /> Done</button>
+          </>
             : <>{cost}<div className="wam-footer-actions">
               <button type="button" className="wam-button" disabled={busy} onClick={step === "confirm" ? () => setStep("recipients") : close}>
                 {step === "confirm" ? "Back" : "Cancel"}
@@ -541,7 +609,8 @@ export default function WhatsAppMarketingModule({ offer, offers: availableOffers
               {submitError && <p className="wam-error" role="alert">{submitError}</p>}
             </section>
           )}
-          {step === "result" && campaign && <CampaignResult campaign={campaign} statusError={statusError} />}
+          {step === "result" && campaign &&
+            <CampaignResult campaign={campaign} statusError={statusError} deliveryCheckPaused={deliveryCheckPaused} />}
         </Modal>
       )}
     </>

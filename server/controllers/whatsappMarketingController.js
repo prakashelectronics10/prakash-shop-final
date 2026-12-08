@@ -6,7 +6,8 @@ const asyncHandler = require("../utils/asyncHandler");
 const AppError = require("../utils/AppError");
 const { listMarketingContacts, normalizeMarketingNumber } = require("../services/whatsappMarketingAudienceService");
 const { loadMarketingTemplate } = require("../services/whatsappMarketingDeliveryService");
-const { publishedOfferFilter, queueCampaign, marketingPricing, serializeCampaign } = require("../services/whatsappMarketingCampaignService");
+const { getMarketingLimits, publishedOfferFilter, queueCampaign, marketingPricing, serializeCampaign } = require("../services/whatsappMarketingCampaignService");
+const { refreshMarketingReceipts } = require("../services/whatsappMarketingReceiptService");
 
 const objectId = z.string().regex(/^[a-f\d]{24}$/i);
 const phone = z.string().transform(normalizeMarketingNumber)
@@ -62,8 +63,13 @@ const getMarketingAudience = asyncHandler(async (req, res) => {
     account ? audienceTemplate(account) : null,
     Offer.find(publishedOfferFilter()).select("title description imageUrl code").sort({ updatedAt: -1 }).lean(),
   ]);
+  const limits = account ? await getMarketingLimits(account, contacts.filter(({ eligible }) => eligible).map(({ number }) => number)) : new Map();
+  const audience = contacts.map((contact) => {
+    const retryAfter = limits.get(contact.number);
+    return retryAfter ? { ...contact, eligible: false, reason: "marketing_limit", retryAfter } : contact;
+  });
   const offers = published.map(({ _id, ...offer }) => ({ id: String(_id), ...offer }));
-  res.json({ success: true, data: { accounts, accountId: account ? String(account._id) : "", contacts, template, pricing: marketingPricing, offers } });
+  res.json({ success: true, data: { accounts, accountId: account ? String(account._id) : "", contacts: audience, template, pricing: marketingPricing, offers } });
 });
 
 const createMarketingCampaign = asyncHandler(async (req, res) => {
@@ -77,13 +83,15 @@ const getMarketingCampaign = asyncHandler(async (req, res) => {
   if (!/^[a-f\d]{64}$/.test(req.params.id)) throw new AppError("Campaign not found.", 404);
   const campaign = await Campaign.findOne({ _id: req.params.id, account: account._id }).lean();
   if (!campaign) throw new AppError("Campaign not found.", 404);
+  await refreshMarketingReceipts([campaign], account.phoneNumberId);
   res.json({ success: true, data: serializeCampaign(campaign, { includeFailures: true }) });
 });
 
 const listMarketingCampaigns = asyncHandler(async (req, res) => {
   const account = await marketingAccount(req.query.accountId);
   const campaigns = await Campaign.find({ account: account._id }).sort({ createdAt: -1 }).limit(15)
-    .select("_id title createdAt unitRate recipients.status").lean();
+    .select("_id account title createdAt updatedAt unitRate recipients").lean();
+  await refreshMarketingReceipts(campaigns, account.phoneNumberId);
   res.json({ success: true, data: campaigns.map((campaign) => serializeCampaign(campaign)) });
 });
 

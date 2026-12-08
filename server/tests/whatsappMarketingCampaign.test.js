@@ -5,6 +5,7 @@ const Account = require("../models/WhatsAppAccount");
 const Offer = require("../models/Offer");
 const audience = require("../services/whatsappMarketingAudienceService");
 const delivery = require("../services/whatsappMarketingDeliveryService");
+const receipts = require("../services/whatsappMarketingReceiptService");
 const conversation = require("../services/whatsappConversationService");
 
 test("campaigns reject pending templates, queue checked numbers once, and recheck permission at delivery", async (t) => {
@@ -17,12 +18,28 @@ test("campaigns reject pending templates, queue checked numbers once, and rechec
   let stored;
   let claimed;
   let permission = true;
+  const eligibleNumbers = new Set(["919876543210"]);
   let failure;
+  let recent = [];
+  let pendingReceipt;
   const query = (value) => ({ select() { return this; }, lean: async () => value });
   t.mock.method(Offer, "findOne", ({ _id }) => query(_id === offer._id ? offer : null));
   t.mock.method(Offer, "exists", async () => true);
   t.mock.method(Account, "findOne", () => query(account));
   t.mock.method(Campaign, "findById", () => query(stored));
+  t.mock.method(Campaign, "find", (filter) => {
+    assert.equal(filter.account, account._id);
+    return query(structuredClone(recent));
+  });
+  t.mock.method(receipts, "refreshMarketingReceipts", async (campaigns, phoneNumberId) => {
+    assert.equal(phoneNumberId, account.phoneNumberId);
+    for (const campaign of campaigns) {
+      for (const recipient of campaign.recipients) {
+        if (recipient.waMessageId === pendingReceipt?.waMessageId && pendingReceipt) Object.assign(recipient, pendingReceipt);
+      }
+    }
+    return campaigns;
+  });
   const create = t.mock.method(Campaign, "create", async (value) => { stored = value; return stored; });
   t.mock.method(Campaign, "findOneAndUpdate", (filter, update) => {
     assert.equal(filter.recipients.$elemMatch.status, "queued");
@@ -32,7 +49,7 @@ test("campaigns reject pending templates, queue checked numbers once, and rechec
   const update = t.mock.method(Campaign, "updateOne", async () => ({ modifiedCount: 1 }));
   const register = t.mock.method(audience, "registerMarketingContacts", async () => {});
   t.mock.method(audience, "getMarketingEligibility", async (_account, numbers) =>
-    new Set(permission ? numbers.filter((number) => number === checked) : []));
+    new Set(permission ? numbers.filter((number) => eligibleNumbers.has(number)) : []));
   t.mock.method(delivery, "loadMarketingTemplate", async () => ({ id: "template-id", copyCode: true, canSend: status === "APPROVED", status }));
   const preflight = t.mock.method(delivery, "buildMarketingComponents", () => []);
   const send = t.mock.method(delivery, "sendMarketingTemplate", async () => {
@@ -40,7 +57,7 @@ test("campaigns reject pending templates, queue checked numbers once, and rechec
     return { messages: [{ id: "wamid.success" }] };
   });
   const record = t.mock.method(conversation, "recordMessage", async () => {});
-  const { queueCampaign, deliverNextCampaignRecipient } = require("../services/whatsappMarketingCampaignService");
+  const { queueCampaign, deliverNextCampaignRecipient, serializeCampaign } = require("../services/whatsappMarketingCampaignService");
   const args = { account, adminId: "admin", input: { requestId: "same-request", offerId: offer._id,
     numbers: [checked, checked, skipped], newContacts: [{ number: checked, consent: true }, { number: unchecked, consent: true }] } };
 
@@ -81,4 +98,40 @@ test("campaigns reject pending templates, queue checked numbers once, and rechec
   await deliverNextCampaignRecipient();
   assert.equal(update.mock.calls.at(-1).arguments[1].$set["recipients.$.status"], "unconfirmed");
   assert.equal(record.mock.callCount(), 1);
+
+  const failureAt = new Date(Date.now() - 30_000);
+  pendingReceipt = { waMessageId: "wamid.prior", errorCode: 131049, deliveryStatus: "failed", deliveryRank: 2, deliveryAt: failureAt };
+  recent = [{ _id: "prior", account: account._id, updatedAt: failureAt,
+    recipients: [{ number: checked, status: "sent", waMessageId: pendingReceipt.waMessageId }] }];
+  const sendsBeforeLimit = send.mock.callCount();
+  await deliverNextCampaignRecipient();
+  const blocked = update.mock.calls.at(-1).arguments[1].$set;
+  assert.equal(blocked["recipients.$.status"], "skipped");
+  assert.equal(blocked["recipients.$.reason"], "marketing_limit");
+  assert.equal(+blocked["recipients.$.retryAfter"], +failureAt + 86_400_000);
+  assert.equal(send.mock.callCount(), sendsBeforeLimit);
+
+  stored = null;
+  await assert.rejects(queueCampaign(args), /Wait at least 24 hours/);
+  assert.equal(create.mock.callCount(), 1);
+  eligibleNumbers.add(skipped);
+  const mixed = await queueCampaign(args);
+  assert.equal(mixed.skipped, 1);
+  assert.equal(mixed.limited, 1);
+  assert.equal(stored.recipients[0].reason, "marketing_limit");
+  assert.equal(stored.recipients[1].status, "queued");
+
+  const summary = serializeCampaign({ _id: "status", unitRate: 0.8631, recipients: [
+    { number: checked, status: "sent", ...pendingReceipt },
+    { number: skipped, status: "sent", deliveryStatus: "read" },
+    { number: unchecked, status: "sent", acceptedAt: failureAt },
+  ] }, { includeFailures: true, now: +failureAt + 1000 });
+  assert.equal(summary.status, "awaiting_delivery");
+  assert.equal(summary.sent, 3);
+  assert.equal(summary.delivered, 1);
+  assert.equal(summary.awaitingDelivery, 1);
+  assert.equal(summary.failed, 1);
+  assert.equal(summary.limited, 1);
+  assert.equal(summary.recipients[0].errorCode, 131049);
+  assert.equal(+summary.recipients[0].retryAfter, +failureAt + 86_400_000);
 });
