@@ -39,8 +39,16 @@ const {
 
 const router = express.Router();
 const { getVoiceSettings, updateVoiceSettings, listVoiceCalls, resolveVoiceCallback } = require("../controllers/whatsappVoiceAdminController");
+const {
+  campaignSchema, getMarketingAudience, createMarketingCampaign, getMarketingCampaign, listMarketingCampaigns,
+} = require("../controllers/whatsappMarketingController");
 
 router.use(requireAdmin, requirePermission("manageWhatsApp"));
+
+router.get("/marketing/audience", getMarketingAudience);
+router.get("/marketing/campaigns", listMarketingCampaigns);
+router.post("/marketing/campaigns", validateBody(campaignSchema), createMarketingCampaign);
+router.get("/marketing/campaigns/:id", getMarketingCampaign);
 
 router.get("/voice/settings", getVoiceSettings);
 router.put("/voice/settings", updateVoiceSettings);

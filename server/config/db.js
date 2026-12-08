@@ -38,6 +38,8 @@ async function connectDB() {
   await require("../models/Order").collection.createIndex({ customerReviewNextAttemptAt: 1 }, { sparse: true });
   await require("../models/InvoiceSetting").collection.createIndex({ key: 1 }, { unique: true });
   await require("../models/WhatsAppDeliveryReceipt").collection.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+  await require("../models/WhatsAppMarketingCampaign").createIndexes();
+  await require("../models/WhatsAppCustomerState").createIndexes();
   const cleanup = await revokeAllAdminSessionsOnce();
   if (!cleanup.skipped) {
     logger.info("mongodb.admin_sessions_revoked_once", { modifiedCount: cleanup.modifiedCount });

@@ -22,6 +22,7 @@ const voice = require("../services/whatsappVoiceService");
 const permission = require("../services/whatsappVoicePermissionService");
 const { sendGreetingForAccount } = require("../services/whatsappGreetingService");
 const { shouldIgnoreInbound } = require("../services/whatsappCustomerService");
+const { preferenceCommand, saveMarketingPreference } = require("../services/whatsappMarketingAudienceService");
 
 function requestsOrderHistory(text = "") {
   const message = text.toLowerCase().trim().replace(/[.!?]+$/, "");
@@ -148,7 +149,21 @@ exports.handleWhatsAppWebhook = catchAsync(async (req, res) => {
   const conversationEvents = [];
   const reviewReplies = [];
   for (const event of parseInboundWebhook(payload)) {
-    if (await shouldIgnoreInbound(event)) continue;
+    const ignored = await shouldIgnoreInbound(event);
+    const marketingPreference = event.type === "text" ? preferenceCommand(event.text) : null;
+    if (marketingPreference) {
+      if (!env.metaApp.appSecret || (ignored && marketingPreference === "in")) continue;
+      try {
+        const account = await resolveAccountByPhoneNumberId(event.phoneNumberId);
+        if (account) await saveMarketingPreference(account, event, marketingPreference);
+      } catch (error) {
+        logger.warn("whatsapp.marketing.preference_write_failed", { code: error.code });
+        return res.status(503).json({ success: false, message: "Marketing preference temporarily unavailable" });
+      }
+      if (!ignored) conversationEvents.push({ ...event, marketingPreference });
+      continue;
+    }
+    if (ignored) continue;
     if (permission.isPermissionReply(event)) {
       if (env.metaApp.appSecret && env.pulseVoice.enabled && env.pulseVoice.outboundEnabled) {
         try {
@@ -230,10 +245,11 @@ exports.handleWhatsAppWebhook = catchAsync(async (req, res) => {
           rawType: event.type,
           mediaId: event.mediaId || "",
           channel: "whatsapp",
+          ...(event.marketingPreference && { marketingPreference: event.marketingPreference }),
         },
       });
 
-      if (duplicate) continue;
+      if (duplicate || event.marketingPreference) continue;
 
       if (env.metaApp.appSecret && event.messageId && ((event.type === "text" && event.text)
         || (["image", "audio", "document", "video", "sticker"].includes(event.type) && event.mediaId))) {

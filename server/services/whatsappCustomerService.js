@@ -36,7 +36,9 @@ async function manageCustomer(conversationId, action) {
         conversation: conversation._id, account: conversation.account, direction: "inbound", createdAt: { $gte: deletedThrough },
       }).session(session);
       await CustomerState.updateOne({ _id: key }, { $max: { deletedThrough },
-        $set: { lastDeletedMessageHashes: recentIds.filter(Boolean).map(hash) }, $unset: { blockedAt: 1 },
+        $set: { lastDeletedMessageHashes: recentIds.filter(Boolean).map(hash) },
+        $unset: { blockedAt: 1, marketingAccount: 1, marketingNumber: 1, marketingName: 1,
+          marketingManualConsentAt: 1, marketingConsentRecordedBy: 1, marketingOptInAt: 1 },
       }, { upsert: true, session });
       await Message.deleteMany({ conversation: conversation._id, account: conversation.account }, { session });
       await Greeting.deleteOne({ account: conversation.account, customerWaId: conversation.customerWaId }, { session });
@@ -52,4 +54,4 @@ async function manageCustomer(conversationId, action) {
   });
 }
 
-module.exports = { getCustomerState, shouldIgnoreInbound, manageCustomer };
+module.exports = { customerKey, getCustomerState, shouldIgnoreInbound, manageCustomer };

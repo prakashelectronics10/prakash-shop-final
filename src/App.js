@@ -293,10 +293,18 @@ function PublicShell({ children, siteData = true, showFloatingActions = true, sh
 
 function App() {
   const search = window.location.search;
+  const path = window.location.pathname;
+  const marketingOfferId = /^\/updates\/(?:%7b%7b1%7d%7d|\{\{1\}\})([a-f0-9]{24})\/?$/i.exec(path)?.[1];
+  const promotionPath = marketingOfferId ? '/updates/' + marketingOfferId.toLowerCase() : path.replace(/\/$/, '');
 
   useEffect(() => {
     const params = new URLSearchParams(search);
     const pathname = window.location.pathname;
+    if (marketingOfferId) {
+      window.history.replaceState({}, '', promotionPath + search + window.location.hash);
+      updateRouteMeta(promotionPath, search);
+      return;
+    }
     const legacyPage = String(params.get('page') || '').trim().toLowerCase();
     const legacyDestination = pathname === '/' ? LEGACY_PAGE_ROUTES[legacyPage] : '';
     if (legacyDestination) {
@@ -322,7 +330,7 @@ function App() {
     }
 
     updateRouteMeta(pathname, search);
-  }, [search]);
+  }, [marketingOfferId, promotionPath, search]);
 
   const params = new URLSearchParams(search);
 
@@ -357,11 +365,11 @@ function App() {
     );
   }
 
-  if (/^\/(?:highlights|updates)\/[a-f0-9]{24}\/?$/.test(window.location.pathname)) {
+  if (/^\/(?:highlights|updates)\/[a-f0-9]{24}$/.test(promotionPath)) {
     return (
       <PublicShell>
         <LazyScreen>
-          <PromotionPage path={window.location.pathname.replace(/\/$/, '')} />
+          <PromotionPage path={promotionPath} />
         </LazyScreen>
       </PublicShell>
     );

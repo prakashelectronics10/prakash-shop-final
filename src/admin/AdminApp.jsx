@@ -29,6 +29,7 @@ import { buildPricingPayload, formatINR, resolveProductPricing } from "../utils/
 import { getDefaultServiceWhatsAppDraft, SERVICE_WHATSAPP_DRAFT_LIMIT } from "../utils/serviceWhatsAppDraft";
 import InvoiceModule from "./InvoiceModule";
 import ManageWhatsAppModule from "./ManageWhatsAppModule";
+import WhatsAppMarketingModule from "./WhatsAppMarketingModule";
 import OrdersModule from "./OrdersModule";
 import ProductReviewsModule from "./ProductReviewsModule";
 import AdminToggle from "./AdminToggle";
@@ -103,6 +104,7 @@ const sectionCards = [
   { key: "admins", label: "Admins", note: "Manage admin accounts", superOnly: true },
   { key: "pulseAI", label: "Pulse AI Instructions", note: "Train live responses with editable behavior rules" },
   { key: "manageWhatsApp", label: "Manage WhatsApp", note: "Business accounts, greeting messages, and Cloud API" },
+  { key: "marketing", permission: "manageWhatsApp", label: "Marketing", note: "WhatsApp campaigns and recipients" },
   { key: "notificationEmails", label: "Email Notifications", note: "Booking and Pulse AI demand-alert recipients", superOnly: true },
   { key: "bookings", label: "Bookings", note: "Repair requests and status" },
   { key: "orders", label: "Orders", note: "Paid orders, delivery details and status" },
@@ -778,6 +780,9 @@ function App() {
         {active === "manageWhatsApp" && (
           <ManageWhatsAppModule apiFetch={apiFetch} />
         )}
+        {active === "marketing" && (
+          <WhatsAppMarketingModule apiFetch={apiFetch} offers={data.offers} />
+        )}
         {active === "bookings" && (
           <BookingsManager bookings={data.bookings} runAction={runAction} busy={busy} />
         )}
@@ -834,7 +839,7 @@ function App() {
           <ShopHighlightsManager content={data.content} runAction={runAction} busy={busy} />
         )}
         {active === "offers" && (
-          <OfferManager offers={data.offers} runAction={runAction} busy={busy} />
+          <OfferManager offers={data.offers} runAction={runAction} busy={busy} canMarket={canAccessSection(admin, "marketing")} />
         )}
         {active === "testimonials" && (
           <TestimonialsManager content={data.content} runAction={runAction} busy={busy} />
@@ -2655,12 +2660,13 @@ function contactToForm(contact) {
   };
 }
 
-function OfferManager({ offers, runAction, busy }) {
+function OfferManager({ offers, runAction, busy, canMarket }) {
   const empty = { title: "", description: "", code: "", imageUrl: "", ctaLabel: "Book now", ctaHref: "#contact", isActive: true, displayOrder: 0 };
   const [form, setForm] = useState(empty);
   const [editingId, setEditingId] = useState("");
   const [formOpen, setFormOpen] = useState(false);
   const [openOfferId, setOpenOfferId] = useState("");
+  const [marketingOffer, setMarketingOffer] = useState(null);
   const batch = useBatchSelection(offers);
 
   const reset = () => {
@@ -2670,10 +2676,11 @@ function OfferManager({ offers, runAction, busy }) {
   };
 
   const save = () => runAction(async () => {
-    await apiFetch(editingId ? `/admin/offers/${editingId}` : "/admin/offers", {
+    const response = await apiFetch(editingId ? `/admin/offers/${editingId}` : "/admin/offers", {
       method: editingId ? "PUT" : "POST",
       body: JSON.stringify(form),
     });
+    if (response.data?._id) setOpenOfferId(response.data._id);
     reset();
   }, "Offer saved");
 
@@ -2687,7 +2694,7 @@ function OfferManager({ offers, runAction, busy }) {
   }, "Offers deleted");
 
   return (
-    <div className="manager-grid list-only">
+    <div className="manager-grid list-only offer-manager">
       <section className="list-panel glass-panel">
         <div className="list-panel-toolbar">
           <h2>Offers</h2>
@@ -2733,13 +2740,26 @@ function OfferManager({ offers, runAction, busy }) {
             onSelect={(checked) => batch.toggleOne(offer._id, checked)}
             disabled={busy}
           >
-            <p>{offer.description || "No description added."}</p>
-            <div className="detail-grid compact-details">
-              <Detail label="CTA" value={offer.ctaLabel || "Not set"} />
-              <Detail label="Link" value={offer.ctaHref || "Not set"} />
-              <Detail label="Display Order" value={offer.displayOrder ?? 0} />
+            <div className={`offer-expanded${offer.imageUrl ? " has-image" : ""}`}>
+              {offer.imageUrl && <img src={offer.imageUrl} alt={offer.title || "Offer artwork"} loading="lazy" />}
+              <div className="offer-expanded-details">
+                {offer.description && <p>{offer.description}</p>}
+                <div className="detail-grid compact-details">
+                  <Detail label="CTA" value={offer.ctaLabel || "Not set"} />
+                  <Detail label="Display order" value={offer.displayOrder ?? 0} />
+                  <Detail label="Link" value={offer.ctaHref || "Not set"} />
+                  <Detail label="Code" value={offer.code || "—"} />
+                </div>
+              </div>
             </div>
             <div className="button-row">
+              {canMarket && (
+                <button className="offer-marketing-button icon-text" type="button" disabled={busy || offer.isActive === false ||
+                  (offer.startsAt && new Date(offer.startsAt) > new Date()) ||
+                  (offer.endsAt && new Date(offer.endsAt) <= new Date())} onClick={() => setMarketingOffer(offer)}>
+                  <Send size={15} /> Send on WhatsApp
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -2781,6 +2801,7 @@ function OfferManager({ offers, runAction, busy }) {
         <ImageField value={form.imageUrl} onChange={(imageUrl) => setForm({ ...form, imageUrl })} />
         <Toggle label="Active" checked={form.isActive} onChange={(isActive) => setForm({ ...form, isActive })} />
       </AdminFormModal>
+      {marketingOffer && <WhatsAppMarketingModule apiFetch={apiFetch} offer={marketingOffer} onClose={() => setMarketingOffer(null)} />}
     </div>
   );
 }

@@ -122,6 +122,9 @@ test("published services and products advertise the same canonical URLs that ope
   assert.match(externalHtml, /href="https:\/\/publisher\.example\/announcement"/);
   const updateHtml = await fetch(`${base}${updatePath}`).then((response) => response.text());
   assertCanonical(updateHtml, updatePath);
+  const whatsappOffer = await fetch(`${base}/updates/%7B%7B1%7D%7D${update._id}?utm_source=whatsapp`, { redirect: "manual" });
+  assert.equal(whatsappOffer.status, 301);
+  assert.equal(whatsappOffer.headers.get("location"), `${updatePath}?utm_source=whatsapp`);
   assert.match(updateHtml, /<h1>Workshop update<\/h1>/);
   assert.match(updateHtml, /Now taking cooler repair bookings/);
   assert.equal(readSchema(updateHtml, "data-promotion-seo")["@graph"][0]["@type"], "Article");
