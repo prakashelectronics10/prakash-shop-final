@@ -1,3 +1,5 @@
+const { STOREFRONT_DOMAIN } = require("../config/storefront");
+
 const configuredHost = (value) => {
   const raw = String(value || "").trim();
   if (!raw) return "";
@@ -9,6 +11,8 @@ const configuredHost = (value) => {
 };
 
 const DEFAULT_SITE_HOSTS = new Set([
+  STOREFRONT_DOMAIN,
+  `www.${STOREFRONT_DOMAIN}`,
   "prakashshop.in",
   "www.prakashshop.in",
   "localhost",

@@ -31,7 +31,7 @@ const TermsConditionsPage = lazy(() => import('./components/site/LegalPages').th
 const ShippingPolicyPage = lazy(() => import('./components/site/LegalPages').then((module) => ({ default: module.ShippingPolicyPage })));
 const ReturnRefundPolicyPage = lazy(() => import('./components/site/LegalPages').then((module) => ({ default: module.ReturnRefundPolicyPage })));
 
-const SITE_URL = 'https://prakashshop.in';
+const SITE_URL = 'https://prakashelectronics.in';
 const ADMIN_ROUTE = '/prakash-control-panel@1999';
 const LEGACY_PAGE_ROUTES = {
   'learn-more': '/learn-more',

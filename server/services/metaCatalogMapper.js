@@ -11,7 +11,7 @@ const {
   selectionLabels,
 } = require("../utils/productVariants");
 
-const DEFAULT_ORIGIN = "https://prakashshop.in";
+const { STOREFRONT_ORIGIN } = require("../config/storefront");
 
 class MetaProductValidationError extends Error {
   constructor(message) {
@@ -25,7 +25,7 @@ function cleanText(value, fallback = "", maxLength = 5000) {
   return String(value || fallback).replace(/\s+/g, " ").trim().slice(0, maxLength);
 }
 
-function toHttpsUrl(value, origin = DEFAULT_ORIGIN) {
+function toHttpsUrl(value, origin = STOREFRONT_ORIGIN) {
   const source = String(value || "").trim();
   if (!source) return "";
   let parsed;
@@ -99,7 +99,7 @@ function catalogRetailerId(product, combination) {
 
 function mapSingleProductToMeta(product, {
   sourceType = "shop-product",
-  origin = DEFAULT_ORIGIN,
+  origin = STOREFRONT_ORIGIN,
   combination = null,
   itemGroupId = "",
 } = {}) {

@@ -57,7 +57,7 @@ const {
 const CANONICAL_ORIGIN = STOREFRONT_ORIGIN;
 const STOREFRONT_HOST_ALIASES = new Set([
   "www.prakashshop.in",
-  "prakashelectronics.in",
+  "prakashshop.in",
   "www.prakashelectronics.in",
 ]);
 
@@ -80,7 +80,7 @@ app.use(
       directives: {
         defaultSrc: ["'self'"],
         baseUri: ["'self'"],
-        connectSrc: ["'self'", "https://prakashshop.in", "https://www.prakashshop.in", "https://formspree.io", "https://api.razorpay.com", "https://*.razorpay.com"],
+        connectSrc: ["'self'", CANONICAL_ORIGIN, "https://prakashshop.in", "https://www.prakashshop.in", "https://formspree.io", "https://api.razorpay.com", "https://*.razorpay.com"],
         fontSrc: ["'self'", "https:", "data:"],
         formAction: ["'self'"],
         frameAncestors: ["'self'"],

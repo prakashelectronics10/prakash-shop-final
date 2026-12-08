@@ -20,8 +20,6 @@ function validateRuntimeConfig() {
   ];
 
   if (env.nodeEnv === "production") {
-    if (!env.corsOrigins.includes("https://prakashshop.in")) missing.push("CORS_ORIGINS:https://prakashshop.in");
-    if (!env.corsOrigins.includes("https://www.prakashshop.in")) missing.push("CORS_ORIGINS:https://www.prakashshop.in");
     if (!env.cookieSecure) missing.push("COOKIE_SECURE=true");
   }
 

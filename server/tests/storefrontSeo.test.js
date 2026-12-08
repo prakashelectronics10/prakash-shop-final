@@ -8,7 +8,7 @@ const ProjectPart = require("../models/ProjectPart");
 const Product = require("../models/Product");
 const SiteContent = require("../models/SiteContent");
 
-const origin = "https://prakashshop.in";
+const origin = "https://prakashelectronics.in";
 const service = {
   slug: "ac repair",
   title: "AC Repair",
@@ -172,15 +172,15 @@ test("published services and products advertise the same canonical URLs that ope
   assert.doesNotMatch(home, initialServices);
   const products = await fetch(`${base}/products`).then((response) => response.text());
   assert.match(products, /href="\/product\/bluetooth-speaker">Bluetooth Speaker/);
-  assert.match(products, /<link rel="amphtml" href="https:\/\/prakashshop\.in\/amp\/products" \/>/);
+  assert.match(products, /<link rel="amphtml" href="https:\/\/prakashelectronics\.in\/amp\/products" \/>/);
   const amp = await fetch(`${base}/amp/products`);
   assert.equal(amp.status, 200);
   assert.match(amp.headers.get("cache-control"), /max-age=120/);
   const ampHtml = await amp.text();
   assert.match(ampHtml, /<html amp lang="en">/);
-  assert.match(ampHtml, /<link rel="canonical" href="https:\/\/prakashshop\.in\/products">/);
+  assert.match(ampHtml, /<link rel="canonical" href="https:\/\/prakashelectronics\.in\/products">/);
   const wiringHtml = await fetch(`${base}/wiring-parts`).then((response) => response.text());
-  assert.match(wiringHtml, /<link rel="amphtml" href="https:\/\/prakashshop\.in\/amp\/wiring-parts" \/>/);
+  assert.match(wiringHtml, /<link rel="amphtml" href="https:\/\/prakashelectronics\.in\/amp\/wiring-parts" \/>/);
   for (const path of ["/pulse-ai", "/booking", "/contact", "/about", "/gallery", "/privacy-policy", "/learn-more"]) {
     const page = await fetch(`${base}${path}`);
     assert.equal(page.status, 200);
@@ -196,7 +196,18 @@ test("published services and products advertise the same canonical URLs that ope
     if (path === "/learn-more") assert.deepEqual(JSON.parse(initialServices.exec(html)[1]), [service]);
   }
 
-  const legacyHost = { redirect: "manual", headers: { "x-forwarded-host": "prakashelectronics.in" } };
+  const primaryHost = { redirect: "manual", headers: { "x-forwarded-host": "prakashelectronics.in", origin } };
+  const primary = await fetch(base, primaryHost);
+  assert.equal(primary.status, 200);
+  assert.equal(primary.headers.get("location"), null);
+  assert.equal(primary.headers.get("access-control-allow-origin"), origin);
+  assertCanonical(await primary.text(), "/");
+
+  const www = await fetch(base, { method: "HEAD", redirect: "manual", headers: { "x-forwarded-host": "www.prakashelectronics.in" } });
+  assert.equal(www.status, 301);
+  assert.equal(www.headers.get("location"), `${origin}/`);
+
+  const legacyHost = { redirect: "manual", headers: { "x-forwarded-host": "prakashshop.in" } };
   for (const path of ["/", "/contact", "/amp/products", "/product/bluetooth-speaker", "/learn-more?service=ac%20repair"]) {
     const response = await fetch(`${base}${path}`, legacyHost);
     assert.equal(response.status, 301, path);
@@ -207,7 +218,7 @@ test("published services and products advertise the same canonical URLs that ope
   }
   const proxiedAlias = await new Promise((resolve, reject) => {
     http.get(`${base}/learn-more`, { headers: {
-      host: "www.prakashelectronics.in", "x-forwarded-host": "origin.example",
+      host: "www.prakashshop.in", "x-forwarded-host": "origin.example",
     } }, (response) => {
       response.resume();
       resolve(response);

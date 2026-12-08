@@ -49,6 +49,8 @@ const geminiModelCooldowns = new Map();
 const FALLBACK_MODELS = ["gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"];
 const RETIRED_MODELS = new Set(["gemini-2.0-flash", "gemini-2.0-flash-001", "gemini-2.0-flash-lite", "gemini-2.0-flash-lite-001"]);
 const SITE_HOSTS = [
+  "prakashshop.in",
+  "www.prakashshop.in",
   env.productionDomain,
   (() => {
     try { return new URL(env.productionUrl).hostname; } catch (_error) { return ""; }

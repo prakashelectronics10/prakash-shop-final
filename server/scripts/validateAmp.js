@@ -5,7 +5,7 @@ const {
   renderAmpProductPage,
 } = require("../services/ampPageService");
 
-const origin = "https://prakashshop.in";
+const { STOREFRONT_ORIGIN: origin } = require("../config/storefront");
 const sampleProduct = {
   identifier: "amp-validation-product",
   name: "AMP Validation Product",

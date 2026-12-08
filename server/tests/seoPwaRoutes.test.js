@@ -24,7 +24,7 @@ test("robots allows public rendering data and keeps the API out of the index", a
     assert.match(robots, /Allow: \/api\/shop-products\/public\//);
     assert.match(robots, /Allow: \/api\/project-parts\/public\//);
     assert.doesNotMatch(robots, /Disallow: \/(?:cart|checkout|orders|prakash-control-panel)/);
-    assert.match(robots, /Sitemap: https:\/\/prakashshop\.in\/sitemap\.xml/);
+    assert.match(robots, /Sitemap: https:\/\/prakashelectronics\.in\/sitemap\.xml/);
     const publicSite = await fetch(`${baseUrl}/api/public/site`);
     assert.equal(publicSite.status, 200);
     assert.equal(publicSite.headers.get("x-robots-tag"), "noindex");
@@ -34,7 +34,7 @@ test("robots allows public rendering data and keeps the API out of the index", a
 test("sitemap lists canonical service URLs and no legacy page query URLs", async () => {
   await withServer(async (baseUrl) => {
     const sitemap = await fetch(`${baseUrl}/sitemap.xml`).then((response) => response.text());
-    assert.match(sitemap, /https:\/\/prakashshop\.in\/learn-more\?service=/);
+    assert.match(sitemap, /https:\/\/prakashelectronics\.in\/learn-more\?service=/);
     assert.match(sitemap, /xmlns:image="http:\/\/www\.google\.com\/schemas\/sitemap-image\/1\.1"/);
     assert.match(sitemap, /<image:image>/);
     assert.doesNotMatch(sitemap, /\?page=learn-more/);
@@ -130,13 +130,13 @@ test("products route exposes the mobile-compatible OG image without a host redir
     const response = await fetch(`${baseUrl}/products`);
     const html = await response.text();
     assert.equal(response.status, 200);
-    assert.match(html, /<link rel="canonical" href="https:\/\/prakashshop\.in\/products"(?: data-server-detail-seo)? \/>/);
-    assert.match(html, /<meta property="og:image" content="https:\/\/prakashshop\.in\/og-image-shop-products\.jpg\?v=20260910-mobile" \/>/);
-    assert.match(html, /<meta property="og:image:secure_url" content="https:\/\/prakashshop\.in\/og-image-shop-products\.jpg\?v=20260910-mobile" \/>/);
+    assert.match(html, /<link rel="canonical" href="https:\/\/prakashelectronics\.in\/products"(?: data-server-detail-seo)? \/>/);
+    assert.match(html, /<meta property="og:image" content="https:\/\/prakashelectronics\.in\/og-image-shop-products\.jpg\?v=20260910-mobile" \/>/);
+    assert.match(html, /<meta property="og:image:secure_url" content="https:\/\/prakashelectronics\.in\/og-image-shop-products\.jpg\?v=20260910-mobile" \/>/);
     assert.match(html, /<meta property="og:image:type" content="image\/jpeg" \/>/);
     assert.match(html, /<meta property="og:image:width" content="1200" \/>/);
     assert.match(html, /<meta property="og:image:height" content="630" \/>/);
-    assert.match(html, /<meta name="twitter:image" content="https:\/\/prakashshop\.in\/og-image-shop-products\.jpg\?v=20260910-mobile" \/>/);
+    assert.match(html, /<meta name="twitter:image" content="https:\/\/prakashelectronics\.in\/og-image-shop-products\.jpg\?v=20260910-mobile" \/>/);
     assert.match(html, /<meta name="twitter:image:alt" content="Prakash Electronics shop products in Chitarpur" \/>/);
   });
 });

@@ -1,5 +1,6 @@
 const path = require("path");
 const dotenv = require("dotenv");
+const { STOREFRONT_DOMAIN, STOREFRONT_ORIGIN } = require("./storefront");
 
 dotenv.config({ path: path.join(__dirname, "..", ".env") });
 
@@ -28,9 +29,9 @@ const forceSecureCookies = bool(process.env.FORCE_SECURE_COOKIES, false);
 const env = {
   nodeEnv,
   port: number(process.env.PORT, 5000),
-  productionDomain: process.env.PRODUCTION_DOMAIN || "prakashshop.in",
-  productionUrl: process.env.PRODUCTION_URL || "https://prakashshop.in",
-  frontendUrl: process.env.FRONTEND_URL || process.env.CLIENT_URL || process.env.PRODUCTION_URL || "https://prakashshop.in",
+  productionDomain: process.env.PRODUCTION_DOMAIN || STOREFRONT_DOMAIN,
+  productionUrl: process.env.PRODUCTION_URL || STOREFRONT_ORIGIN,
+  frontendUrl: process.env.FRONTEND_URL || process.env.CLIENT_URL || process.env.PRODUCTION_URL || STOREFRONT_ORIGIN,
   mongoUri: process.env.MONGODB_URI || "",
   jwtSecret: process.env.JWT_SECRET || "",
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || "10y",
@@ -53,7 +54,7 @@ const env = {
     replyTo: process.env.MAIL_REPLY_TO || process.env.MAIL_SUPPORT_EMAIL || "",
     supportEmail: process.env.MAIL_SUPPORT_EMAIL || process.env.MAIL_REPLY_TO || "",
     supportPhone: process.env.MAIL_SUPPORT_PHONE || "",
-    websiteUrl: process.env.MAIL_WEBSITE_URL || process.env.PRODUCTION_URL || "https://prakashshop.in",
+    websiteUrl: process.env.MAIL_WEBSITE_URL || process.env.PRODUCTION_URL || STOREFRONT_ORIGIN,
   },
   smtp: {
     host: process.env.SMTP_HOST || "",
@@ -72,12 +73,16 @@ const env = {
     apiUrl: process.env.BREVO_API_URL || "https://api.brevo.com/v3/smtp/email",
     enabled: bool(process.env.BREVO_ENABLED, true),
   },
-  corsOrigins: csv(process.env.CORS_ORIGINS, [
-    "https://prakashshop.in",
-    "https://www.prakashshop.in",
-    "http://localhost:3000",
-    "http://127.0.0.1:3000",
-  ]),
+  // Render installations can already have a CORS override listing only the former domain.
+  corsOrigins: [...new Set([
+    STOREFRONT_ORIGIN,
+    ...csv(process.env.CORS_ORIGINS, [
+      "https://prakashshop.in",
+      "https://www.prakashshop.in",
+      "http://localhost:3000",
+      "http://127.0.0.1:3000",
+    ]),
+  ])],
   adminEmail: process.env.ADMIN_EMAIL || "",
   adminPassword: process.env.ADMIN_PASSWORD || "",
   cloudinary: {

@@ -11,11 +11,11 @@ services:
       - key: NODE_ENV
         value: production
       - key: PRODUCTION_DOMAIN
-        value: prakashshop.in
+        value: prakashelectronics.in
       - key: PRODUCTION_URL
-        value: https://prakashshop.in
+        value: https://prakashelectronics.in
       - key: FRONTEND_URL
-        value: https://prakashshop.in
+        value: https://prakashelectronics.in
       - key: REACT_APP_API_URL
         value: /api
       - key: GENERATE_SOURCEMAP
@@ -33,7 +33,7 @@ services:
       - key: MAIL_FROM_NAME
         value: Prakash Electronics
       - key: MAIL_WEBSITE_URL
-        value: https://prakashshop.in
+        value: https://prakashelectronics.in
       - key: MAIL_REPLY_TO
         sync: false
       - key: MAIL_SUPPORT_EMAIL

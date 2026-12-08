@@ -1,3 +1,4 @@
+const { STOREFRONT_ORIGIN } = require("../config/storefront");
 const ShopProduct = require("../models/ShopProduct");
 const ProjectPart = require("../models/ProjectPart");
 const { availableStockQuantity } = require("../utils/inventory");
@@ -75,8 +76,8 @@ function feedProduct(product, origin, stockField, publicOffer = null) {
   return rows.join("\n");
 }
 
-async function buildGoogleMerchantFeed(origin = "https://prakashshop.in") {
-  const safeOrigin = String(origin || "https://prakashshop.in").replace(/\/+$/, "");
+async function buildGoogleMerchantFeed(origin = STOREFRONT_ORIGIN) {
+  const safeOrigin = String(origin || STOREFRONT_ORIGIN).replace(/\/+$/, "");
   const fields = "name slug shortDescription description mrp discountPercent price quantity stock availability imageUrl images sku brand gtin mpn condition productType googleProductCategory weight isActive";
   const [shopProducts, projectParts, publicCoupons] = await Promise.all([
     ShopProduct.find({ isActive: true }).select(fields).lean(),

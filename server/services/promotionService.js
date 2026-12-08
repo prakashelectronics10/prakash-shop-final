@@ -1,6 +1,6 @@
 const { findProductForMetadata, productDetailPath } = require("./productMetadataService");
+const { STOREFRONT_ORIGIN } = require("../config/storefront");
 
-const STOREFRONT_ORIGIN = "https://prakashshop.in";
 const STORE_HOSTS = new Set(["prakashshop.in", "prakashelectronics.in"]);
 const PUBLIC_PATHS = new Set([
   "/", "/products", "/wiring-parts", "/pulse-ai", "/booking", "/about", "/contact", "/gallery",
