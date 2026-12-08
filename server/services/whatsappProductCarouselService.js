@@ -64,12 +64,17 @@ async function findTemplate(account, count) {
 
 async function uploadCardImage(creds, imageUrl) {
   return cachedRequest(mediaCache, `${creds.phoneNumberId}:${imageUrl}`, 60 * 60_000, async () => {
-    const image = await downloadPublicArtwork(imageUrl);
+    // The storefront may serve AVIF via Cloudinary f_auto. Keep that
+    // optimization for the website, but normalize carousel media for WhatsApp.
+    const image = await downloadPublicArtwork(imageUrl, { allowAvif: true });
     if (!image) throw new Error("Product photo could not be downloaded");
-    const jpeg = image.mimeType === "image/webp"
-      ? await sharp(image.buffer, { limitInputPixels: 25_000_000 }).rotate()
-        .resize({ width: 1600, height: 1600, fit: "inside", withoutEnlargement: true }).jpeg().toBuffer()
-      : null;
+    let jpeg = null;
+    if (["image/webp", "image/avif"].includes(image.mimeType)) {
+      const pipeline = sharp(image.buffer, { limitInputPixels: 25_000_000 }).rotate()
+        .resize({ width: 1600, height: 1600, fit: "inside", withoutEnlargement: true });
+      if (image.mimeType === "image/avif") pipeline.flatten({ background: "#ffffff" });
+      jpeg = await pipeline.jpeg().toBuffer();
+    }
     const mimeType = jpeg ? "image/jpeg" : image.mimeType;
     const body = new FormData();
     body.set("messaging_product", "whatsapp");
