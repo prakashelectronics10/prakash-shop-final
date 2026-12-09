@@ -15,6 +15,7 @@ import AITextLoading from "../ui/ai-text-loading";
 import { LottieSvgAnimation } from "./LottieSvgAnimation";
 import { PulseOrbAnimation } from "./PulseOrbAnimation";
 import { OptimizedImage } from "./OptimizedImage";
+import { Lightbox } from "./Lightbox";
 import { ProductRatingBadge } from "./ProductRatingBadge";
 import { getIcon } from "./iconMap";
 import cartImage from "../../assets/cart-icon.webp";
@@ -672,6 +673,72 @@ const FormattedMessage = memo(function FormattedMessage({
   );
 });
 
+// Sent attachments belong to the message, but not to the text surface.
+const SentUserMessage = memo(function SentUserMessage({ message }) {
+  const attachments = message.images || EMPTY_REVEAL_PRODUCTS;
+  const [previewIndex, setPreviewIndex] = useState(null);
+  const photos = useMemo(() => attachments
+    .filter((image) => image.preview)
+    .map((image) => ({ id: image.id, src: image.preview, label: image.name || "Uploaded image" })),
+  [attachments]);
+  const unavailable = attachments.length - photos.length;
+  const closePreview = useCallback(() => setPreviewIndex(null), []);
+  const hasText = Boolean(String(message.text || "").trim());
+
+  return (
+    <div className="ai-user-content">
+      {photos.length > 0 && (
+        <div
+          className={`ai-sent-images${photos.length === 1 ? " is-single" : photos.length === 2 ? " is-pair" : " is-multi"}`}
+          role="group"
+          aria-label="Sent images"
+        >
+          {photos.map((photo, index) => (
+            <button
+              type="button"
+              className="ai-sent-image-tile"
+              key={photo.id || `${photo.label}-${index}`}
+              aria-label={`Preview ${photo.label}`}
+              onClick={() => setPreviewIndex(index)}
+            >
+              <OptimizedImage
+                src={photo.src}
+                alt={photo.label}
+                className="ai-sent-image"
+                maxWidth={640}
+                fallbackSrc={null}
+                draggable={false}
+              />
+            </button>
+          ))}
+        </div>
+      )}
+      {unavailable > 0 && (
+        <div className="ai-sent-image-unavailable">
+          <Images size={14} aria-hidden="true" />
+          <span>{unavailable === 1 ? "1 image" : `${unavailable} images`} · preview unavailable after reload</span>
+        </div>
+      )}
+      {hasText && (
+        <div className="ai-bubble-user">
+          <div className="ai-message-body">
+            <FormattedMessage text={message.text} />
+          </div>
+        </div>
+      )}
+      {photos.length > 0 && (
+        <Lightbox
+          items={photos}
+          index={previewIndex}
+          showCounter={photos.length > 1}
+          onClose={closePreview}
+          onIndexChange={setPreviewIndex}
+        />
+      )}
+    </div>
+  );
+});
+
 function offlinePulseMessage(promptText, imageCount = 0) {
   const prompt = String(promptText || "").toLowerCase();
   if (imageCount > 0) {
@@ -1281,9 +1348,8 @@ export function ScienceAIPage() {
                   <PulseOrbAnimation className="pulse-orb-animation--avatar" deferUntilVisible />
                 </div>
               )}
-              <div
-                className={message.role === "user" ? "ai-bubble-user" : "ai-reply"}
-              >
+              {message.role === "user" ? <SentUserMessage message={message} /> : (
+              <div className="ai-reply">
                 {message.images?.length > 0 && (
                   <div className="ai-message-images-pro">
                     {message.images
@@ -1305,9 +1371,9 @@ export function ScienceAIPage() {
                   <FormattedMessage
                     text={message.text}
                     revealEnd={message.id === replyReveal?.id ? replyReveal.end : null}
-                    suggestions={message.role === "ai" ? message.suggestions : undefined}
-                    linkCards={message.role === "ai" ? message.linkCards : undefined}
-                    inlineProducts={message.role === "ai" ? message.inlineProducts : undefined}
+                    suggestions={message.suggestions}
+                    linkCards={message.linkCards}
+                    inlineProducts={message.inlineProducts}
                   />
 
                 </div>
@@ -1325,7 +1391,7 @@ export function ScienceAIPage() {
                   <WebsiteLinkChips links={message.linkCards} serviceIcons={serviceIcons} />
                 )}
               </div>
-       
+              )}
             </article>
           ))}
           {replyStatus?.sessionId === session.id && (

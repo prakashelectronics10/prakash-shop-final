@@ -12133,26 +12133,119 @@ body.pulse-ai-route-active .science-ai-chat {
   color: var(--ai-text);
 }
 
+/* User messages align as a stack. Photos sit on the chat canvas, never
+   inside the colored text bubble. */
+.science-ai-page .ai-user-content {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  width: min(620px, 88%);
+  min-width: 0;
+  gap: 8px;
+  margin-block: 4px;
+}
+
 .science-ai-page .ai-bubble-user {
-  position: relative;
-  width: auto;
-  max-width: min(620px, 100%);
-  margin: 8px 0 8px auto;
-  padding: 1.15rem 1.3rem;
-  border: 1px solid rgba(96, 165, 250, 0.3);
-  border-radius: 20px 20px 4px 20px;
-  color: #f8fafc;
-  background: linear-gradient(135deg, rgba(15, 159, 143, 0.96), rgba(37, 99, 235, 0.92));
-  box-shadow: 0 14px 34px rgba(37, 99, 235, 0.18);
-  backdrop-filter: blur(16px) saturate(145%);
-  -webkit-backdrop-filter: blur(16px) saturate(145%);
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0.72rem 1rem;
+  border: 1px solid rgba(94, 234, 212, 0.16);
+  border-radius: 20px;
+  color: #eaf6fa;
+  background: #213a4b;
+  box-shadow: 0 2px 8px rgba(2, 6, 23, 0.08);
+  overflow-wrap: anywhere;
 }
 
 .science-ai-page.light .ai-bubble-user {
-  border-color: rgba(59, 130, 246, 0.2);
-  color: #18314f;
-  background: linear-gradient(135deg, #ebf4ff 55%, #dbeafe 100%);
-  box-shadow: 0 10px 28px rgba(96, 165, 250, 0.14);
+  color: #16354a;
+  border-color: rgba(63, 118, 145, 0.16);
+  background: #e4eff6;
+  box-shadow: 0 2px 8px rgba(38, 79, 101, 0.06);
+}
+
+.science-ai-page .ai-sent-images {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: flex-end;
+  gap: 7px;
+  width: min(100%, 404px);
+  min-width: 0;
+}
+
+.science-ai-page .ai-sent-images.is-pair {
+  width: min(100%, 270px);
+}
+
+.science-ai-page .ai-sent-images.is-single {
+  width: auto;
+  max-width: 100%;
+}
+
+.science-ai-page .ai-sent-image-tile {
+  display: block;
+  box-sizing: border-box;
+  flex: 0 0 calc((100% - 14px) / 3);
+  min-width: 0;
+  aspect-ratio: 4 / 3;
+  padding: 0;
+  border: 1px solid var(--ai-line);
+  border-radius: 15px;
+  overflow: hidden;
+  background: var(--ai-panel-soft);
+  box-shadow: 0 2px 6px rgba(2, 6, 23, 0.07);
+  cursor: zoom-in;
+}
+
+.science-ai-page .ai-sent-images.is-pair .ai-sent-image-tile {
+  flex-basis: calc((100% - 7px) / 2);
+}
+
+.science-ai-page .ai-sent-images.is-single .ai-sent-image-tile {
+  flex: 0 1 auto;
+  width: auto;
+  max-width: min(100%, 300px);
+  aspect-ratio: auto;
+}
+
+.science-ai-page .ai-sent-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.science-ai-page .ai-sent-images.is-single .ai-sent-image {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 280px;
+  object-fit: contain;
+}
+
+.science-ai-page .ai-sent-image-tile:focus-visible {
+  outline: 2px solid #438cb9;
+  outline-offset: 2px;
+}
+
+.science-ai-page .ai-sent-image-unavailable {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 5px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--ai-line);
+  color: var(--ai-muted);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.science-ai-page .ai-sent-image-unavailable svg {
+  flex: 0 0 auto;
 }
 
 .science-ai-page .ai-message-body {
@@ -12166,7 +12259,17 @@ body.pulse-ai-route-active .science-ai-chat {
 }
 
 .science-ai-page .ai-bubble-user .ai-message-body {
-  font-weight: 500;
+  min-height: 0;
+  font-size: 1rem;
+  font-weight: 450;
+  line-height: 1.55;
+  letter-spacing: normal;
+}
+
+.science-ai-page .ai-bubble-user .ai-formatted-text {
+  line-height: inherit;
+  gap: 0.25rem;
+  white-space: pre-wrap;
 }
 
 .science-ai-page .ai-message-images-pro {
@@ -12266,8 +12369,26 @@ body.pulse-ai-route-active .science-ai-chat {
 }
 
 @media (max-width: 560px) {
+  .science-ai-page .ai-user-content {
+    width: 91%;
+    gap: 7px;
+  }
+
   .science-ai-page .ai-bubble-user {
-    padding: 1rem;
+    padding: 0.63rem 0.85rem;
+    border-radius: 18px;
+  }
+
+  .science-ai-page .ai-sent-image-tile {
+    border-radius: 13px;
+  }
+
+  .science-ai-page .ai-sent-images.is-single .ai-sent-image-tile {
+    max-width: min(100%, 252px);
+  }
+
+  .science-ai-page .ai-sent-images.is-single .ai-sent-image {
+    max-height: 240px;
   }
 }
 

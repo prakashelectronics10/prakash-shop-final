@@ -558,3 +558,120 @@ test("changing composer height reserves space without pulling an older chat posi
     globalThis.IS_REACT_ACT_ENVIRONMENT = oldActEnvironment;
   }
 });
+
+test("sent attachments stay outside the user bubble, open separately, and send all original image data", async () => {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const storageKey = "prakash:pulse-ai-sessions:v2";
+  const oldActEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  const oldFileReader = window.FileReader;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  window.FileReader = class {
+    readAsDataURL(file) {
+      this.result = `data:${file.type};base64,${file.name === "fan.png" ? "ZmFu" : "bGlnaHQ="}`;
+      queueMicrotask(() => this.onload());
+    }
+  };
+  sessionStorage.removeItem(storageKey);
+  apiRequest.mockClear();
+  apiRequest.mockResolvedValue({ data: { response: "Received images." } });
+
+  const addImages = async (names) => {
+    const picker = container.querySelector('input[type="file"][multiple]');
+    Object.defineProperty(picker, "files", { configurable: true, value: names.map((name) => new File(["sample"], name, { type: "image/png" })) });
+    await act(async () => picker.dispatchEvent(new Event("change", { bubbles: true })));
+  };
+  const writeText = async (text) => {
+    const textarea = container.querySelector("textarea");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set.call(textarea, text);
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  const send = async () => {
+    const button = container.querySelector(".pulse-ai-send");
+    expect(button.disabled).toBe(false);
+    await act(async () => button.click());
+  };
+
+  try {
+    await act(async () => root.render(<CartProvider><ScienceAIPage /></CartProvider>));
+    await addImages(["fan.png", "lights.png"]);
+    expect(container.querySelectorAll(".pulse-attachment-tile")).toHaveLength(2);
+    await writeText("Inspect these photos");
+    await send();
+
+    const message = container.querySelector(".ai-message.user");
+    const stack = message.querySelector(".ai-user-content");
+    const photos = stack.querySelector(".ai-sent-images");
+    const bubble = stack.querySelector(".ai-bubble-user");
+    expect(photos.classList.contains("is-pair")).toBe(true);
+    expect(photos.nextElementSibling).toBe(bubble);
+    expect(bubble.textContent.trim()).toBe("Inspect these photos");
+    expect(bubble.querySelector("img")).toBeNull();
+    expect([...photos.querySelectorAll("img")].map((img) => img.getAttribute("src"))).toEqual([
+      "data:image/png;base64,ZmFu", "data:image/png;base64,bGlnaHQ=",
+    ]);
+    const body = JSON.parse(apiRequest.mock.calls.find(([path]) => path === "/science-ai/chat")[1].body);
+    expect(body.message).toBe("Inspect these photos");
+    expect(body.images).toEqual([
+      { name: "fan.png", mimeType: "image/png", base64: "ZmFu" },
+      { name: "lights.png", mimeType: "image/png", base64: "bGlnaHQ=" },
+    ]);
+
+    const tile = photos.querySelector('[aria-label="Preview lights.png"]');
+    tile.focus();
+    await act(async () => tile.click());
+    expect(document.body.querySelector('[role="dialog"][aria-label="lights.png"] .lightbox-counter').textContent).toContain("2 / 2");
+    await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft" })));
+    expect(document.body.querySelector('[role="dialog"][aria-label="fan.png"]')).not.toBeNull();
+    await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+    expect(document.activeElement).toBe(tile);
+
+    // Sending only an image must not create a blank text bubble.
+    await addImages(["fan.png"]);
+    await send();
+    let latest = [...container.querySelectorAll(".ai-message.user")].at(-1);
+    expect(latest.querySelector(".ai-sent-images.is-single")).not.toBeNull();
+    expect(latest.querySelector(".ai-bubble-user")).toBeNull();
+    await act(async () => latest.querySelector(".ai-sent-image-tile").click());
+    expect([...document.body.querySelectorAll('[role="dialog"][aria-label="fan.png"]')].at(-1).querySelector(".lightbox-counter")).toBeNull();
+    await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+
+    await writeText("Text only");
+    await send();
+    latest = [...container.querySelectorAll(".ai-message.user")].at(-1);
+    expect(latest.querySelector(".ai-sent-images")).toBeNull();
+    expect(latest.querySelector(".ai-bubble-user").textContent.trim()).toBe("Text only");
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    window.FileReader = oldFileReader;
+    apiRequest.mockReset();
+    sessionStorage.removeItem(storageKey);
+    globalThis.IS_REACT_ACT_ENVIRONMENT = oldActEnvironment;
+  }
+});
+
+test("restored image-only messages display attachment metadata instead of an empty bubble", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const storageKey = "prakash:pulse-ai-sessions:v2";
+  const oldActEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  sessionStorage.setItem(storageKey, JSON.stringify({ activeSessionId: "image-history", sessions: [{
+    id: "image-history", messages: [{ role: "user", text: "", images: [{ id: "image-1", name: "fan.png", mimeType: "image/png" }] }],
+  }] }));
+  try {
+    await act(async () => root.render(<CartProvider><ScienceAIPage /></CartProvider>));
+    const message = container.querySelector(".ai-message.user");
+    expect(message.querySelector(".ai-sent-image-unavailable").textContent).toContain("1 image");
+    expect(message.querySelector(".ai-sent-images")).toBeNull();
+    expect(message.querySelector(".ai-bubble-user")).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    sessionStorage.removeItem(storageKey);
+    globalThis.IS_REACT_ACT_ENVIRONMENT = oldActEnvironment;
+  }
+});
