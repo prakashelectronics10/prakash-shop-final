@@ -77,6 +77,7 @@ test("only a verified existing unpaid payment message in this chat can be quoted
     text: "Payment request", meta: { kind: "payment_request", orderId } });
   const order = { _id: "order-a", orderId, source: "whatsapp", whatsappAccount: account._id, whatsappConversation: conversation._id,
     paymentMethod: "online", paymentStatus: "pending", orderStatus: "awaiting_payment", total: 500,
+    items: [{ productName: "Bluetooth Speaker", variantSummary: "Black" }],
     razorpayPaymentLinkId: "plink_A", paymentLinkUrl: "https://rzp.io/i/test-link", paymentRequestMessageId: previous.waMessageId,
     paymentLinkExpiresAt: new Date(Date.now() + 3600000) };
   let orders = [order];
@@ -98,6 +99,9 @@ test("only a verified existing unpaid payment message in this chat can be quoted
   assert.equal((await check()).target.waMessageId, previous.waMessageId);
   assert.equal(fetchLink.mock.callCount(), 1);
   assert.equal(create.mock.callCount(), 0);
+  assert.equal((await check("payment link chahiye")).target.waMessageId, previous.waMessageId);
+  assert.equal((await check("payment link for Bluetooth speaker")).target.waMessageId, previous.waMessageId);
+  assert.match((await check("payment link for fan")).text, /match nahi hua/);
 
   providerLink = { ...providerLink, status: "expired" };
   assert.equal((await check()).target, undefined);

@@ -482,10 +482,13 @@ CONVERSATION_MEMORY: {"summary":"...","importantFacts":[],"openTopics":[]}
   // even if the model happened to select a different set of similar products.
   if (requestKey && selectedProducts.length && !checkoutPatch && !startRepair && !mediaPart &&
       !/\b(?:details?|price|cost|compare|specs?|features?|warranty|how|why|kitna|kaise)\b|कीमत|डिटेल|कैसे|\?/i.test(customerMessage)) {
-    const sameRequest = combined.find((candidate) => candidate.kind === "product" &&
+    const sameRequests = combined.filter((candidate) => candidate.kind === "product" &&
       candidate.message.meta?.productRequestKey === requestKey);
-    if (sameRequest) {
-      const previousProducts = sameRequest.productIds.map((id) => imageCatalog.liveProducts.get(id)).filter(Boolean);
+    const previousCarousel = sameRequests.find((candidate) => candidate.productIds.length >= 2);
+    if (sameRequests.length) {
+      const previousIds = previousCarousel ? previousCarousel.productIds
+        : [...new Set(sameRequests.flatMap((candidate) => candidate.productIds))].slice(0, maxImages);
+      const previousProducts = previousIds.map((id) => imageCatalog.liveProducts.get(id)).filter(Boolean);
       const oldSelectedUrls = selectedProducts.map(({ productUrl }) => productUrl);
       buttons = buttons.filter((button) => !oldSelectedUrls.some((url) => sameProductUrl(url, button.url)));
       images = [...images.filter((item) => item.kind !== "product"), ...previousProducts].slice(0, maxImages);

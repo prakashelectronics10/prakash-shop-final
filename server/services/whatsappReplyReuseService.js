@@ -181,11 +181,28 @@ function sameCustomerNumber(number, waId) {
   return /^\d{10}$/.test(normalize(waId)) && normalize(number) === normalize(waId);
 }
 
+function paymentItemTerms(input) {
+  const requestWords = new Set([
+      "payment", "pay", "razorpay", "upi", "link", "card", "please", "pls", "send", "share", "show", "give", "me",
+      "the", "a", "my", "for", "of", "to", "this", "that", "same", "previous", "old", "again", "order", "id",
+      "can", "could", "would", "you", "i", "want", "need", "provide", "kindly", "resend", "once", "more",
+      "mujhe", "mera", "mere", "do", "de", "dijiye", "bhejo", "bhej", "karo", "kar", "ka", "ki", "ke", "liye",
+      "dobara", "dubara", "phir", "pehle", "wala", "wali", "waala", "hai", "chahiye", "chahie", "dena", "dijiye",
+      "पेमेंट", "पेमैंट", "भुगतान", "यूपीआई", "लिंक", "कार्ड", "मुझे", "दो", "दे", "भेजो", "भेज", "करो", "का", "की",
+      "के", "लिए", "दुबारा", "दोबारा", "फिर", "पहले", "वाला", "ऑर्डर", "इस", "उस", "मेरा", "चाहिए", "दीजिए",
+  ]);
+  return String(input || "").toLowerCase().normalize("NFKC")
+    .replace(/\bpe[a-z0-9]{10}\b/gi, " ")
+    .replace(/[^\p{L}\p{N}\p{M}\s]/gu, " ")
+    .split(/\s+/).filter((word) => word && !requestWords.has(word));
+}
+
 async function previousPaymentReply({ account, conversation, customerMessage }) {
   if (!paymentLinkRequested(customerMessage)) return null;
   const history = await priorMessages(account, conversation, { "meta.kind": { $in: PAYMENT_RESULTS } }, 40);
   const explicitOrder = /\bPE[A-Z0-9]{10}\b/i.exec(String(customerMessage))?.[0]?.toUpperCase();
-  const preferredOrder = explicitOrder || conversation.checkout?.orderId;
+  const itemTerms = explicitOrder ? [] : paymentItemTerms(customerMessage);
+  const preferredOrder = explicitOrder || (!itemTerms.length && conversation.checkout?.orderId);
   const candidates = history.filter((message) => PAYMENT_RESULTS.includes(message.meta?.kind) && message.meta.orderId &&
     (!preferredOrder || same(message.meta.orderId, preferredOrder)));
   if (!candidates.length) return explicitOrder ? { text: "Is Order ID ka pehle bheja hua payment link is chat mein nahi mila. Please order status check karein." } : null;
@@ -195,9 +212,14 @@ async function previousPaymentReply({ account, conversation, customerMessage }) 
     same(message.waMessageId, order.paymentRequestMessageId)) &&
     (order.source === "whatsapp" ? same(order.whatsappAccount, account._id) && same(order.whatsappConversation, conversation._id)
       : order.source === "website" && sameCustomerNumber(order.customer?.whatsappNumber, conversation.customerWaId)));
-  const pending = owned.filter((order) => order.paymentMethod === "online" && order.orderStatus === "awaiting_payment" && ["pending", "failed"].includes(order.paymentStatus));
+  const relevant = itemTerms.length ? owned.filter((order) => {
+    const itemNames = (order.items || []).map((item) => `${item.productName || ""} ${item.variantSummary || ""}`.toLowerCase());
+    return itemTerms.every((term) => itemNames.some((name) => name.includes(term)));
+  }) : owned;
+  if (itemTerms.length && owned.length && !relevant.length) return { text: "Is product ke liye purana payment request match nahi hua. Sahi Order ID bhejein." };
+  const pending = relevant.filter((order) => order.paymentMethod === "online" && order.orderStatus === "awaiting_payment" && ["pending", "failed"].includes(order.paymentStatus));
   if (pending.length > 1 && !preferredOrder) return { text: "Aapke ek se zyada unpaid orders hain. Kis order ka payment link chahiye? Order ID bhejein." };
-  const order = pending[0] || owned[0];
+  const order = pending[0] || relevant[0];
   if (!order) return null;
   const unavailable = (text) => ({ text });
   if (!pending.includes(order)) return unavailable(`Order ${order.orderId} ka purana payment link ab payable nahi hai. Order status check karein; dobara payment na karein.`);
