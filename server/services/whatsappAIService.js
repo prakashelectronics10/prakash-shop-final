@@ -402,10 +402,18 @@ CONVERSATION_MEMORY: {"summary":"...","importantFacts":[],"openTopics":[]}
       })
       .filter(Boolean);
     images = [...new Map(images.map((item) => [`${item.kind}:${item.id}`, item])).values()];
+    const productImages = images.filter((item) => item.kind === "product");
+    const eligibleProducts = productImages.filter((item) => item.productUrl &&
+      typeof item.price === "number" && item.price >= 0);
     if (carouselEnabled) {
-      carouselProducts = images.filter((item) => item.kind === "product" && item.productUrl &&
-        typeof item.price === "number" && item.price >= 0).slice(0, 4);
+      carouselProducts = eligibleProducts.slice(0, 4);
     }
+    // Keep customer messages, URLs, prices and credentials out of diagnostics.
+    if (productImages.length >= 2) logger.info("whatsapp.ai.carousel_candidates", {
+      carouselEnabled, allowButtons: settings.allowButtons !== false, maxImages,
+      productImageCount: productImages.length, eligibleCount: eligibleProducts.length,
+      carouselCount: carouselProducts.length,
+    });
     images = images.slice(0, maxImages);
   }
 
@@ -546,7 +554,10 @@ async function sendAIOutbound({ account, conversation, reply }) {
         });
       }
     } catch (error) {
-      logger.warn("whatsapp.ai.carousel_failed", { status: error.status, metaCode: error.payload?.error?.code });
+      logger.warn("whatsapp.ai.carousel_failed", {
+        stage: error.carouselStage, errorType: error.name, status: error.status,
+        metaCode: error.payload?.error?.code, metaSubcode: error.payload?.error?.error_subcode,
+      });
     }
   }
 

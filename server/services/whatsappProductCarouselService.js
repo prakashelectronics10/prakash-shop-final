@@ -2,6 +2,7 @@ const sharp = require("sharp");
 const { graphRequest, sendTemplateMessage } = require("./whatsappCloudApiService");
 const { downloadPublicArtwork } = require("./voicePublicArtworkService");
 const { formatINR } = require("../utils/productPricing");
+const { logger } = require("../utils/logger");
 
 const templateCache = new Map();
 const mediaCache = new Map();
@@ -27,18 +28,30 @@ function variables(text) {
 }
 
 function carouselSchema(template, count) {
-  if (!["APPROVED", "ACTIVE"].includes(template.status) || template.category !== "MARKETING") return null;
+  const reject = (reason, cardIndex) => {
+    logger.info("whatsapp.ai.carousel_template_rejected", {
+      templateName: template.name, language: template.language, status: template.status,
+      category: template.category, requestedCards: count, reason, cardIndex,
+    });
+    return null;
+  };
+  if (!["APPROVED", "ACTIVE"].includes(template.status)) return reject("not_approved");
+  if (template.category !== "MARKETING") return reject("not_marketing");
   const body = template.components?.find((component) => component.type === "BODY");
   const cards = template.components?.find((component) => component.type === "CAROUSEL")?.cards;
-  if (!body || !["", "1"].includes(variables(body.text)) || cards?.length !== count) return null;
+  if (!body) return reject("missing_message_body");
+  if (!["", "1"].includes(variables(body.text))) return reject("message_body_variables");
+  if (cards?.length !== count) return reject("carousel_card_count");
 
-  const cardLayouts = cards.map(({ components = [] }) => {
+  const cardLayouts = cards.map(({ components = [] }, index) => {
     const header = components.find((component) => component.type === "HEADER");
     const cardBody = components.find((component) => component.type === "BODY");
     const buttons = components.find((component) => component.type === "BUTTONS")?.buttons;
     const button = buttons?.[0];
-    if (header?.format !== "IMAGE" || variables(cardBody?.text) !== "1,2" ||
-      buttons?.length !== 1 || button?.type !== "URL" || !button.url?.endsWith("{{1}}")) return null;
+    if (header?.format !== "IMAGE") return reject("card_header_not_image", index);
+    if (variables(cardBody?.text) !== "1,2") return reject("card_body_variables", index);
+    if (buttons?.length !== 1) return reject("card_button_count", index);
+    if (button?.type !== "URL" || !button.url?.endsWith("{{1}}")) return reject("card_button_not_dynamic_url", index);
     return { body: cardBody.text, button };
   });
   return cardLayouts.every(Boolean) ? { ...template, body, cardLayouts } : null;
@@ -53,7 +66,12 @@ async function findTemplate(account, count) {
       method: "GET", path: "message_templates", timeoutMs: 3000,
       query: { name, fields: "name,language,status,category,components" },
     });
-    const candidates = (response.data || []).filter((template) => template.name === name && /^en(?:_|$)/.test(template.language));
+    const exactNames = (response.data || []).filter((template) => template.name === name);
+    const candidates = exactNames.filter((template) => /^en(?:_|$)/.test(template.language));
+    logger.info("whatsapp.ai.carousel_template_lookup", {
+      requestedName: name, requestedCards: count, exactMatches: exactNames.length,
+      englishMatches: candidates.length, languages: exactNames.map(({ language }) => language),
+    });
     for (const template of candidates) {
       const accepted = carouselSchema(template, count);
       if (accepted) return accepted;
@@ -113,30 +131,52 @@ const textParameter = (text) => ({ type: "text", text });
 
 async function sendProductCarousel({ account, creds, products, category }) {
   const selected = products.slice(0, 4);
-  if (selected.length < 2 || !account.businessAccountId) return null;
-  const template = await cachedRequest(templateCache, `${account.businessAccountId}:${selected.length}`, 5 * 60_000,
-    () => findTemplate(account, selected.length));
-  if (!template) return null;
+  if (selected.length < 2 || !account.businessAccountId) {
+    logger.info("whatsapp.ai.carousel_skipped", {
+      reason: selected.length < 2 ? "insufficient_products" : "missing_business_account",
+      requestedCards: selected.length,
+    });
+    return null;
+  }
+  let stage = "template_lookup";
+  try {
+    const template = await cachedRequest(templateCache, `${account.businessAccountId}:${selected.length}`, 5 * 60_000,
+      () => findTemplate(account, selected.length));
+    if (!template) {
+      logger.info("whatsapp.ai.carousel_skipped", { reason: "no_compatible_template", requestedCards: selected.length });
+      return null;
+    }
+    logger.info("whatsapp.ai.carousel_template_selected", {
+      templateName: template.name, language: template.language, requestedCards: selected.length,
+    });
 
-  const values = selected.map((product, index) => cardValues(product, template.cardLayouts[index]));
-  const media = await Promise.all(selected.map((product) => uploadCardImage(creds, product.imageUrl)));
-  const productCategory = String(category || "product").replace(/[^\p{L}\p{M}\p{N} &'’/-]+/gu, " ").trim().slice(0, 60) || "product";
-  const result = await sendTemplateMessage({
-    ...creds, templateName: template.name, languageCode: template.language,
-    components: [
-      ...(variables(template.body.text) ? [{ type: "body", parameters: [textParameter(productCategory)] }] : []),
-      { type: "carousel", cards: values.map((value, index) => ({
-        card_index: index,
-        components: [
-          { type: "header", parameters: [{ type: "image", image: { id: media[index] } }] },
-          { type: "body", parameters: [textParameter(value.name), textParameter(value.price)] },
-          { type: "button", sub_type: "url", index: 0, parameters: [textParameter(value.suffix)] },
-        ],
-      })) },
-    ],
-  });
-  if (!result?.messages?.[0]?.id) throw new Error("WhatsApp did not acknowledge the carousel");
-  return { result, products: selected, buttons: values.map((value) => value.button), templateName: template.name };
+    stage = "card_values";
+    const values = selected.map((product, index) => cardValues(product, template.cardLayouts[index]));
+    stage = "media_upload";
+    const media = await Promise.all(selected.map((product) => uploadCardImage(creds, product.imageUrl)));
+    const productCategory = String(category || "product").replace(/[^\p{L}\p{M}\p{N} &'’/-]+/gu, " ").trim().slice(0, 60) || "product";
+    stage = "template_send";
+    const result = await sendTemplateMessage({
+      ...creds, templateName: template.name, languageCode: template.language,
+      components: [
+        ...(variables(template.body.text) ? [{ type: "body", parameters: [textParameter(productCategory)] }] : []),
+        { type: "carousel", cards: values.map((value, index) => ({
+          card_index: index,
+          components: [
+            { type: "header", parameters: [{ type: "image", image: { id: media[index] } }] },
+            { type: "body", parameters: [textParameter(value.name), textParameter(value.price)] },
+            { type: "button", sub_type: "url", index: 0, parameters: [textParameter(value.suffix)] },
+          ],
+        })) },
+      ],
+    });
+    if (!result?.messages?.[0]?.id) throw new Error("WhatsApp did not acknowledge the carousel");
+    logger.info("whatsapp.ai.carousel_sent", { templateName: template.name, cards: selected.length });
+    return { result, products: selected, buttons: values.map((value) => value.button), templateName: template.name };
+  } catch (error) {
+    error.carouselStage = stage;
+    throw error;
+  }
 }
 
 module.exports = { sendProductCarousel };

@@ -27,6 +27,10 @@ test("captionless images reach vision, voice transcripts reach chat/history, and
   });
   const sends = [];
   const cloud = require("../services/whatsappCloudApiService");
+  const carouselDiagnostics = [];
+  t.mock.method(require("../utils/logger").logger, "info", (event, details) => {
+    if (event.startsWith("whatsapp.ai.carousel_")) carouselDiagnostics.push({ event, details });
+  });
   const carouselSends = [];
   const catalogSite = new URL(require("../config/env").productionUrl).origin;
   const approvedNames = new Set(["pulse_product_carousel_2", "_pulse_product_carousel_3", "_pulse_product_carousel_4"]);
@@ -36,11 +40,11 @@ test("captionless images reach vision, voice transcripts reach chat/history, and
       return { id: "uploaded-product-photo" };
     }
     assert.equal(path, "message_templates");
-    if (businessAccountId !== "test-waba" || !approvedNames.has(params.name)) return { data: [] };
+    if (!["test-waba", "invalid-template"].includes(businessAccountId) || !approvedNames.has(params.name)) return { data: [] };
     const count = Number(params.name.at(-1));
     const card = { components: [
       { type: "HEADER", format: "IMAGE" },
-      { type: "BODY", text: "Product: {{1}}\nPrice: ₹{{2}}\nView product details." },
+      { type: "BODY", text: businessAccountId === "invalid-template" ? "{{1}}" : "Product: {{1}}\nPrice: ₹{{2}}\nView product details." },
       { type: "BUTTONS", buttons: [{ type: "URL", text: "View product", url: `${catalogSite}/product/{{1}}` }] },
     ] };
     return { data: [{ name: params.name, language: "en_GB", status: "APPROVED", category: "MARKETING", components: [
@@ -178,6 +182,12 @@ test("captionless images reach vision, voice transcripts reach chat/history, and
   await maybeReplyWithAI({ account: { ...account, businessAccountId: "no-template" }, conversation, customerMessage: "Speaker dikhao" });
   assert.equal(carouselSends.length, 3);
   assert.equal(interactive.mock.callCount(), productCardsBefore + 2);
+  assert.ok(carouselDiagnostics.some(({ event, details }) =>
+    event === "whatsapp.ai.carousel_skipped" && details.reason === "no_compatible_template"));
+  await maybeReplyWithAI({ account: { ...account, businessAccountId: "invalid-template" }, conversation, customerMessage: "Speaker dikhao" });
+  assert.equal(carouselSends.length, 3);
+  assert.ok(carouselDiagnostics.some(({ event, details }) =>
+    event === "whatsapp.ai.carousel_template_rejected" && details.reason === "card_body_variables"));
 
   t.mock.method(Messages, "find", (filter) => {
     assert.equal(filter.conversation, conversation._id);
