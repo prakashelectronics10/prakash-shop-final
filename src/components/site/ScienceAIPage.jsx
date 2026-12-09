@@ -346,7 +346,7 @@ function fileToPayload(file) {
       const result = String(reader.result || "");
       const [, base64 = ""] = result.split(",");
       resolve({
-        id: `${file.name}-${file.size}-${Date.now()}`,
+        id: createMessageId("attachment"),
         name: file.name,
         base64,
         preview: result,
@@ -1351,26 +1351,17 @@ export function ScienceAIPage() {
             <ArrowDown size={20} strokeWidth={2.2} aria-hidden="true" />
           </button>
 
-          {images.length > 0 && (
-            <div className="ai-image-preview-grid">
-              {images.map((image) => (
-                <div className="ai-image-chip" key={image.id}>
-                  <OptimizedImage src={image.preview} alt={image.name} width={48} height={48} loading="eager" fallbackSrc={null} />
-                  <button type="button" onClick={() => setImages((current) => current.filter((item) => item.id !== image.id))} aria-label="Remove image">
-                    <Trash2 size={18} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-
           <AIChatInput
+            key={session.id}
             value={input}
             onChange={setInput}
             onSubmit={sendMessage}
             onAttach={() => setMediaMenuOpen((current) => !current)}
             attachButtonRef={uploadButtonRef}
             hasAttachments={images.length > 0}
+            attachments={images}
+            viewportHeight={visualViewport.height}
+            onRemoveAttachment={(id) => setImages((current) => current.filter((item) => item.id !== id))}
             disabled={busy || uploading}
             busy={busy || uploading}
             className="pulse-ai-composer-shell"

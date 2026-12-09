@@ -12523,7 +12523,7 @@ body.pulse-ai-route-active .science-ai-chat {
   padding-bottom: var(--pulse-composer-reserve, calc(7rem + env(safe-area-inset-bottom)));
 }
 
-.science-ai-chat:has(.ai-image-preview-grid) .ai-messages {
+.science-ai-chat:has(.pulse-attachment-strip) .ai-messages {
   padding-bottom: var(--pulse-composer-reserve, calc(13rem + env(safe-area-inset-bottom)));
 }
 
@@ -12541,35 +12541,13 @@ body.pulse-ai-route-active .science-ai-chat {
   content: none;
 }
 
-.science-ai-composer .ai-image-preview-grid {
-  position: relative;
-  z-index: 2;
-  width: 100%;
-  box-sizing: border-box;
-  margin: 0 0 0.55rem;
-  padding: 0.6rem;
-  max-height: 108px;
-  overflow-x: hidden;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-}
-
 @media (max-width: 860px) {
   .science-ai-chat .ai-messages {
     padding-bottom: var(--pulse-composer-reserve, calc(6.25rem + env(safe-area-inset-bottom)));
   }
 
-  .science-ai-chat:has(.ai-image-preview-grid) .ai-messages {
-    padding-bottom: var(--pulse-composer-reserve, calc(11.75rem + env(safe-area-inset-bottom)));
-  }
-
-  .science-ai-composer .ai-image-preview-grid {
-    padding: 0.5rem;
-    max-height: 94px;
+  .science-ai-chat:has(.pulse-attachment-strip) .ai-messages {
+    padding-bottom: var(--pulse-composer-reserve, calc(16rem + env(safe-area-inset-bottom)));
   }
 }
 

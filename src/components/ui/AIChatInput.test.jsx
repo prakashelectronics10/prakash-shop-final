@@ -1,6 +1,11 @@
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { AIChatInput } from "./AIChatInput";
+import { apiRequest } from "../../api/client";
+import { audioLevel } from "../../hooks/usePulseVoiceDraft";
+
+jest.mock("../../api/client", () => ({ ...jest.requireActual("../../api/client"), apiRequest: jest.fn() }));
+jest.mock("./PulseVoiceWave", () => ({ PulseVoiceWave: () => <canvas className="pulse-voice-wave" /> }));
 
 function ControlledComposer({ initialValue = "", hasAttachments = false, ...props }) {
   const [value, setValue] = useState(initialValue);
@@ -152,7 +157,7 @@ test("voice typing still opens the expanded waveform and returns to compact when
   const stop = jest.fn();
   window.SpeechRecognition = class {
     start() { start(); }
-    stop() { stop(); }
+    stop() { stop(); this.onend?.(); }
   };
   const fixture = mountComposer(<ControlledComposer />);
   try {
@@ -174,4 +179,192 @@ test("voice typing still opens the expanded waveform and returns to compact when
     fixture.dispose();
     window.SpeechRecognition = oldSpeechRecognition;
   }
+});
+
+
+test("real audio amplitude responds to silence, quiet speech and louder speech", () => {
+  expect(audioLevel(new Uint8Array(32).fill(128))).toBe(0);
+  const quiet = audioLevel(Uint8Array.from([123, 133, 124, 132]));
+  const loud = audioLevel(Uint8Array.from([80, 176, 72, 184]));
+  expect(quiet).toBeGreaterThan(0);
+  expect(loud).toBeGreaterThan(quiet);
+  expect(loud).toBeLessThanOrEqual(1);
+});
+
+function mockRecorder() {
+  const originals = {
+    recorder: window.MediaRecorder,
+    reader: window.FileReader,
+    context: window.AudioContext,
+    media: Object.getOwnPropertyDescriptor(navigator, "mediaDevices"),
+  };
+  window.FileReader = class {
+    readAsDataURL() { this.result = "data:audio/webm;base64,GkXfowE="; queueMicrotask(() => this.onload()); }
+  };
+  const trackStop = jest.fn();
+  const audioClose = jest.fn().mockResolvedValue();
+  const getUserMedia = jest.fn().mockResolvedValue({ getTracks: () => [{ stop: trackStop }] });
+  let recorder;
+  window.MediaRecorder = class {
+    static isTypeSupported() { return true; }
+    constructor(_stream, opts) { recorder = this; this.mimeType = opts.mimeType; this.state = "inactive"; }
+    start() { this.state = "recording"; }
+    stop() {
+      this.state = "inactive";
+      this.ondataavailable?.({ data: new Blob([new Uint8Array([26, 69, 223, 163, 1])], { type: this.mimeType }) });
+      this.onstop?.();
+    }
+  };
+  window.AudioContext = class {
+    createAnalyser() { return { fftSize: 256, getByteTimeDomainData: (data) => data.fill(128) }; }
+    createMediaStreamSource() { return { connect: jest.fn() }; }
+    close() { return audioClose(); }
+    resume() { return Promise.resolve(); }
+  };
+  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia } });
+  return {
+    getUserMedia, trackStop, audioClose,
+    get recorder() { return recorder; },
+    restore() {
+      window.MediaRecorder = originals.recorder;
+      window.FileReader = originals.reader;
+      window.AudioContext = originals.context;
+      if (originals.media) Object.defineProperty(navigator, "mediaDevices", originals.media);
+      else delete navigator.mediaDevices;
+    },
+  };
+}
+
+async function flushRecording() {
+  await act(async () => { jest.runAllTicks(); await Promise.resolve(); });
+}
+
+test("records using only one microphone, shows loader until final transcript, then appends once", async () => {
+  const audio = mockRecorder();
+  let finish;
+  apiRequest.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const onSubmit = jest.fn();
+  const fixture = mountComposer(<ControlledComposer initialValue="Existing draft" onSubmit={onSubmit} />);
+  try {
+    await fixture.render();
+    const composer = fixture.container.querySelector(".pulse-ai-input");
+    const textarea = composer.querySelector("textarea");
+    const mic = composer.querySelector(".mic");
+    await act(async () => mic.click());
+    expect(audio.getUserMedia).toHaveBeenCalledTimes(1);
+    expect(composer.querySelector(".pulse-voice-rail")).not.toBeNull();
+    expect(composer.querySelector(".pulse-voice-cancel")).not.toBeNull();
+    expect(textarea.readOnly).toBe(true);
+    await act(async () => mic.click());
+    expect(composer.classList.contains("transcribing")).toBe(true);
+    expect(mic.querySelector(".pulse-voice-spinner")).not.toBeNull();
+    expect(composer.querySelector(".pulse-ai-send").disabled).toBe(true);
+    expect(audio.trackStop).toHaveBeenCalledTimes(1);
+    expect(audio.audioClose).toHaveBeenCalledTimes(1);
+    await flushRecording();
+    expect(apiRequest).toHaveBeenCalledWith("/science-ai/transcribe", expect.objectContaining({
+      method: "POST", body: expect.stringContaining("audio/webm"), signal: expect.anything(),
+    }));
+    expect(textarea.value).toBe("Existing draft");
+    await act(async () => finish({ data: { transcript: "Bluetooth speakers" } }));
+    expect(textarea.value).toBe("Existing draft Bluetooth speakers");
+    expect(textarea.readOnly).toBe(false);
+    expect(onSubmit).not.toHaveBeenCalled();
+    act(() => composer.querySelector(".pulse-ai-send").click());
+    expect(onSubmit).toHaveBeenCalledWith("Existing draft Bluetooth speakers");
+  } finally { fixture.dispose(); audio.restore(); apiRequest.mockReset(); }
+});
+
+test("cancel during recording or transcription preserves draft and suppresses late results", async () => {
+  const audio = mockRecorder();
+  let finish;
+  apiRequest.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const onSubmit = jest.fn();
+  const fixture = mountComposer(<ControlledComposer initialValue="Keep this" onSubmit={onSubmit} />);
+  try {
+    await fixture.render();
+    const composer = fixture.container.querySelector(".pulse-ai-input");
+    const textarea = composer.querySelector("textarea");
+    await act(async () => composer.querySelector(".mic").click());
+    await act(async () => composer.querySelector(".pulse-voice-cancel").click());
+    expect(apiRequest).not.toHaveBeenCalled();
+    expect(textarea.value).toBe("Keep this");
+    expect(textarea.readOnly).toBe(false);
+    await act(async () => composer.querySelector(".mic").click());
+    await act(async () => composer.querySelector(".pulse-ai-send").click());
+    expect(composer.classList.contains("transcribing")).toBe(true);
+    await flushRecording();
+    const signal = apiRequest.mock.calls[0][1].signal;
+    await act(async () => composer.querySelector(".pulse-voice-cancel").click());
+    expect(signal.aborted).toBe(true);
+    await act(async () => finish({ data: { transcript: "late response" } }));
+    expect(textarea.value).toBe("Keep this");
+    expect(onSubmit).not.toHaveBeenCalled();
+  } finally { fixture.dispose(); audio.restore(); apiRequest.mockReset(); }
+});
+
+test("send while recording waits for transcription and sends exact merged draft", async () => {
+  const audio = mockRecorder();
+  apiRequest.mockResolvedValueOnce({ data: { transcript: "speaker please" } });
+  const onSubmit = jest.fn();
+  const fixture = mountComposer(<ControlledComposer initialValue="Show a" onSubmit={onSubmit} />);
+  try {
+    await fixture.render();
+    const composer = fixture.container.querySelector(".pulse-ai-input");
+    await act(async () => composer.querySelector(".mic").click());
+    await act(async () => composer.querySelector(".pulse-ai-send").click());
+    expect(onSubmit).not.toHaveBeenCalled();
+    await flushRecording();
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit).toHaveBeenCalledWith("Show a speaker please");
+  } finally { fixture.dispose(); audio.restore(); apiRequest.mockReset(); }
+});
+
+test("transcription failure restores editable draft without sending", async () => {
+  const audio = mockRecorder();
+  apiRequest.mockRejectedValueOnce(new Error("offline"));
+  const onSubmit = jest.fn();
+  const fixture = mountComposer(<ControlledComposer initialValue="Keep me" onSubmit={onSubmit} />);
+  try {
+    await fixture.render();
+    const composer = fixture.container.querySelector(".pulse-ai-input");
+    await act(async () => composer.querySelector(".mic").click());
+    await act(async () => composer.querySelector(".pulse-ai-send").click());
+    await flushRecording();
+    expect(composer.querySelector("textarea").value).toBe("Keep me");
+    expect(composer.querySelector("textarea").readOnly).toBe(false);
+    expect(composer.querySelector('[role="alert"]').textContent).toContain("Could not transcribe");
+    expect(onSubmit).not.toHaveBeenCalled();
+  } finally { fixture.dispose(); audio.restore(); apiRequest.mockReset(); }
+});
+
+test("each uploaded image is in the composer above the textarea; open correct image and remove independently", async () => {
+  const images = [
+    { id: "a", name: "fan.png", preview: "data:image/png;base64,YQ==" },
+    { id: "b", name: "speaker.png", preview: "data:image/png;base64,Yg==" },
+    { id: "c", name: "bulb.png", preview: "data:image/png;base64,Yw==" },
+  ];
+  function Attachments() {
+    const [attachments, setAttachments] = useState(images);
+    return <ControlledComposer hasAttachments={attachments.length > 0} attachments={attachments}
+      onRemoveAttachment={(id) => setAttachments((previous) => previous.filter((item) => item.id !== id))} />;
+  }
+  const fixture = mountComposer(<Attachments />);
+  try {
+    await fixture.render();
+    const composer = fixture.container.querySelector(".pulse-ai-input");
+    const strip = composer.querySelector(".pulse-attachment-strip");
+    expect(strip.querySelectorAll("img")).toHaveLength(3);
+    expect(strip.compareDocumentPosition(composer.querySelector("textarea")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await act(async () => strip.querySelector('[aria-label="Preview speaker.png"]').click());
+    const dialog = document.body.querySelector('[role="dialog"][aria-label="speaker.png"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog.querySelector(".lightbox-counter").textContent).toContain("2 / 3");
+    await act(async () => dialog.querySelector('[aria-label="Next"]').click());
+    expect(document.body.querySelector('[role="dialog"][aria-label="bulb.png"]')).not.toBeNull();
+    await act(async () => document.body.querySelector('[aria-label="Close"]').click());
+    await act(async () => strip.querySelector('[aria-label="Remove speaker.png"]').click());
+    expect([...strip.querySelectorAll("img")].map((img) => img.alt)).toEqual(["fan.png", "bulb.png"]);
+    expect(composer.classList.contains("expanded")).toBe(true);
+  } finally { fixture.dispose(); }
 });
