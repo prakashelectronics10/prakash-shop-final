@@ -42,7 +42,9 @@ test("captionless images reach vision, voice transcripts reach chat/history, and
     assert.equal(path, "message_templates");
     if (!["test-waba", "invalid-template"].includes(businessAccountId) || !approvedNames.has(params.name)) return { data: [] };
     const count = Number(params.name.at(-1));
-    const buy = { type: "URL", text: count === 2 ? "View product" : "Buy now", url: `${catalogSite}/product/{{1}}` };
+    const url = count === 2 ? `${catalogSite}/product/{{1}}`
+      : count === 3 ? `${catalogSite}/product/%7B%7B1%7D%7D{{1}}` : `${catalogSite}/{{1}}`;
+    const buy = { type: "URL", text: count === 2 ? "View product" : "Buy now", url };
     const like = { type: "QUICK_REPLY", text: "I like this one" };
     const buttons = count === 2 ? [buy] : count === 3 ? [buy, like] : [like, buy];
     const card = { components: [
@@ -182,7 +184,7 @@ test("captionless images reach vision, voice transcripts reach chat/history, and
       const urlIndex = count === 4 ? 1 : 0;
       assert.deepEqual(buttons[urlIndex], {
         type: "button", sub_type: "url", index: String(urlIndex),
-        parameters: [{ type: "text", text: `speaker-${i + 1}` }],
+        parameters: [{ type: "text", text: count === 3 ? speakers[i]._id : count === 4 ? `product/speaker-${i + 1}` : `speaker-${i + 1}` }],
       });
       if (count !== 2) {
         const likeIndex = 1 - urlIndex;

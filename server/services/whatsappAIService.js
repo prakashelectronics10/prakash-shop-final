@@ -565,6 +565,7 @@ async function sendAIOutbound({ account, conversation, reply }) {
     } catch (error) {
       logger.warn("whatsapp.ai.carousel_failed", {
         stage: error.carouselStage, errorType: error.name, status: error.status,
+        reason: error.carouselCode, cardIndex: error.carouselCardIndex,
         metaCode: error.payload?.error?.code, metaSubcode: error.payload?.error?.error_subcode,
       });
     }

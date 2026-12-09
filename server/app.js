@@ -190,6 +190,14 @@ app.get(/^\/updates\/(?:%7b%7b1%7d%7d|\{\{1\}\})([a-f0-9]{24})\/?$/i, (req, res)
   return res.redirect(301, "/updates/" + id + search);
 });
 
+// Older Meta templates may contain an encoded, literal variable before the
+// actual URL parameter. Only redirect the known detail routes and ObjectIds.
+app.get(/^\/product(?:-detail)?\/(?:%7b%7b1%7d%7d|\{\{1\}\})\/?([a-f0-9]{24})\/?$/i, (req, res) => {
+  const id = req.params[0].toLowerCase();
+  const { search } = new URL(req.originalUrl, CANONICAL_ORIGIN);
+  return res.redirect(301, "/product/" + id + search);
+});
+
 app.use((req, res, next) => {
   const hosts = [req.hostname, req.get("host")?.split(":")[0]];
   if (!["GET", "HEAD"].includes(req.method) || !hosts.some((host) => STOREFRONT_HOST_ALIASES.has(host?.toLowerCase()))) return next();

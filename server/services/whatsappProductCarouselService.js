@@ -3,6 +3,7 @@ const { graphRequest, sendTemplateMessage } = require("./whatsappCloudApiService
 const { downloadPublicArtwork } = require("./voicePublicArtworkService");
 const { formatINR } = require("../utils/productPricing");
 const { logger } = require("../utils/logger");
+const { STOREFRONT_DOMAIN } = require("../config/storefront");
 
 const templateCache = new Map();
 const mediaCache = new Map();
@@ -114,21 +115,55 @@ async function uploadCardImage(creds, imageUrl) {
   });
 }
 
+function carouselError(code) {
+  return Object.assign(new Error(code), { carouselCode: code });
+}
+
+function productButtonSuffix(product, productUrl, templateButtonUrl) {
+  const prefix = templateButtonUrl.slice(0, -"{{1}}".length);
+  let templateUrl;
+  try { templateUrl = new URL(prefix); }
+  catch { throw carouselError("invalid_template_url"); }
+  const storefrontHosts = new Set([STOREFRONT_DOMAIN, `www.${STOREFRONT_DOMAIN}`, "prakashshop.in", "www.prakashshop.in"]);
+  const sameStore = templateUrl.origin === productUrl.origin ||
+    (storefrontHosts.has(templateUrl.hostname) && storefrontHosts.has(productUrl.hostname));
+  if (!sameStore || templateUrl.protocol !== "https:" || productUrl.protocol !== "https:" ||
+      templateUrl.port || productUrl.port || templateUrl.username || templateUrl.password ||
+      productUrl.username || productUrl.password || templateUrl.search || templateUrl.hash ||
+      productUrl.search || productUrl.hash) {
+    throw carouselError("template_url_origin_or_parameters");
+  }
+  const identifier = /^\/product\/([^/]+)$/.exec(productUrl.pathname)?.[1];
+  if (!identifier) throw carouselError("invalid_product_url_path");
+
+  // Fill only the missing portion of the approved URL. The template may
+  // include the storefront root, the detail-route prefix, or its legacy alias.
+  const path = templateUrl.pathname;
+  if (path === "/") return (prefix.endsWith("/") ? "" : "/") + `product/${identifier}`;
+  if (/^\/product(?:-detail)?\/$/.test(path)) return identifier;
+  if (/^\/product(?:-detail)?$/.test(path)) return "/" + identifier;
+  // WhatsApp Manager sometimes encodes a manually entered {{1}} and then
+  // appends its actual variable. The storefront has a narrow redirect for
+  // that literal placeholder followed by a real product ID.
+  if (/^\/product(?:-detail)?\/%7b%7b1%7d%7d\/?$/i.test(path)) {
+    if (!/^[a-f0-9]{24}$/i.test(String(product.id))) throw carouselError("invalid_product_id_for_legacy_url");
+    return String(product.id).toLowerCase();
+  }
+  throw carouselError("unsupported_template_url_path");
+}
+
 function cardValues(product, layout) {
-  const productUrl = new URL(product.productUrl);
+  let productUrl;
+  try { productUrl = new URL(product.productUrl); }
+  catch { throw carouselError("invalid_product_url"); }
   const urlButton = layout.buttons[layout.urlIndex];
-  const prefix = urlButton.url.slice(0, -"{{1}}".length);
-  const templateUrl = new URL(prefix);
-  if (templateUrl.origin !== productUrl.origin || templateUrl.pathname !== "/product/" ||
-    templateUrl.search || templateUrl.hash || templateUrl.username || templateUrl.password ||
-    !/^\/product\/[^/]+$/.test(productUrl.pathname)) throw new Error("Carousel template URL does not match the storefront");
+  const suffix = productButtonSuffix(product, productUrl, urlButton.url);
 
   const price = formatINR(product.price);
   const bodyPrice = /(?:₹|Rs\.?|INR)\s*\{\{\s*2\s*\}\}/i.test(layout.body) ? price.replace(/^₹\s*/, "") : price;
   const nameLimit = 160 - layout.body.replace(/\{\{\s*[12]\s*\}\}/g, "").length - bodyPrice.length;
-  if (nameLimit < 1) throw new Error("Carousel template card body exceeds the WhatsApp limit");
+  if (nameLimit < 1) throw carouselError("card_body_exceeds_limit");
   const name = String(product.name).replace(/\s+/g, " ").trim();
-  const suffix = productUrl.pathname.slice("/product/".length);
   const interestPayload = `pulse-product-interest:${product.id}`;
   return {
     name: name.length > nameLimit ? `${name.slice(0, nameLimit - 1).trimEnd()}…` : name,
@@ -166,7 +201,10 @@ async function sendProductCarousel({ account, creds, products, category }) {
     });
 
     stage = "card_values";
-    const values = selected.map((product, index) => cardValues(product, template.cardLayouts[index]));
+    const values = selected.map((product, index) => {
+      try { return cardValues(product, template.cardLayouts[index]); }
+      catch (error) { error.carouselCardIndex = index; throw error; }
+    });
     stage = "media_upload";
     const media = await Promise.all(selected.map((product) => uploadCardImage(creds, product.imageUrl)));
     const productCategory = String(category || "product").replace(/[^\p{L}\p{M}\p{N} &'’/-]+/gu, " ").trim().slice(0, 60) || "product";

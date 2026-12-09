@@ -251,6 +251,17 @@ test("published services and products advertise the same canonical URLs that ope
   const alias = await fetch(`${base}/product-detail/${product._id}?v=blue`, { redirect: "manual" });
   assert.equal(alias.status, 301);
   assert.equal(alias.headers.get("location"), "/product/bluetooth-speaker?v=blue");
+  for (const templatePath of [
+    `/product/%7B%7B1%7D%7D${product._id}`,
+    `/product-detail/%7b%7b1%7d%7d/${product._id}`,
+  ]) {
+    const legacyTemplate = await fetch(base + templatePath + "?v=blue", { redirect: "manual" });
+    assert.equal(legacyTemplate.status, 301);
+    assert.equal(legacyTemplate.headers.get("location"), `/product/${product._id}?v=blue`);
+    const finalPage = await fetch(base + templatePath + "?v=blue");
+    assert.equal(finalPage.status, 200);
+    assertCanonical(await finalPage.text(), "/product/bluetooth-speaker");
+  }
   const legacy = await fetch(`${base}/projects-parts/product-detail?slug=wall-switch`, { redirect: "manual" });
   assert.equal(legacy.status, 301);
   assert.equal(legacy.headers.get("location"), "/product/wall-switch");

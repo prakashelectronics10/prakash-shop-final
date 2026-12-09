@@ -40,14 +40,22 @@ test("carousel downloads AVIF artwork and uploads genuine WhatsApp-compatible im
 
   const uploads = [];
   const sends = [];
-  const card = { components: [
+  const makeCard = (url) => ({ components: [
     { type: "HEADER", format: "IMAGE" },
     { type: "BODY", text: "Product: {{1}}\nPrice: ₹{{2}}" },
-    { type: "BUTTONS", buttons: [{ type: "URL", text: "View product", url: `${origin}/product/{{1}}` }] },
-  ] };
+    { type: "BUTTONS", buttons: [{ type: "URL", text: "View product", url }] },
+  ] });
+  const templateUrls = {
+    "root": `${origin}/{{1}}`,
+    "without-slash": `${origin}/product{{1}}`,
+    "alias": "https://www.prakashelectronics.in/product-detail/{{1}}",
+    "other-domain": "https://untrusted.example/product/{{1}}",
+    "wrong-path": `${origin}/checkout/{{1}}`,
+  };
   stubModule(t, "../services/whatsappCloudApiService", {
-    graphRequest: async ({ path, body, query }) => {
+    graphRequest: async ({ path, body, query, businessAccountId }) => {
       if (path === "message_templates") {
+        const card = makeCard(templateUrls[businessAccountId] || `${origin}/product/{{1}}`);
         return { data: [{
           name: query.name, language: "en_GB", status: "APPROVED", category: "MARKETING",
           components: [{ type: "BODY", text: "Here are {{1}} options." }, { type: "CAROUSEL", cards: Array(4).fill(card) }],
@@ -78,7 +86,7 @@ test("carousel downloads AVIF artwork and uploads genuine WhatsApp-compatible im
   assert.equal(await downloadPublicArtwork(smallUnsupportedUrl, { allowAvif: true }), null);
   assert.equal(await downloadPublicArtwork("https://untrusted.example/image.avif", { allowAvif: true }), null);
 
-  const result = await sendProductCarousel({
+  const input = {
     account: { businessAccountId: "test-waba", accessToken: "mock-token" },
     creds: { phoneNumberId: "test-phone", accessToken: "mock-token", to: "test-customer" },
     products: urls.map((imageUrl, index) => ({
@@ -86,7 +94,8 @@ test("carousel downloads AVIF artwork and uploads genuine WhatsApp-compatible im
       productUrl: `${origin}/product/product-${index}`,
     })),
     category: "speaker",
-  });
+  };
+  const result = await sendProductCarousel(input);
   assert.equal(result.result.messages[0].id, "carousel-message");
   assert.equal(uploads.length, 4);
   assert.equal(sends.length, 1);
@@ -99,4 +108,23 @@ test("carousel downloads AVIF artwork and uploads genuine WhatsApp-compatible im
   assert.deepEqual(cardUploads[3].buffer, images[3].buffer);
   assert.notDeepEqual(cardUploads[0].buffer, images[0].buffer);
   assert.notDeepEqual(cardUploads[1].buffer, images[1].buffer);
+  for (const [businessAccountId, expected] of [
+    ["root", "product/product-0"],
+    ["without-slash", "/product-0"],
+    ["alias", "product-0"],
+  ]) {
+    const next = await sendProductCarousel({ ...input, account: { ...input.account, businessAccountId } });
+    assert.ok(next);
+    const urlComponent = sends.at(-1).components.find(({ type }) => type === "carousel").cards[0].components[2];
+    assert.equal(urlComponent.parameters[0].text, expected);
+    assert.equal(next.buttons[0].url, `${origin}/product/product-0`);
+  }
+  for (const [businessAccountId, reason] of [
+    ["other-domain", "template_url_origin_or_parameters"],
+    ["wrong-path", "unsupported_template_url_path"],
+  ]) {
+    await assert.rejects(sendProductCarousel({ ...input, account: { ...input.account, businessAccountId } }), (error) =>
+      error.carouselStage === "card_values" && error.carouselCode === reason && error.carouselCardIndex === 0);
+  }
+  assert.equal(sends.length, 4);
 });
