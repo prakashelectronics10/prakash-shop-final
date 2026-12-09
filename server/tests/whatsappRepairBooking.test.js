@@ -82,3 +82,13 @@ test("an existing step draft keeps its details and asks about the issue only onc
   assert.equal(conversation.repairDraft.reviewed, true);
   assert.equal(conversation.repairDraft.data.customerEmail, undefined);
 });
+
+test("a catalog request pauses an old repair draft without deleting collected details", async () => {
+  const { handleRepairBooking } = require("../services/whatsappRepairBookingService");
+  const conversation = { repairDraft: { id: "old", data: { repairType: "TV", fullName: "Customer" }, images: [], reviewed: true }, markModified() {}, async save() {} };
+  const input = { account: {}, conversation, customerMessage: "Bluetooth speakers dikhao", extractDetails: async () => { throw new Error("Unrelated input must not reach repair"); } };
+  assert.equal(await handleRepairBooking(input), null);
+  assert.equal(conversation.repairDraft.paused, true);
+  assert.equal(conversation.repairDraft.reviewed, false);
+  assert.equal(conversation.repairDraft.data.repairType, "TV");
+});

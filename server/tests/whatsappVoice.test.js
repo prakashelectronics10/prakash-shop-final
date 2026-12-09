@@ -277,8 +277,10 @@ test("repair requires a new explicit utterance and queues one WhatsApp confirmat
   const { fullName: _name, device: _device, phoneNumber: _phone, ...remaining } = repairDetails;
   assert.equal((await tools.review_repair.execute({ ...remaining, useWhatsAppNumber: true })).status, "awaiting_confirmation");
   assert.equal((await tools.submit_repair.execute({})).status, "awaiting_confirmation");
+  consent.assistantSpoken("TV repair, problem no picture, service address Test Road, PIN 825101. Should I book this repair?");
   geminiSpeech(adapter, "Don't confirm the repair");
   assert.equal((await tools.submit_repair.execute({})).status, "awaiting_confirmation");
+  consent.assistantSpoken("TV repair, problem no picture, service address Test Road, PIN 825101. Should I book this repair?");
   geminiSpeech(adapter, "जी हाँ।", "approved");
   const [first, second] = await Promise.all([tools.submit_repair.execute({}), tools.submit_repair.execute({})]);
   assert.deepEqual(first, { status: "booked", reference: "booking", whatsappQueued: true });
@@ -298,9 +300,11 @@ test("repair accepts natural consent in English, Hindi and Hinglish only after t
     await tools.review_repair.execute(repairDetails);
     assert.equal((await tools.submit_repair.execute({})).status, "awaiting_confirmation");
     for (const [i, text] of ["Hmm", "Yes but not today", "Haan lekin pincode galat hai", "हाँ लेकिन अभी नहीं"].entries()) {
+      consent.assistantSpoken("TV repair, problem no picture, service address Test Road, PIN 825101. Should I book this repair?");
       speech(consent, text, "ambiguous-" + i);
       assert.equal((await tools.submit_repair.execute({})).status, "awaiting_confirmation");
     }
+    consent.assistantSpoken("TV repair, problem no picture, service address Test Road, PIN 825101. Should I book this repair?");
     speech(consent, answer, "accepted");
     assert.deepEqual(await tools.submit_repair.execute({}), { status: "booked", reference: "booking", whatsappQueued: true });
     assert.equal(count, 1);
@@ -316,9 +320,11 @@ test("order accepts fresh affirmative speech across supported languages and reje
     assert.equal(consent.get("order"), null);
     for (const [index, correction] of ["Yes, but change the quantity", "Hmm", "हाँ लेकिन पता गलत है",
       "जी बिल्कुल नहीं।", "जी बिल्कुल, मेरा ऑर्डर प्लेस करें लेकिन पता बदलना है।", "Ji bilkul, mera order place mat karein."].entries()) {
+      consent.assistantSpoken("Order total 525 rupees, delivery address Test Road, PIN 825101. Should I place this order?");
       speech(consent, correction, `correction-${index}`);
       assert.equal(consent.get("order"), null);
     }
+    consent.assistantSpoken("Order total 525 rupees, delivery address Test Road, PIN 825101. Should I place this order?");
     speech(consent, answer, "confirmation");
     assert.equal(consent.get("order").kind, "order");
   }
@@ -359,8 +365,10 @@ test("online checkout stays unconfirmed, passes the exact draft to the shared Ra
   const { phone: _phone, ...voiceCustomer } = orderDetails.customer;
   const review = { ...orderDetails, customer: voiceCustomer };
   await Promise.all([a.review_order.execute(review), b.review_order.execute(review)]);
+  first.assistantSpoken("Order total 525 rupees, delivery address Test Road, PIN 825101. Should I place this order?");
   geminiSpeech(adapter, "Haan but change the delivery address");
   assert.equal((await a.submit_order.execute({})).status, "awaiting_confirmation");
+  first.assistantSpoken("Order total 525 rupees, delivery address Test Road, PIN 825101. Should I place this order?");
   const beganAt = Date.now() + 1;
   const itemId = "consent";
   const transcript = "जी बिल्कुल, मेरा ऑर्डर प्लेस करें जल्दी।";
@@ -439,6 +447,7 @@ test("Realtime uses provider interruption and noise reduction, ignores stale tra
   const realtime = model.session();
   const emit = (type, item_id, transcript) => realtime.emit("openai_server_event_received", { type, item_id, transcript });
   consent.arm("order");
+  consent.assistantSpoken("Order total 525 rupees, delivery address Test Road, PIN 825101. Should I place this order?");
   await new Promise((resolve) => setTimeout(resolve, 5));
   emit("input_audio_buffer.speech_started", "next");
   emit("conversation.item.input_audio_transcription.completed", "previous", "Confirm the order");
@@ -479,11 +488,114 @@ test("a discarded draft or a call that has ended cannot submit a repair", async 
     createRepairBooking: async () => { created++; },
   } });
   await tools.review_repair.execute(repairDetails);
+  consent.assistantSpoken("TV repair, problem no picture, service address Test Road, PIN 825101. Should I book this repair?");
   speech(consent, "Confirm the repair", "accepted");
   assert.equal((await tools.discard_review.execute({ kind: "repair" })).status, "draft_discarded");
   assert.equal((await tools.submit_repair.execute({})).status, "review_required");
   await tools.review_repair.execute(repairDetails);
+  consent.assistantSpoken("TV repair, problem no picture, service address Test Road, PIN 825101. Should I book this repair?");
   speech(consent, "Confirm the repair", "ended-confirmation");
   assert.equal((await tools.submit_repair.execute({})).status, "unavailable");
   assert.equal(created, 0);
+});
+
+test("spoken confirmation must follow actual action-question playout, and rejection invalidates it", () => {
+  const consent = createConfirmation();
+  consent.arm("order");
+  speech(consent, "Haan", "early");
+  assert.equal(consent.get("order"), null);
+  consent.assistantSpoken("Your order details: should I check order status?");
+  speech(consent, "Haan", "unrelated-question");
+  assert.equal(consent.get("order"), null);
+  consent.assistantSpoken("Should I place this order?", { interrupted: true });
+  speech(consent, "Haan", "interrupted");
+  assert.equal(consent.get("order"), null);
+  consent.assistantSpoken("Order total 525 rupees, delivery address Test Road, PIN 825101. Should I place this order?");
+  speech(consent, "Nahi abhi mat karo", "declined");
+  speech(consent, "Haan", "later-other-topic");
+  assert.equal(consent.get("order"), null);
+  consent.assistantSpoken("Kya main yeh order place kar doon?");
+  speech(consent, "Haan", "fresh-approval");
+  assert.equal(consent.get("order").kind, "order");
+});
+test("Gemini final-only transcript can confirm when bound to the current completed spoken question", () => {
+  const consent = createConfirmation();
+  const adapter = createGeminiConfirmation(consent);
+  consent.arm("order");
+  consent.assistantSpoken("Order total 525 rupees, delivery address Test Road, PIN 825101. Should I place this order?");
+  const began = Date.now() + 10;
+  adapter.onSpeechBoundary({ newState: "speaking", speechTimestamp: began });
+  adapter.onSpeechBoundary({ newState: "listening", speechTimestamp: began + 10 });
+  adapter.onTranscript({ itemId: "final-only", isFinal: true, transcript: "Haan", turnStartedAt: began + 1 });
+  assert.equal(consent.get("order").kind, "order");
+});
+test("a second repair request does not accidentally return the first booking as a new success", async () => {
+  const consent = createConfirmation();
+  let count = 0;
+  const tools = createVoiceTools({ call: { _id: "second-repair", phone: from }, consent, services: {
+    Call: { exists: async () => true }, createRepairBooking: async () => ({ _id: "booking-" + ++count }),
+  } });
+  await tools.review_repair.execute(repairDetails);
+  consent.assistantSpoken("Should I book this repair?");
+  speech(consent, "Yes", "missing-review");
+  assert.equal((await tools.submit_repair.execute({})).status, "awaiting_confirmation");
+  consent.assistantSpoken("TV repair, problem no picture, service address Test Road, PIN 825101. Should I book this repair?");
+  speech(consent, "Yes", "first-booking");
+  assert.equal((await tools.submit_repair.execute({})).reference, "booking-1");
+  assert.equal((await tools.review_repair.execute({ ...repairDetails, device: "Mixer" })).status, "already_booked");
+  assert.equal((await tools.review_repair.execute({ ...repairDetails, device: "Mixer", newRequest: true })).status, "awaiting_confirmation");
+  assert.equal((await tools.submit_repair.execute({})).status, "awaiting_confirmation");
+  consent.assistantSpoken("TV repair, problem no picture, service address Test Road, PIN 825101. Should I book this repair?");
+  speech(consent, "Yes", "second-booking");
+  assert.equal((await tools.submit_repair.execute({})).reference, "booking-2");
+  assert.equal(count, 2);
+});
+
+test("a voice review cannot silently duplicate a chat's persisted unpaid order", async () => {
+  const consent = createConfirmation();
+  let reviews = 0;
+  const tools = createVoiceTools({ call: { _id: "cross-channel", phone: from }, account: { _id: "shop" }, consent, services: {
+    getConversation: async () => ({ _id: "chat", pendingOrderId: "PEABCD234567" }),
+    previewCheckout: async ({ conversation }) => {
+      reviews++; conversation.checkout = { token: "new-review" };
+      return { text: "New order review", buttons: [{ payload: "checkout:online:new-review" }] };
+    },
+  } });
+  const existing = await tools.review_order.execute(orderDetails);
+  assert.equal(existing.status, "existing_order");
+  assert.equal(existing.reference, "PEABCD234567");
+  assert.equal(reviews, 0);
+  const fresh = await tools.review_order.execute({ ...orderDetails, newRequest: true });
+  assert.equal(fresh.status, "awaiting_confirmation");
+  assert.match(fresh.instruction, /separate NEW order/);
+  assert.equal(reviews, 1);
+});
+
+test("voice replay requires the exact scoped message and spoken permission; paid card never creates a payment", async t => {
+  const consent = createConfirmation();
+  const reuse = require("../services/whatsappReplyReuseService");
+  const account = { _id: "shop", phoneNumberId: "phone" };
+  const card = { account: "shop", conversation: "chat", customerWaId: from, direction: "outbound", status: "read",
+    waMessageId: "wamid.fan-payment", meta: { kind: "awaiting_payments", orderId: "PEABCD234567" } };
+  t.mock.method(reuse, "resolveInboundQuote", async ({ replyToMessageId, conversation }) => {
+    assert.equal(conversation.customerWaId, from);
+    return { message: replyToMessageId === card.waMessageId ? card : null };
+  });
+  t.mock.method(reuse, "quotedPaymentReply", async () => ({ target: card, text: "Payment already complete. Do not pay again." }));
+  const send = t.mock.method(reuse, "sendQuotedText", async ({ target, text }) => {
+    assert.equal(target.waMessageId, card.waMessageId);
+    assert.match(text, /Do not pay again/);
+  });
+  const tools = createVoiceTools({ call: { _id: "ref", phone: from }, account, consent, services: {
+    Call: { exists: async () => true }, getConversation: async () => ({ _id: "chat" }), hasVoiceCustomerServiceWindow: async () => true,
+  } });
+  assert.equal((await tools.offer_previous_whatsapp_result.execute({ referenceId: "wamid.foreign" })).status, "reference_unavailable");
+  assert.equal((await tools.offer_previous_whatsapp_result.execute({ referenceId: card.waMessageId })).status, "awaiting_confirmation");
+  speech(consent, "Haan", "early-ref");
+  assert.equal((await tools.send_previous_whatsapp_result.execute({})).status, "confirmation_required");
+  consent.assistantSpoken("Should I send the selected result to your WhatsApp?");
+  speech(consent, "Haan", "ref-approved");
+  assert.equal((await tools.send_previous_whatsapp_result.execute({})).status, "sent");
+  assert.equal(send.mock.callCount(), 1);
+  assert.equal((await tools.send_previous_whatsapp_result.execute({})).status, "confirmation_required");
 });

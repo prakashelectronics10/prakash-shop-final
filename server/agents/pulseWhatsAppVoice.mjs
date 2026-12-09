@@ -118,6 +118,12 @@ export default defineAgent({
       }
       session = new voice.AgentSession({ llm: model, vad: runtime.vad });
       if (runtime.onSpeechBoundary) session.on("user_state_changed", runtime.onSpeechBoundary);
+      // LiveKit emits the assistant item after playout, marking partial audio interrupted.
+      session.on("conversation_item_added", ({ item, createdAt }) => {
+        if (item?.role === "assistant") consent.assistantSpoken(item.textContent || "", {
+          interrupted: Boolean(item.interrupted), at: createdAt || Date.now(),
+        });
+      });
       usageTracker = audio.createUsageTracker(call.provider);
       audio.bindVoiceSession(session, finish, usageTracker.record);
       const agent = new voice.Agent({ instructions: audio.voiceInstructions(call, instructionText, chatContext), tools });

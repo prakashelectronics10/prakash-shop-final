@@ -44,11 +44,28 @@ async function loadVoiceChatContext({ accountId, customerWaId, page = 1 }) {
     account: accountId, customerWaId, conversation: conversation._id,
     type: { $in: ["text", "interactive", "button", "audio", "image", "document"] },
     text: { $nin: ["", null] }, status: { $ne: "failed" }, "meta.isWelcomeRequest": { $ne: true },
-  }).select("sender text createdAt").sort({ createdAt: -1, _id: -1 })
+  }).select("sender text createdAt direction waMessageId meta.kind meta.replyToMessageId meta.orderId meta.bookingId meta.productIds meta.imageId").sort({ createdAt: -1, _id: -1 })
     .skip((page - 1) * pageSize).limit(pageSize + 1).maxTimeMS(1500).lean();
-  const recentMessages = messages.slice(0, pageSize).reverse().map((item) => ({
-    speaker: item.sender, text: safeVoiceChatText(item.text, 550), at: item.createdAt,
-  })).filter(({ text }) => text);
+  const scopedId = value => typeof value === "string" && /^wamid\.[^\s]{1,500}$/.test(value) ? value : undefined;
+  const selectedIds = [...new Set(messages.map(item => scopedId(item.meta?.replyToMessageId)).filter(Boolean))];
+  const selectedMessages = selectedIds.length ? await WhatsAppMessage.find({
+    account: accountId, customerWaId, conversation: conversation._id, waMessageId: { $in: selectedIds }, status: { $ne: "failed" },
+  }).select("waMessageId text meta.kind meta.orderId meta.bookingId meta.productIds meta.imageId").maxTimeMS(1500).lean() : [];
+  const selected = new Map(selectedMessages.map(item => [item.waMessageId, item]));
+  const safeReference = item => ({
+    referenceId: scopedId(item.waMessageId),
+    kind: item.meta?.kind,
+    orderId: /^PE[A-Z0-9]{10}$/i.test(item.meta?.orderId || "") ? item.meta.orderId : undefined,
+    bookingId: /^[a-f0-9]{24}$/i.test(item.meta?.bookingId || "") ? item.meta.bookingId : undefined,
+    productIds: (Array.isArray(item.meta?.productIds) ? item.meta.productIds : item.meta?.kind === "product" ? [item.meta.imageId] : []).filter(id => /^[a-f0-9]{24}$/i.test(String(id))).map(String).slice(0, 4),
+  });
+  const recentMessages = messages.slice(0, pageSize).reverse().map((item) => {
+    const targetId = scopedId(item.meta?.replyToMessageId);
+    const target = selected.get(targetId);
+    return { speaker: item.sender, text: safeVoiceChatText(item.text, 550), at: item.createdAt,
+      ...safeReference(item), ...(targetId && { replyTo: target
+        ? { ...safeReference(target), text: safeVoiceChatText(target.text, 550) } : { referenceId: targetId, unavailable: true } }) };
+  }).filter(({ text }) => text);
   if (page > 1) return { page, hasMore: messages.length > pageSize, recentMessages };
 
   const { summary, importantFacts, openTopics } = sanitizeConversationMemory(conversation.conversationMemory || {});

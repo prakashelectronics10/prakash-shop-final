@@ -95,3 +95,23 @@ test("voice instructions ask for a date and a specific order and use live storef
   assert.match(prompt, /Ask only for missing/);
   assert.match(prompt, /"address":"Test Road","pincode":"834001"/);
 });
+
+test("default date is payment-confirmed date, while explicit creation and paid searches are independent", async () => {
+  const { listCallerOrders, readCallerOrder } = require("../services/voiceOrderLookupService");
+  const row = order(second, caller, "2026-11-28T17:00:00Z", "2026-11-29T18:29:59Z");
+  const db = { aggregate: pipeline => ({ option: async () => {
+    const filter = pipeline[0].$match;
+    const between = (value, bounds) => value >= bounds.$gte && value < bounds.$lt;
+    const found = filter.createdAt ? between(row.createdAt, filter.createdAt) : between(row.paidAt, filter.paidAt || filter.$or[0].paidAt);
+    return [{ orders: found ? [row] : [], count: [{ total: found ? 1 : 0 }] }];
+  } }), findOne: () => ({ select() { return this; }, maxTimeMS() { return this; }, lean: async () => row }) };
+  const byDefault = await listCallerOrders(db, {}, "2026-11-29", 1);
+  assert.equal(byDefault.total, 1);
+  assert.notEqual(byDefault.orders[0].createdAtIndia, byDefault.orders[0].paymentCompletedAtIndia);
+  assert.equal(byDefault.orders[0].placedAtIndia, byDefault.orders[0].paymentCompletedAtIndia);
+  assert.equal((await listCallerOrders(db, {}, "2026-11-28", 1, "created")).total, 1);
+  assert.equal((await listCallerOrders(db, {}, "2026-11-28", 1, "paid")).total, 0);
+  const details = await readCallerOrder(db, {}, second, "status", 1);
+  assert.equal(details.placedAtIndia, details.paymentCompletedAtIndia);
+  assert.notEqual(details.createdAtIndia, details.paymentCompletedAtIndia);
+});

@@ -193,3 +193,17 @@ test("selected paid payment card beats a recent unrelated pending order and neve
   orders = [{ ...fan, whatsappConversation: "other-chat" }];
   assert.match((await send()).text, /verify nahi ho paya/);
 });
+
+test("rejection, replacement, payment complaint and budget-only requests cannot replay unrelated history", () => {
+  const reuse = require("../services/whatsappReplyReuseService");
+  for (const input of ["Ye nahi chahiye", "Ye link mat bhejo", "Iske badle cooler dikhao", "Payment link kaam nahi kar raha"]) {
+    assert.equal(reuse.resendReferencedMessage(input), false, input);
+  }
+  assert.equal(reuse.paymentLinkRequested("Payment link mat bhejo"), false);
+  assert.equal(reuse.paymentLinkRequested("Payment link kaam nahi kar raha"), false);
+  assert.equal(reuse.wantsNewOptions("Iske badle cooler dikhao"), true);
+  assert.equal(reuse.productRequestKey("500 ke andar dikhao"), "");
+  const speaker = { kind: "product", summary: "Bluetooth Speaker", productIds: ["speaker"], message: { waMessageId: "wamid.speaker" } };
+  assert.deepEqual(reuse.planQuotes({ selectedProducts: [], selectedOffers: [], candidates: [speaker], requestedRefs: [speaker],
+    customerMessage: "Mera fan repair kitne mein hoga?", replyText: "Fan repair details" }), []);
+});

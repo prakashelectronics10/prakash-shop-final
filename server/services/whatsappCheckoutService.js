@@ -30,9 +30,21 @@ function onlineCheckoutIssue() {
   return undefined;
 }
 
+async function webOnlineReady() {
+  if (!onlineCheckoutIssue()) return true;
+  // The voice worker intentionally has no payment-provider secrets. Check the
+  // web service's non-secret readiness flag over the configured trusted origin.
+  try {
+    const url = new URL("/api/health", env.productionUrl);
+    if (url.protocol !== "https:") return false;
+    const result = await fetch(url, { signal: AbortSignal.timeout(3500), redirect: "error" });
+    const data = result.ok ? await result.json() : null;
+    return data?.database === "connected" && data?.whatsappOnlinePaymentReady === true;
+  } catch { return false; }
+}
 async function getCheckoutOptions(account) {
   const settings = await WhatsAppAISettings.findOne({ account: account._id }).lean();
-  return { online: true, cod: settings?.codEnabled === true };
+  return { online: await webOnlineReady(), cod: settings?.codEnabled === true };
 }
 
 function fingerprint(quote) {
@@ -78,6 +90,12 @@ async function previewCheckout({ account, conversation, patch }) {
     const existing = await Order.findOne({ whatsappConversation: conversation._id,
       ...(prior.orderId ? { orderId: prior.orderId } : { checkoutKey: `${conversation._id}:${prior.token}` }) });
     if (existing && existing.orderStatus !== "cancelled" && !["paid", "cod", "refunded"].includes(existing.paymentStatus)) {
+      const changed = parsed.data.items?.length && JSON.stringify(parsed.data.items.map(i => [String(i.sourceId), i.sourceType, i.quantity, i.variantCombinationId || ""]).sort()) !==
+        JSON.stringify((prior.items || []).map(i => [String(i.sourceId), i.sourceType, i.quantity, i.variantCombinationId || ""]).sort());
+      if (changed || parsed.data.customer || parsed.data.couponCode !== undefined) {
+        return reply(`Order ${existing.orderId} abhi unpaid hai. Naye product/details ke liye purane order ko automatically change nahi karunga. Purana order continue karna hai ya alag naya order? Purana unpaid order cancel karne ka option neeche hai.`,
+          [button("Cancel unpaid", "cancel", prior.token), button("New order", "new", prior.token), button("Check payment", "status", prior.token)]);
+      }
       return orderReply(existing, prior.token);
     }
   }
@@ -227,6 +245,11 @@ async function handleCheckoutButton({ account, conversation, buttonReplyId }) {
   const draft = conversation.checkout;
   if (!draft || token !== draft.token) return reply("Yeh purana order button hai. Current order details dobara bhejein.");
   let order = await Order.findOne({ checkoutKey: `${conversation._id}:${token}` });
+  if (action === "new") {
+    if (!order) return reply("Purana order verify nahi hua. Current order details dobara bhejein.");
+    await saveDraft(conversation, null);
+    return reply(`Order ${order.orderId} unchanged hai. Naye order ke product aur quantity bhejein.`);
+  }
   if (order) {
     if (order.orderStatus === "cancelled") return checkoutOrderReply(order, token, conversation);
     if (order.paymentRequestFormat === "order_details" && (conversation.voiceCallId || action === "online")) {
@@ -280,6 +303,7 @@ async function handleCheckoutButton({ account, conversation, buttonReplyId }) {
     if (fingerprint(quote) !== draft.quoteHash) return previewCheckout({ account, conversation, patch: {} });
     await require("./whatsappCheckoutIndexes").ensureWhatsAppCheckoutIndexes();
     const queueVoicePayment = action === "online" && Boolean(conversation.voiceCallId);
+    if (queueVoicePayment && !await webOnlineReady()) return blocked("Online payment abhi available nahi hai. Order create nahi hua.", "web_payment_unavailable");
     if (action === "online" && !queueVoicePayment) {
       if (!env.metaCatalog.catalogId || quote.items.some((item) => !item.retailerId)) {
         return blocked("In products ki WhatsApp catalog listing abhi available nahi hai. Shop team se contact karein.",
@@ -369,4 +393,4 @@ async function resumeHostedPayment(order, { directPaymentChecked = false } = {})
   return { order, paymentUrl: url.href };
 }
 
-module.exports = { previewCheckout, handleCheckoutButton, getCheckoutOptions, handlePaymentLinkWebhook, validLinkPayment, confirmLinkPayment, orderPatchSchema, fingerprint, resumeHostedPayment, findOrCreateOrderPaymentLink };
+module.exports = { onlineCheckoutIssue, previewCheckout, handleCheckoutButton, getCheckoutOptions, handlePaymentLinkWebhook, validLinkPayment, confirmLinkPayment, orderPatchSchema, fingerprint, resumeHostedPayment, findOrCreateOrderPaymentLink };

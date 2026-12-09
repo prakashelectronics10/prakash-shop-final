@@ -34,6 +34,8 @@ const Order = require("../models/Order");
 const { publishMessage, publishConversationUpsert } = require("./whatsappRealtimeService");
 const { serializeMessage, serializeConversation } = require("./whatsappConversationService");
 
+const intent = require("./whatsappIntentService");
+
 const FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash"];
 const modelCooldowns = new Map();
 
@@ -275,7 +277,7 @@ async function generateWhatsAppAIReply({
   // when it is missing from our database or a keyword heuristic misses it.
   const anchored = Boolean(quotedContext);
   const freshQuotedOptions = anchored && Boolean(quotedMessage && productIdsOf(quotedMessage).length)
-    && wantsNewOptions(customerMessage);
+    && (wantsNewOptions(customerMessage) || intent.explicitBudget(customerMessage) !== null);
   const paymentOnlyRequest = paymentLinkRequested(customerMessage);
   const anchoredProductIds = quotedMessage ? productIdsOf(quotedMessage) : [];
   const [knowledge, imageCatalog, history, existingOrder, prior] = await Promise.all([
@@ -299,7 +301,7 @@ async function generateWhatsAppAIReply({
   const maxImages = Math.max(0, Math.min(5, Number(settings.maxImagesPerReply ?? 3)));
   const carouselEnabled = maxImages > 0 && settings.sendProductImages !== false && settings.allowButtons !== false;
 
-  const flowHint = conversation.flowState?.type
+  const flowHint = conversation.flowState?.type && !["done", "paused"].includes(conversation.flowState.step)
     ? `ACTIVE FLOW: ${JSON.stringify(conversation.flowState)}. Follow this flow carefully; do not send a normal greeting.`
     : "";
   const copyHint = conversation.lastCopyCodes
@@ -448,6 +450,10 @@ CONVERSATION_MEMORY: {"summary":"...","importantFacts":[],"openTopics":[]}
     ...imageCatalog.products.map((item) => [`product:${item.id}`, item]),
   ]);
 
+  const explicitSubjectProducts = imageCatalog.products.filter(product => intent.matchesSubject(customerMessage,
+    [product.name, ...(product.tags || [])].join(" ")));
+  const explicitSearch = intent.catalogRequest(customerMessage) && explicitSubjectProducts.length > 0;
+  let rejectedBudget = false;
   let images = [];
   let carouselProducts = [];
   if (!paymentOnlyRequest && (settings.sendOfferImages !== false || settings.sendProductImages !== false)) {
@@ -461,7 +467,12 @@ CONVERSATION_MEMORY: {"summary":"...","importantFacts":[],"openTopics":[]}
           : quotedMessage?.meta?.kind !== "offer" || String(quotedMessage?.meta?.imageId) !== item.id)) return null;
         if (item.kind === "offer" && settings.sendOfferImages === false) return null;
         if (item.kind === "product" && settings.sendProductImages === false) return null;
-        if (item.kind === "product" && !item.available) return null;
+        if (item.kind === "product") {
+          if (!item.available || intent.orderSupport(customerMessage) || intent.paymentProblem(customerMessage) ||
+            intent.repairRequest(customerMessage) && !intent.catalogRequest(customerMessage) || intent.reject(customerMessage) && !intent.replace(customerMessage)) return null;
+          if (explicitSearch && !explicitSubjectProducts.some(product => product.id === item.id)) return null;
+          if (intent.explicitBudget(customerMessage) !== null && item.price > intent.explicitBudget(customerMessage)) { rejectedBudget = true; return null; }
+        }
         return { ...item, reason: ref?.reason || "" };
       })
       .filter(Boolean);
@@ -494,6 +505,13 @@ CONVERSATION_MEMORY: {"summary":"...","importantFacts":[],"openTopics":[]}
         code: String(button.code || "").trim().slice(0, 15),
         payload: String(button.payload || "").trim().slice(0, 80),
       }));
+  const trustedUrls = [...imageCatalog.products.filter(p => p.available).map(p => p.productUrl),
+    ...(knowledge.allowedLinks || []).map(link => toHttpsUrl(link.url, env.productionUrl)),
+    ...["/contact", "/orders", "/shop", "/products", "/"].map(path => toHttpsUrl(path, env.productionUrl))];
+  buttons = buttons.filter(button => button.type !== "url" || trustedUrls.some(url => sameProductUrl(url, button.url)));
+  // Generated quick replies must never impersonate transaction controls.
+  buttons = buttons.filter(button => button.type !== "quick_reply" || !/^(?:checkout:|payment_issue_|copy:|pulse-product-interest:)/i.test(button.payload));
+  buttons = buttons.filter(button => button.type !== "copy_code" || [conversation.lastCopyCodes?.orderId, conversation.lastCopyCodes?.bookingId].filter(Boolean).includes(button.code));
   if (anchored) {
     const allowedUrls = [
       ...(quotedMessage?.buttons || []).filter((button) => button.type === "url").map((button) => button.url),
@@ -503,8 +521,16 @@ CONVERSATION_MEMORY: {"summary":"...","importantFacts":[],"openTopics":[]}
     buttons = buttons.filter((button) => button.type !== "url" || allowedUrls.some((url) => sameProductUrl(url, button.url)));
   }
 
+  text = text.replace(/https?:\/\/[^\s<>]+/gi, rawUrl => {
+    const url = rawUrl.replace(/[),.!;]+$/, "");
+    return trustedUrls.some(allowed => sameProductUrl(allowed, url)) ? rawUrl : "[Link verify nahi hua]";
+  });
   let selectedProducts = [...new Map([...carouselProducts, ...images.filter((item) => item.kind === "product")]
     .map((item) => [item.id, item])).values()];
+  if (rejectedBudget && !checkoutPatch) {
+    text = selectedProducts.length ? "Aapke budget mein verified options:\n" + selectedProducts.map(p => `• ${p.name} — ${formatINR(p.price)}`).join("\n")
+      : "Is budget mein matching available product abhi verify nahi ho paya. Aap budget ya model bataiye.";
+  }
   const selectedOffers = images.filter((item) => item.kind === "offer");
   let selectedIds = selectedProducts.map(({ id }) => id);
   const requestKey = productRequestKey(customerMessage);
@@ -520,7 +546,9 @@ CONVERSATION_MEMORY: {"summary":"...","importantFacts":[],"openTopics":[]}
   if (!anchored && requestKey && selectedProducts.length && !checkoutPatch && !startRepair && !mediaPart &&
       !/\b(?:details?|price|cost|compare|specs?|features?|warranty|how|why|kitna|kaise)\b|कीमत|डिटेल|कैसे|\?/i.test(customerMessage)) {
     const sameRequests = combined.filter((candidate) => candidate.kind === "product" &&
-      candidate.message.meta?.productRequestKey === requestKey);
+      candidate.message.meta?.productRequestKey === requestKey &&
+      intent.matchesSubject(customerMessage, candidate.summary) &&
+      (intent.explicitBudget(customerMessage) === null || candidate.productIds.every(id => imageCatalog.liveProducts.get(id)?.price <= intent.explicitBudget(customerMessage))));
     const previousCarousel = sameRequests.find((candidate) => candidate.productIds.length >= 2);
     if (sameRequests.length) {
       const previousIds = previousCarousel ? previousCarousel.productIds
@@ -548,7 +576,7 @@ CONVERSATION_MEMORY: {"summary":"...","importantFacts":[],"openTopics":[]}
         : "Abhi aur matching options select nahi ho paye. Aap budget, brand ya features bata dein toh main doosre options dhoondh sakta hoon.";
     }
   }
-  const quoteTargets = checkoutPatch || startRepair || mediaPart || paymentOnlyRequest ? [] : planQuotes({
+  const quoteTargets = checkoutPatch || startRepair || mediaPart || paymentOnlyRequest || intent.paymentProblem(customerMessage) || intent.orderSupport(customerMessage) ? [] : planQuotes({
     selectedProducts, selectedOffers, candidates: combined,
     requestedRefs: Array.isArray(quoteRefs) ? quoteRefs.slice(0, 5).map((ref) => historyRefs.get(ref)).filter((candidate) =>
       candidate && (candidate.kind !== "product" || settings.sendProductImages !== false) &&
@@ -604,7 +632,14 @@ async function sendAIOutbound({ account, conversation, reply }) {
     try {
       recorded.push(await recordMessage({
         accountId: account._id, conversationId: conversation._id, customerWaId: conversation.customerWaId,
-        direction: "outbound", sender: "ai", type, text, mediaUrl, buttons, waMessageId, meta,
+        direction: "outbound", sender: "ai", type, text, mediaUrl, buttons, waMessageId, meta: {
+          ...meta,
+          ...(reply.model === "checkout" && conversation.checkout?.token && !conversation.checkout.orderId &&
+            reply.buttons?.some(button => /^checkout:(?:online|cod|delivery):/.test(button.payload || "")) &&
+            { checkoutToken: conversation.checkout.token }),
+          ...(reply.model === "repair_booking" && conversation.repairDraft?.reviewed &&
+            /Repair booking review/.test(String(text)) && { repairReviewId: conversation.repairDraft.reviewToken }),
+        },
       }));
     } catch (error) {
       logger.warn("whatsapp.ai.history_write_failed", { code: error.code });
@@ -793,7 +828,7 @@ async function sendAIOutbound({ account, conversation, reply }) {
   return recorded;
 }
 
-async function replyWithAI({ account, conversation, customerMessage, media, buttonReplyId, replyToMessageId }) {
+async function replyWithAI({ account, conversation, customerMessage, media, buttonReplyId, replyToMessageId, receivedAt }) {
   if (!conversation || conversation.humanTakeover) {
     return { skipped: true, reason: "human_takeover" };
   }
@@ -818,7 +853,59 @@ async function replyWithAI({ account, conversation, customerMessage, media, butt
     return { skipped: false, reply };
   };
 
+  if (media?.type === "audio") {
+    let transcript;
+    try {
+      const part = await downloadInboundMedia({ account, mediaId: media.id, type: media.type, mimeType: media.mimeType });
+      transcript = await transcribeAudio(part);
+    } catch (error) {
+      logger.warn("whatsapp.ai.media_failed", {
+        type: media.type, code: error.code, detail: error.message,
+        model: error.model, status: error.status, finishReason: error.finishReason,
+      });
+      const voiceFailureText = {
+        media_too_large: "Voice note 12 MB se bada hai. Please chhota voice note ya text bhejein.",
+        voice_unclear: "Voice note mein awaaz samajh nahi aayi. Please dobara record karein ya text bhejein.",
+        empty_media: "Voice note khaali tha. Please dobara record karein ya text bhejein.",
+        unsupported_media: "Yeh audio format read nahi ho paya. Please WhatsApp mein record karke voice note ya text bhejein.",
+      };
+      const failed = { text: media.type === "audio"
+        ? voiceFailureText[error.code] || "Abhi voice note process nahi ho paya. Please thodi der mein dobara try karein ya text bhejein."
+        : "Image read nahi ho payi. Please JPG/PNG image (12 MB se kam) dobara bhejein ya details text mein batayein.", images: [], buttons: [] };
+      await sendAIOutbound({ account, conversation, reply: failed });
+      return { skipped: false, reply: failed };
+    }
+    if (transcript) {
+      customerMessage = transcript;
+      try {
+        const message = await WhatsAppMessage.findOneAndUpdate(
+          { account: account._id, conversation: conversation._id, waMessageId: media.messageId },
+          { $set: { text: transcript, "meta.transcript": transcript, "meta.transcribedAt": new Date() } }, { new: true });
+        if (message) publishMessage(serializeMessage(message), serializeConversation(conversation));
+        conversation.lastMessagePreview = transcript.slice(0, 240);
+        await conversation.save();
+        publishConversationUpsert(serializeConversation(conversation));
+      } catch (error) {
+        logger.warn("whatsapp.ai.transcript_save_failed", { code: error.code });
+      }
+      media = null; // A voice note is now an ordinary contextual request.
+    }
+  }
   let quotedContext = null;
+  let selectedRepairConfirmation = false;
+  const latestReview = async () => {
+    if (quotedContext) return quotedContext.message;
+    const rows = await priorMessages(account, conversation, {}, 1).catch(() => []);
+    return rows[0];
+  };
+  const isCurrentReview = (message, kind, id) => Boolean(message && id &&
+    validPriorMessage(message, account, conversation) &&
+    Date.now() - +new Date(message.createdAt) <= 30 * 60 * 1000 &&
+    (!receivedAt || quotedContext || Math.floor(+new Date(message.createdAt) / 1000) <= Math.floor(+new Date(receivedAt) / 1000)) &&
+    (kind === "checkout" ? message.meta?.checkoutToken === id ||
+      message.buttons?.some(button => String(button.payload || "").endsWith(":" + id) &&
+        /^checkout:(?:online|cod|delivery):/.test(button.payload)) : message.meta?.repairReviewId === id));
+
   if (replyToMessageId && !buttonReplyId) {
     try { quotedContext = await resolveInboundQuote({ account, conversation, replyToMessageId }); }
     catch (error) {
@@ -828,7 +915,18 @@ async function replyWithAI({ account, conversation, customerMessage, media, butt
     logger.info("whatsapp.ai.inbound_quote_resolved", {
       found: Boolean(quotedContext.message), kind: quotedContext.message?.meta?.kind || quotedContext.message?.type,
     });
-    if (!media && contextualRequest(customerMessage)) {
+    const selectedDraft = conversation.checkout;
+    const selectedReview = quotedContext.message;
+    if (!media && selectedDraft && !selectedDraft.orderId && intent.shortAffirmation(customerMessage) &&
+      isCurrentReview(selectedReview, "checkout", selectedDraft.token)) {
+      buttonReplyId = `checkout:${selectedDraft.confirmDelivery ? "delivery" : "online"}:${selectedDraft.token}`;
+    }
+    selectedRepairConfirmation = !media && intent.shortAffirmation(customerMessage) &&
+      isCurrentReview(selectedReview, "repair", conversation.repairDraft?.reviewToken);
+    if (!media && intent.reject(customerMessage) && !intent.replace(customerMessage) && !intent.paymentProblem(customerMessage) && !intent.orderSupport(customerMessage)) {
+      return sendReferenceReply({ text: "Theek hai, yeh dobara nahi bhejunga. Koi doosra option ya help chahiye toh bataiye." });
+    }
+    if (!buttonReplyId && !selectedRepairConfirmation && (!media || isPaymentMessage(quotedContext.message)) && (contextualRequest(customerMessage) || isPaymentMessage(quotedContext.message) && /\b(?:date|created|create|creation|kab|when|placed)\b|तारीख|कब|बनाया|क्रिएट/i.test(customerMessage))) {
       // Resolve the selected payment card first, even if the customer's text
       // only says "ye link". Never substitute another order or recent product.
       let payment;
@@ -870,6 +968,9 @@ async function replyWithAI({ account, conversation, customerMessage, media, butt
         const candidate = reusableCandidates([target], catalog?.liveProducts || new Map(),
           new Map((catalog?.offers || []).map((offer) => [String(offer.id), offer])))[0];
         if (candidate) {
+          if (intent.meaningfulTerms(customerMessage).length && !intent.matchesSubject(customerMessage, candidate.summary)) {
+            return sendReferenceReply({ text: "Aapne is purane message ko select kiya hai, lekin request kisi aur product ya link ki lag rahi hai. Kaunsa result chahiye?" });
+          }
           const fallback = candidate.kind === "product"
             ? productIds.map((id) => catalog.liveProducts.get(id)).filter(Boolean).map((p) => `${p.name}: ${p.productUrl}`).join("\n")
             : [target.text, ...(target.buttons || []).filter((button) => button.type === "url").map((button) => button.url)].filter(Boolean).join("\n").slice(0, 4000);
@@ -894,10 +995,10 @@ async function replyWithAI({ account, conversation, customerMessage, media, butt
         }
       }
     }
-    if (!media && !quotedContext.message) {
+    if (!quotedContext.message) {
       return sendReferenceReply({ text: "Aapne jis message ko reply kiya hai, woh mujhe verify nahi ho paya. Please product name, link ya Order ID bata dein." });
     }
-    if (!media && isPaymentMessage(quotedContext.message)) {
+    if (isPaymentMessage(quotedContext.message)) {
       // Non-keyword payment-card follow-ups must not reach a different
       // checkout, repair draft or product history. Clarify the actual intent.
       return sendReferenceReply({
@@ -914,6 +1015,8 @@ async function replyWithAI({ account, conversation, customerMessage, media, butt
   if (!buttonReplyId && !media && !quotedContext && unanchoredLinkRequest(customerMessage)) {
     return sendReferenceReply({ text: "Kaunsa link dobara chahiye? Please us message ko Reply karein ya product name/Order ID bata dein." });
   }
+  if (!buttonReplyId && !media && !quotedContext && intent.paymentProblem(customerMessage) && intent.paymentRequest(customerMessage) &&
+      !/\bPE[A-Z0-9]{10}\b/i.test(customerMessage)) return sendReferenceReply({ text: "Payment issue samajh gaya. Kis order mein problem hai? Please Order ID bhejein ya us payment card ko Reply karein; bina verify kiye dobara payment na karein." });
   if (!buttonReplyId && !media && !quotedContext && paymentLinkRequested(customerMessage)) {
     let previous;
     try { previous = await previousPaymentReply({ account, conversation, customerMessage }); }
@@ -924,12 +1027,32 @@ async function replyWithAI({ account, conversation, customerMessage, media, butt
     if (previous) return sendReferenceReply(previous, "payment_reference");
   }
 
+  const orderRef = /\bPE[A-Z0-9]{10}\b/i.exec(String(customerMessage || ""))?.[0]?.toUpperCase() || quotedContext?.message?.meta?.orderId;
+  if (!buttonReplyId && !media && !(conversation.repairDraft && /^(?:cancel(?: booking)?|booking cancel)[.!]?$/i.test(String(customerMessage || "").trim())) &&
+    !intent.reject(customerMessage) && (intent.orderSupport(customerMessage) ||
+    /\b(?:order|payment)\b.*\b(?:date|created|create|kab|placed)\b|ऑर्डर.*(?:तारीख|कब)|पेमेंट.*(?:तारीख|कब)/i.test(customerMessage))) {
+    if (!orderRef) return sendReferenceReply({ text: "Kis order ki details chahiye? Order ID bhejein ya original order confirmation ko Reply karein. Apne sabhi orders: " + toHttpsUrl("/orders", env.productionUrl) });
+    try {
+      const phone = /^(?:91)?([6-9]\d{9})$/.exec(conversation.customerWaId || "")?.[1];
+      if (!phone) return sendReferenceReply({ text: "Is order ko verify nahi kar paya." });
+      const details = await require("./voiceOrderLookupService").readCallerOrder(Order, { "customer.whatsappNumber": { $in: [phone, "91" + phone, "+91" + phone] } }, orderRef, "status", 1);
+      if (details.status === "not_found_for_this_caller") return sendReferenceReply({ text: "Ye order aapke WhatsApp number par verify nahi hua." });
+      const date = /\b(?:create|created|creation)\b|बनाया|क्रिएट/i.test(customerMessage) ? "Order creation: " + details.createdAtIndia :
+        details.paymentCompletedAtIndia ? "Payment completed: " + details.paymentCompletedAtIndia : details.paymentMethod === "cod" && details.placedAtIndia ? "Order confirmed (COD): " + details.placedAtIndia : "Payment confirmation date available nahi hai";
+      const support = /refund|cancel|रिफंड|रद्द/i.test(customerMessage) ? "\nRefund/cancellation ke liye shop team se contact karein. Koi action abhi initiate nahi hua." : "";
+      const orderLink = /invoice|receipt|track|tracking|status|इनवॉइस/i.test(customerMessage) ? "\nOrder/invoice details: " + toHttpsUrl("/orders?id=" + encodeURIComponent(details.reference), env.productionUrl) : "";
+      return sendReferenceReply({ text: `Order ${details.reference}: ${details.status}; payment: ${details.paymentStatus}.\n${date}${support}${orderLink}` });
+    } catch { return sendReferenceReply({ text: "Order details abhi verify nahi ho payi. Please thodi der baad try karein." }); }
+  }
   const { handleRepairBooking } = require("./whatsappRepairBookingService");
   const replyToRepair = async (message, attachment, forceStart = false) => {
     let text;
     try {
+      if (intent.shortAffirmation(message) && conversation.repairDraft?.reviewed &&
+        !isCurrentReview(await latestReview(), "repair", conversation.repairDraft.reviewToken)) return null;
       text = await handleRepairBooking({ account, conversation, customerMessage: message, media: attachment, buttonReplyId, forceStart,
-        extractDetails: (input) => extractRepairDetails(conversation, input) });
+        extractDetails: (input) => extractRepairDetails(conversation, input),
+        allowShortConfirmation: !intent.shortAffirmation(message) || isCurrentReview(await latestReview(), "repair", conversation.repairDraft?.reviewToken) });
     } catch (error) {
       logger.warn("whatsapp.repair_booking_retry", { code: error.code });
       text = "Repair booking process abhi complete nahi hua. Thodi der baad wahi message dobara bhejein.";
@@ -939,19 +1062,15 @@ async function replyWithAI({ account, conversation, customerMessage, media, butt
     await sendAIOutbound({ account, conversation, reply });
     return { skipped: false, reply };
   };
-  if (media?.type !== "audio" && !(quotedContext &&
-    !/\b(?:repair|booking|service)\b|रिपेयर|बुकिंग|सर्विस/i.test(customerMessage))) {
-    const repair = await replyToRepair(customerMessage, media);
-    if (repair) return repair;
-  }
-  if (!buttonReplyId && !quotedContext && conversation.checkout?.confirmDelivery && !conversation.checkout.orderId
-    && /^(?:confirm(?: delivery)?|same|yes|haan|han|ha|हाँ|हां)[.!]?$/i.test(String(customerMessage || "").trim())) {
-    buttonReplyId = "checkout:delivery:" + conversation.checkout.token;
-  } else if (!buttonReplyId && !quotedContext && conversation.checkout?.quoteHash && !conversation.checkout.orderId) {
-    const confirmation = String(customerMessage || "").trim().toLowerCase();
-    if (/^(confirm cod|cash on delivery|cod)$/.test(confirmation)) buttonReplyId = "checkout:cod:" + conversation.checkout.token;
-    else if (/^(confirm|confirm order|order confirm|pay online|confirm online|yes|haan|ha)$/.test(confirmation)) {
-      buttonReplyId = "checkout:online:" + conversation.checkout.token;
+  if (!buttonReplyId && !media && !quotedContext && conversation.checkout?.token && !conversation.checkout.orderId) {
+    const confirmation = intent.normalize(customerMessage).replace(/[.!?]+$/, "");
+    const draft = conversation.checkout;
+    const action = draft.confirmDelivery && /^(?:confirm(?: delivery)?|same|yes|haan|han|ha|हाँ|हां)$/.test(confirmation) ? "delivery" :
+      draft.quoteHash && /^(confirm cod|cash on delivery|cod)$/.test(confirmation) ? "cod" :
+      draft.quoteHash && /^(confirm|confirm order|order confirm|pay online|confirm online|yes|haan|ha)$/.test(confirmation) ? "online" : null;
+    if (action) {
+      if (!isCurrentReview(await latestReview(), "checkout", draft.token)) return sendReferenceReply({ text: "Aap purane order ko confirm karna chahte hain? Current order review par Pay online/Confirm COD button use karein, ya product details dobara bhejein." });
+      buttonReplyId = `checkout:${action}:${draft.token}`;
     }
   }
   const checkoutReply = await handleCheckoutButton({ account, conversation, buttonReplyId });
@@ -959,49 +1078,23 @@ async function replyWithAI({ account, conversation, customerMessage, media, butt
     await sendAIOutbound({ account, conversation, reply: checkoutReply });
     return { skipped: false, reply: checkoutReply };
   }
+  if (!buttonReplyId && (selectedRepairConfirmation || !(quotedContext &&
+    !/\b(?:repair|booking|service)\b|रिपेयर|बुकिंग|सर्विस/i.test(customerMessage)))) {
+    const repair = await replyToRepair(customerMessage, media);
+    if (repair) return repair;
+  }
+  if (!buttonReplyId && !media && !selectedRepairConfirmation && unclearQuotedRequest(customerMessage)) {
+    return sendReferenceReply({ text: "Ji, aapko kis cheez mein help chahiye? Please thoda detail mein bataiye." });
+  }
   let mediaPart;
-  if (media && ["image", "audio"].includes(media.type)) {
-    let transcript;
+  if (media?.type === "image") {
     try {
-      const part = await downloadInboundMedia({ account, mediaId: media.id, type: media.type, mimeType: media.mimeType });
-      if (media.type === "audio") {
-        transcript = await transcribeAudio(part);
-      } else {
-        mediaPart = part;
-        customerMessage = customerMessage || "Please analyse this image and help me based on what you see. Ask if the product/model is unclear.";
-      }
+      mediaPart = await downloadInboundMedia({ account, mediaId: media.id, type: media.type, mimeType: media.mimeType });
+      customerMessage ||= "Please analyse this image and help me based on what you see. Ask if the product/model is unclear.";
     } catch (error) {
-      logger.warn("whatsapp.ai.media_failed", {
-        type: media.type, code: error.code, detail: error.message,
-        model: error.model, status: error.status, finishReason: error.finishReason,
-      });
-      const voiceFailureText = {
-        media_too_large: "Voice note 12 MB se bada hai. Please chhota voice note ya text bhejein.",
-        voice_unclear: "Voice note mein awaaz samajh nahi aayi. Please dobara record karein ya text bhejein.",
-        empty_media: "Voice note khaali tha. Please dobara record karein ya text bhejein.",
-        unsupported_media: "Yeh audio format read nahi ho paya. Please WhatsApp mein record karke voice note ya text bhejein.",
-      };
-      const failed = { text: media.type === "audio"
-        ? voiceFailureText[error.code] || "Abhi voice note process nahi ho paya. Please thodi der mein dobara try karein ya text bhejein."
-        : "Image read nahi ho payi. Please JPG/PNG image (12 MB se kam) dobara bhejein ya details text mein batayein.", images: [], buttons: [] };
+      const failed = { text: "Image read nahi ho payi. Please JPG/PNG image (12 MB se kam) dobara bhejein ya details text mein batayein.", images: [], buttons: [] };
       await sendAIOutbound({ account, conversation, reply: failed });
       return { skipped: false, reply: failed };
-    }
-    if (transcript) {
-      customerMessage = transcript;
-      try {
-        const message = await WhatsAppMessage.findOneAndUpdate(
-          { account: account._id, conversation: conversation._id, waMessageId: media.messageId },
-          { $set: { text: transcript, "meta.transcript": transcript, "meta.transcribedAt": new Date() } }, { new: true });
-        if (message) publishMessage(serializeMessage(message), serializeConversation(conversation));
-        conversation.lastMessagePreview = transcript.slice(0, 240);
-        await conversation.save();
-        publishConversationUpsert(serializeConversation(conversation));
-      } catch (error) {
-        logger.warn("whatsapp.ai.transcript_save_failed", { code: error.code });
-      }
-      const repair = await replyToRepair(transcript);
-      if (repair) return repair;
     }
   }
   let reply;
@@ -1012,8 +1105,9 @@ async function replyWithAI({ account, conversation, customerMessage, media, butt
     logger.warn("whatsapp.ai.generation_failed", { code: error.code, errorType: error.name });
     reply = fallbackReply(conversation, customerMessage);
   }
-  if (reply.startRepair) return replyToRepair(customerMessage, media?.type === "image" ? media : undefined, true);
-  if (reply.checkoutPatch) {
+  if (reply.startRepair && !intent.reject(customerMessage) && !intent.orderSupport(customerMessage) && (!intent.catalogRequest(customerMessage) || intent.repairRequest(customerMessage))) return replyToRepair(customerMessage, media?.type === "image" ? media : undefined, true);
+  if (reply.checkoutPatch && !/^pulse-product-interest:/.test(buttonReplyId || "") && !intent.reject(customerMessage) && !intent.orderSupport(customerMessage) &&
+    (!intent.catalogRequest(customerMessage) || /\b(?:buy|purchase|kharid\w*|order kar\w*)\b|खरीद|ऑर्डर कर/i.test(customerMessage))) {
     reply = await previewCheckout({ account, conversation, patch: reply.checkoutPatch });
   }
 

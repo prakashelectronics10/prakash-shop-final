@@ -1,4 +1,5 @@
 const env = require("../config/env");
+const intent = require("./whatsappIntentService");
 const { logger } = require("../utils/logger");
 const AppError = require("../utils/AppError");
 const {
@@ -773,12 +774,31 @@ async function handlePaymentIssueFlow({
   isFlowReply = false,
   flowReplyBody = "",
   flowReplyResponseJson = "",
+  replyToMessageId,
+  selectedMessage,
 }) {
   const flow = conversation.flowState;
   if (!flow || flow.type !== "payment_issue" || flow.step === "done") {
     return { handled: false };
   }
 
+  // Do not let a stale issue flow capture a new product, repair or order topic.
+  const explicitFlow = isFlowReply || /^payment_issue_(?:yes|no)$/.test(buttonReplyId || "");
+  if (!explicitFlow && intent.topicSwitch(customerMessage, "payment")) return { handled: false };
+  const selectedOrder = selectedMessage?.meta?.orderId;
+  if (replyToMessageId && (!selectedMessage || String(selectedOrder || "") !== String(flow.orderId || "") ||
+    !/^payment_(?:unsuccessful|issue_)/.test(selectedMessage.meta?.kind || ""))) return { handled: false };
+  if (!explicitFlow && !selectedMessage && (intent.topicSwitch(customerMessage, "payment") ||
+    !intent.paymentProblem(customerMessage) && !/^(?:yes|no|haan|han|ha|nahi|nahin|हाँ|हां|नहीं)[.!]?$/i.test(String(customerMessage || "").trim()))) return { handled: false };
+  if (!explicitFlow && flow.startedAt && Date.now() - +new Date(flow.startedAt) > 30 * 60 * 1000) return { handled: false };
+  if (isFlowReply) {
+    let token;
+    if (flowReplyResponseJson) {
+      try { token = JSON.parse(flowReplyResponseJson)?.flow_token; } catch { return { handled: false }; }
+    }
+    if (token ? token !== `payment_issue_${flow.orderId}` : !selectedMessage || !replyToMessageId) return { handled: false };
+  }
+  if (!isFlowReply && !selectedMessage) return { handled: false };
   const input = String(buttonReplyId || customerMessage || "").trim();
   const creds = {
     phoneNumberId: account.phoneNumberId,
@@ -850,7 +870,7 @@ async function handlePaymentIssueFlow({
         type: "text",
         text,
         waMessageId: result?.messages?.[0]?.id || "",
-        meta: { kind: "payment_issue_ask_details" },
+        meta: { kind: "payment_issue_ask_details", orderId: flow.orderId },
       });
       return { handled: true };
     }
@@ -894,12 +914,14 @@ async function handlePaymentIssueFlow({
       type: "interactive",
       text,
       waMessageId: result?.messages?.[0]?.id || "",
-      meta: { kind: "payment_issue_reask" },
+      meta: { kind: "payment_issue_reask", orderId: flow.orderId },
     });
     return { handled: true };
   }
 
   if (flow.step === "awaiting_issue_details") {
+    if (!explicitFlow && (intent.shortAffirmation(customerMessage) || /^(?:no|nahi|nahin|नहीं)[.!]?$/i.test(input) ||
+      !replyToMessageId && !intent.paymentProblem(customerMessage) && !/\b(?:bank|upi|app|transaction|payment|error|problem)\b|नहीं हो|काम नहीं/i.test(input))) return { handled: false };
     const issueText = String(customerMessage || input || "").trim();
     conversation.flowState = {
       ...flow,
@@ -939,11 +961,23 @@ async function handlePaymentIssueFlow({
   return { handled: false };
 }
 
-async function resolveCopyCodeFromConversation(conversation, buttonReplyId = "", buttonTitle = "") {
-  if (buttonReplyId?.startsWith("copy:")) {
-    return buttonReplyId.slice(5).trim();
-  }
+async function resolveCopyCodeFromConversation(conversation, buttonReplyId = "", buttonTitle = "", selectedMessage, hasExplicitContext = false) {
   const title = String(buttonTitle || buttonReplyId || "").toLowerCase();
+  if (hasExplicitContext) {
+    const code = title.includes("booking") ? selectedMessage?.meta?.bookingId :
+      title.includes("order") ? selectedMessage?.meta?.orderId : selectedMessage?.meta?.copyCode;
+    const supplied = buttonReplyId.startsWith("copy:") ? buttonReplyId.slice(5).trim() : null;
+    // Some legacy message records store the code only in their actual text/buttons.
+    const fromText = title.includes("booking") ? /Booking ID:\s*\*?([a-f0-9]{24})/i.exec(selectedMessage?.text || "")?.[1] :
+      title.includes("order") ? /Order ID:\s*\*?(PE[A-Z0-9]{10})/i.exec(selectedMessage?.text || "")?.[1] : null;
+    const verified = String(code || fromText || "");
+    return verified && (!supplied || supplied === verified) ? verified : "";
+  }
+  if (buttonReplyId?.startsWith("copy:")) {
+    const code = buttonReplyId.slice(5).trim();
+    return Object.values(conversation.lastCopyCodes || {}).includes(code) ? code : "";
+  }
+  if (buttonReplyId) return "";
   if (title.includes("booking") && conversation.lastCopyCodes?.bookingId) {
     return conversation.lastCopyCodes.bookingId;
   }

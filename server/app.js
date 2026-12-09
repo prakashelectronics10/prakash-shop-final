@@ -151,6 +151,7 @@ app.get("/api/health", (_req, res) => {
     success: true,
     status: "ok",
     database: isConnected() ? "connected" : "disconnected",
+    whatsappOnlinePaymentReady: isConnected() && !require("./services/whatsappCheckoutService").onlineCheckoutIssue(),
     email: isEmailConfigured() ? "configured" : "not_configured",
     cloudinary: configureCloudinary() ? "configured" : "not_configured",
     timestamp: new Date().toISOString(),

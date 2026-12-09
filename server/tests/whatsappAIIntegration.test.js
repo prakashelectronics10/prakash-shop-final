@@ -124,13 +124,13 @@ test("captionless images reach vision, voice transcripts reach chat/history, and
       return Response.json({ error: { status: "RESOURCE_EXHAUSTED" } }, { status: 429 });
     }
     return Response.json({ candidates: [{ content: { parts: [
-      { text: "Here are the products.\nWHATSAPP_BUTTONS: [{\"type\":\"url\",\"label\":\"Shop\",\"url\":\"https://prakashshop.in/products\"}]" },
+      { text: "Here are the products.\nWHATSAPP_BUTTONS: [{\"type\":\"url\",\"label\":\"Shop\",\"url\":\"https://prakashelectronics.in/products\"}]" },
     ] } }] });
   });
   await maybeReplyWithAI({ account, conversation, customerMessage: "products" });
   assert.deepEqual(models, ["gemini-3.5-flash", "gemini-3.5-flash-lite"]);
   assert.equal(interactive.mock.callCount(), 1);
-  assert.deepEqual(sends.slice(-2), ["Here are the products.", "Shop: https://prakashshop.in/products"]);
+  assert.deepEqual(sends.slice(-2), ["Here are the products.", "Shop: https://prakashelectronics.in/products"]);
 
   await generateWhatsAppAIReply({ account, conversation, customerMessage: "products", settings: {} });
   assert.deepEqual(models, ["gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.5-flash-lite"]);
@@ -365,6 +365,25 @@ test("captionless images reach vision, voice transcripts reach chat/history, and
   assert.match(textSends.at(-1).text, /Payment abhi complete nahi hua/);
   assert.doesNotMatch(textSends.at(-1).text, /rzp\.io|tap karke payment card kholein|speaker/i);
   assert.match(textSends.at(-1).text, /kya jaanna chahte hain/);
+  // Transcribed voice notes enter the same exact-context routing as text.
+  let nonTranscriptionCalls = 0;
+  t.mock.method(global, "fetch", async (url, opts) => {
+    const u = String(url);
+    if (u.startsWith("https://graph.facebook.com")) return Response.json({ mime_type: "audio/ogg", url: "https://lookaside.fbsbx.com/file", file_size: 5 });
+    if (u.startsWith("https://lookaside")) return new Response(Buffer.from("media"));
+    const req = JSON.parse(opts.body);
+    if (!req.systemInstruction.parts[0].text.startsWith("Transcribe")) { nonTranscriptionCalls++; throw new Error("No model old-topic fallback"); }
+    return Response.json({ candidates: [{ content: { parts: [{ text: "Ye link fir se bhejo" }] } }] });
+  });
+  await maybeReplyWithAI({ ...inbound, customerMessage: "", replyToMessageId: paidFanMessage.waMessageId,
+    media: { id: "6789", type: "audio", messageId: "wamid.audio-payment" } });
+  assert.equal(textSends.at(-1).replyToMessageId, paidFanMessage.waMessageId);
+  assert.match(textSends.at(-1).text, /payment pehle hi complete/);
+  assert.equal(nonTranscriptionCalls, 0);
+  t.mock.method(global, "fetch", async () => { throw new Error("Explicit reference must not reach model"); });
+  await maybeReplyWithAI({ ...inbound, customerMessage: "Ye link mat bhejo", replyToMessageId: paidFanMessage.waMessageId });
+  assert.match(textSends.at(-1).text, /dobara nahi bhejunga/);
+  assert.equal(textSends.at(-1).replyToMessageId, undefined);
   // A non-keyword question on the payment card must not fall back either.
   await maybeReplyWithAI({ ...inbound, customerMessage: "warranty?", replyToMessageId: paidFanMessage.waMessageId });
   assert.equal(textSends.at(-1).replyToMessageId, paidFanMessage.waMessageId);
@@ -394,6 +413,10 @@ test("captionless images reach vision, voice transcripts reach chat/history, and
   assert.equal(textSends.at(-1).replyToMessageId, prior[0].waMessageId);
   assert.equal(carouselSends.length, beforePaidCarousels);
   assert.equal(noGemini.mock.callCount(), 0);
+  conversation.checkout = { token: "stale-checkout", quoteHash: "old-review", updatedAt: Date.now() };
+  const stale = await maybeReplyWithAI({ account: waAccount, conversation, customerMessage: "haan" });
+  assert.match(stale.reply.text, /Current order review/);
+  conversation.checkout = undefined;
   // A meaningful follow-up not covered by the keyword matcher is still
   // anchored; even deliberately wrong model references cannot emit unrelated cards.
   const selected = oldCarousel(2);
@@ -418,6 +441,13 @@ test("captionless images reach vision, voice transcripts reach chat/history, and
   assert.equal(textSends.length, countBeforeFollowup + 1);
   assert.equal(interactive.mock.callCount(), beforePaidCards);
   assert.equal(carouselSends.length, beforePaidCarousels);
+  t.mock.method(global, "fetch", async () => Response.json({ candidates: [{ content: { parts: [{
+    text: `Check https://invalid.example/pay\nWHATSAPP_BUTTONS: [{"type":"url","label":"Pay","url":"https://invalid.example/pay"}]\nWHATSAPP_QUOTES: ["H1"]`,
+  }] } }] }));
+  const badLink = await generateWhatsAppAIReply({ account: waAccount, conversation, customerMessage: "Fan repair charges?", settings: {} });
+  assert.equal(badLink.buttons.length, 0);
+  assert.equal(badLink.quoteTargets.length, 0);
+  assert.doesNotMatch(badLink.text, /invalid\.example/);
   prior = [];
   activeSpeakerCount = 2;
 

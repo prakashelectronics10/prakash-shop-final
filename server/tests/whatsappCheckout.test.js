@@ -39,9 +39,16 @@ test("voice options defer online payment to the web service and use current COD 
   const secret = razorpay.keySecret;
   t.after(() => { razorpay.keySecret = secret; });
   razorpay.keySecret = "";
+  let readiness = true;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    assert.equal(new URL(url).pathname, "/api/health");
+    return Response.json({ database: "connected", whatsappOnlinePaymentReady: readiness });
+  });
   assert.deepEqual(await getCheckoutOptions(account), { online: true, cod: false });
   codEnabled = true;
   assert.deepEqual(await getCheckoutOptions(account), { online: true, cod: true });
+  readiness = false;
+  assert.deepEqual(await getCheckoutOptions(account), { online: false, cod: true });
 });
 
 test("only full captured payment for the exact link, reference, order and currency qualifies", () => {
@@ -93,7 +100,10 @@ test("a voice order uses shared checkout and becomes confirmed only after captur
   t.mock.method(Settings, "findOne", () => ({ lean: async () => ({ codEnabled: false, enhancedPaymentsEnabled: false }) }));
   t.mock.method(controller, "buildOrderQuote", async () => quote);
   const create = t.mock.method(Order, "create", async (data) => { stored = { ...data, _id: online._id, async save() {} }; return stored; });
-  const provider = t.mock.method(globalThis, "fetch", async () => { throw new Error("The voice worker must not call the payment provider"); });
+  const provider = t.mock.method(globalThis, "fetch", async (url) => {
+    assert.equal(new URL(url).pathname, "/api/health", "The voice worker must not call the payment provider");
+    return Response.json({ database: "connected", whatsappOnlinePaymentReady: true });
+  });
   const template = t.mock.fn(async () => { throw new Error("The web service must send the payment request"); });
   const tools = createVoiceTools({ call, account, consent, services: {
     Call: { exists: async () => true }, getConversation: async () => ({ _id: conversation()._id }),
@@ -109,11 +119,13 @@ test("a voice order uses shared checkout and becomes confirmed only after captur
   assert.equal((await tools.submit_order.execute({})).status, "awaiting_confirmation");
   assert.equal(create.mock.callCount(), 0);
 
+  consent.assistantSpoken("Order total 525 rupees, delivery address Test Road, PIN 825101. Should I place this order?");
   consent.speechStarted(Date.now() + 1, "voice-decline");
   consent.transcript({ isFinal: true, itemId: "voice-decline", transcript: "जी बिल्कुल नहीं।" });
   assert.equal((await tools.submit_order.execute({})).status, "awaiting_confirmation");
   assert.equal(create.mock.callCount(), 0);
 
+  consent.assistantSpoken("Order total 525 rupees, delivery address Test Road, PIN 825101. Should I place this order?");
   consent.speechStarted(Date.now() + 1, "voice-consent");
   consent.transcript({ isFinal: true, itemId: "voice-consent", transcript: "जी बिल्कुल, मेरा ऑर्डर प्लेस करें जल्दी।" });
   const placed = await tools.submit_order.execute({});
@@ -132,7 +144,7 @@ test("a voice order uses shared checkout and becomes confirmed only after captur
   await tools.submit_order.execute({});
   assert.equal(create.mock.callCount(), 1);
   assert.equal(template.mock.callCount(), 0);
-  assert.equal(provider.mock.callCount(), 0);
+  assert.ok(provider.mock.callCount() >= 1);
   assert.equal(enqueued.length, 0);
 
   stored.razorpayPaymentLinkId = link.id;

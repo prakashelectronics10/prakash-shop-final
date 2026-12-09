@@ -23,7 +23,7 @@ const permission = require("../services/whatsappVoicePermissionService");
 const { sendGreetingForAccount } = require("../services/whatsappGreetingService");
 const { shouldIgnoreInbound } = require("../services/whatsappCustomerService");
 const { preferenceCommand, saveMarketingPreference } = require("../services/whatsappMarketingAudienceService");
-const { priorMessages, sendQuotedText, contextRejected, noMeaningfulText } = require("../services/whatsappReplyReuseService");
+const { priorMessages, sendQuotedText, contextRejected, noMeaningfulText, resolveInboundQuote } = require("../services/whatsappReplyReuseService");
 
 function requestsOrderHistory(text = "") {
   const message = text.toLowerCase().trim().replace(/[.!?]+$/, "");
@@ -282,18 +282,15 @@ exports.handleWhatsAppWebhook = catchAsync(async (req, res) => {
         }
       }
 
-      if (event.type === "text" && requestsOrderHistory(event.text)) {
+      if (event.type === "text" && !event.replyToMessageId && requestsOrderHistory(event.text)) {
         await sendOrderHistoryButton({ account, conversation, customerWaId: event.customerWaId });
         continue;
       }
 
       // Copy Booking ID / Copy Order ID (interactive or template quick reply)
       if (looksLikeCopyButton(event.buttonReplyId, event.text)) {
-        const code = await resolveCopyCodeFromConversation(
-          conversation,
-          event.buttonReplyId,
-          event.text,
-        );
+        const selected = event.replyToMessageId ? await resolveInboundQuote({ account, conversation, replyToMessageId: event.replyToMessageId }).catch(() => null) : null;
+        const code = await resolveCopyCodeFromConversation(conversation, event.buttonReplyId, event.text, selected?.message, Boolean(event.replyToMessageId));
         if (code) {
           const label = String(event.text || "").toLowerCase().includes("order")
             ? "Order ID"
@@ -301,6 +298,9 @@ exports.handleWhatsAppWebhook = catchAsync(async (req, res) => {
               ? "Booking ID"
               : "Code";
           await sendCopyCodeReply({ account, conversation, code, label });
+        } else {
+          await sendTextMessage({ phoneNumberId: account.phoneNumberId, accessToken: account.accessToken, to: event.customerWaId,
+            text: "Is selected order/booking ki ID verify nahi ho payi. Please original confirmation message kholein." });
         }
         continue;
       }
@@ -309,9 +309,15 @@ exports.handleWhatsAppWebhook = catchAsync(async (req, res) => {
       // Native replies belong to the explicitly selected message, not a
       // possibly unrelated active payment-issue flow. Flow/button replies
       // continue through the dedicated handler.
-      const explicitlyReferenced = event.type === "text" && !event.buttonReplyId &&
-        (event.replyToMessageId || noMeaningfulText(event.text));
-      const paymentFlow = explicitlyReferenced ? { handled: false } : await handlePaymentIssueFlow({
+      const hasIssueFlow = conversation.flowState?.type === "payment_issue" && conversation.flowState?.step !== "done";
+      const issueTarget = !hasIssueFlow ? null : event.replyToMessageId
+        ? await resolveInboundQuote({ account, conversation, replyToMessageId: event.replyToMessageId }).catch(() => null)
+        : { message: (await priorMessages(account, conversation, {}, 1).catch(() => []))[0] };
+      const selectedIssueMessage = issueTarget?.message?.meta?.orderId === conversation.flowState?.orderId &&
+        /^payment_(?:unsuccessful|issue_)/.test(issueTarget?.message?.meta?.kind || "") ? issueTarget.message : null;
+      const skipPaymentFlow = ["audio", "image", "document", "video", "sticker"].includes(event.type) ||
+        !event.isFlowReply && !event.buttonReplyId && noMeaningfulText(event.text);
+      const paymentFlow = skipPaymentFlow ? { handled: false } : await handlePaymentIssueFlow({
         account,
         conversation,
         customerMessage: event.text || "",
@@ -319,6 +325,8 @@ exports.handleWhatsAppWebhook = catchAsync(async (req, res) => {
         isFlowReply: Boolean(event.isFlowReply),
         flowReplyBody: event.flowReplyBody || "",
         flowReplyResponseJson: event.flowReplyResponseJson || "",
+        replyToMessageId: event.replyToMessageId,
+        selectedMessage: selectedIssueMessage,
       });
       if (paymentFlow.handled) continue;
 
@@ -355,6 +363,7 @@ exports.handleWhatsAppWebhook = catchAsync(async (req, res) => {
         account,
         conversation,
         customerMessage: aiInput,
+        receivedAt: Number.isFinite(+event.timestamp) ? event.timestamp : new Date(),
         replyToMessageId: event.replyToMessageId,
         buttonReplyId: event.buttonReplyId,
         media: event.mediaId ? { id: event.mediaId, type: event.type, mimeType: event.mediaMimeType, messageId: event.messageId } : null,

@@ -1,4 +1,5 @@
 const { z } = require("zod4");
+const intent = require("./whatsappIntentService");
 const { Types } = require("mongoose");
 const Call = require("../models/WhatsAppVoiceCall");
 const Booking = require("../models/Booking");
@@ -7,7 +8,8 @@ const Conversation = require("../models/WhatsAppConversation");
 const { searchPublicProducts } = require("../controllers/shopProductController");
 const { createRepairBooking } = require("./whatsappRepairBookingService");
 const { previewCheckout, handleCheckoutButton, getCheckoutOptions } = require("./whatsappCheckoutService");
-const { loadVoiceChatContext } = require("./whatsappConversationService");
+const { loadVoiceChatContext, hasVoiceCustomerServiceWindow } = require("./whatsappConversationService");
+const reuse = require("./whatsappReplyReuseService");
 const { sendPaymentRequest } = require("./whatsappPaymentRequestService");
 const { logger } = require("../utils/logger");
 const { getCustomerState } = require("./whatsappCustomerService");
@@ -56,6 +58,21 @@ const confirmationPrompt = {
   summary: "Save the call topic",
 };
 
+function confirmationQuestion(kind, text) {
+  const words = String(text || "").toLowerCase().normalize("NFKC").trim();
+  // Only an explicit action question, not a question about address, price or
+  // order status, opens the confirmation window. Match the final sentence.
+  const tail = words.split(/[.!।]+\s+/).at(-1).slice(-180);
+  if (kind === "reference") return /(?:should i|shall i|can i|kya main|क्या मैं).*(?:send|bhej|भेज).*(?:whatsapp|व्हाट्सऐप|व्हाट्सएप)|(?:kya main|क्या मैं).*(?:whatsapp|व्हाट्सऐप|व्हाट्सएप).*(?:send|bhej|भेज)/iu.test(tail);
+  if (kind !== "repair" && kind !== "order") return true;
+  const english = kind === "order"
+    ? /(?:should i|shall i|may i|do you want me to|can i)\s+(?:place|submit|confirm|create)\s+(?:(?:this|the|your)\s+)?order[?.!।\s]*$/iu
+    : /(?:should i|shall i|may i|do you want me to|can i)\s+(?:book|submit|confirm|schedule)\s+(?:(?:this|the|your)\s+)?(?:repair|booking|repair booking)[?.!।\s]*$/iu;
+  const local = kind === "order"
+    ? /(?:kya main|kya mai|क्या मैं)\s+.*(?:order|ऑर्डर|आर्डर)\s+(?:place |confirm |प्लेस |कन्फर्म )?(?:kar doon|kar du|kar dun|कर दूं|कर दूँ|करें)[?.!।\s]*$/iu
+    : /(?:kya main|kya mai|क्या मैं)\s+.*(?:repair(?: booking)?|booking|रिपेयर(?: बुकिंग)?|बुकिंग)\s+(?:book |confirm |बुक |कन्फर्म )?(?:kar doon|kar du|kar dun|कर दूं|कर दूँ|करें)[?.!।\s]*$/iu;
+  return english.test(tail) || local.test(tail);
+}
 function createConfirmation() {
   let pending;
   let grant;
@@ -70,9 +87,27 @@ function createConfirmation() {
   }
   return {
     clear,
-    arm(kind) {
+    arm(kind, { requireReview = false } = {}) {
       clear();
-      pending = { kind, issuedAt: Date.now() };
+      pending = { kind, issuedAt: Date.now(), readyAt: null, requireReview, spokenReview: "" };
+    },
+    assistantSpoken(text, { interrupted = false, at = Date.now() } = {}) {
+      if (!pending) return;
+      // A partial review, unrelated follow-up question, or interruption cannot authorize anything.
+      grant = undefined;
+      if (interrupted) {
+        pending.readyAt = null;
+        pending.spokenReview = "";
+        return;
+      }
+      const spoken = String(text || "");
+      pending.spokenReview = (pending.spokenReview + " " + spoken).slice(-5000);
+      // Require audible review content as well as the final explicit action
+      // question. Support Hindi, Hinglish and English rather than exact ASR spelling.
+      const reviewEvidence = /address|delivery|pincode|pin code|road|street|पता|डिलीवरी|पिन|रोड|गली|एड्रेस/iu.test(pending.spokenReview) &&
+        (pending.kind === "order" ? /total|amount|rupee|rupees|rupay|rupaye|rs\.?|₹|कुल|रुपए|रुपये|टोटल|राशि/iu.test(pending.spokenReview) :
+          /problem|symptom|issue|repair|kharab|dikkat|not working|समस्या|दिक्कत|खराब|रिपेयर/iu.test(pending.spokenReview));
+      pending.readyAt = confirmationQuestion(pending.kind, spoken) && (!pending.requireReview || reviewEvidence) ? at : null;
     },
     speechStarted(at, itemId) {
       speechSequence += 1;
@@ -90,13 +125,19 @@ function createConfirmation() {
         .replace(/व्हाट्सएप|व्हाट्सएप्प|वॉट्सऐप|वॉट्सएप/gu, "व्हाट्सऐप")
         .trim().replace(/\s+/g, " ");
       if (endCallPhrase.test(words)) endGrant = { expires: Date.now() + 15_000 };
-      if (!pending || beganAt <= pending.issuedAt) return;
+      if (!pending || !pending.readyAt || beganAt <= pending.readyAt || beganAt <= pending.issuedAt || beganAt - pending.readyAt > 120_000) return;
       const message = messageSuffix.test(words);
       const response = words.replace(messageSuffix, "");
       const approved = pending.kind === "repair" ? agreesToReview(response, repairRequests)
-        : pending.kind === "order" ? agreesToOrder(response) : confirmation[pending.kind].test(response);
+        : pending.kind === "order" ? agreesToOrder(response) : pending.kind === "reference" ?
+          /^(?:yes|haan|han|हाँ|हां|ji|जी)(?: please)?$/iu.test(response) || /(?:send|bhej|भेज).*?(?:whatsapp|व्हाट्सऐप|व्हाट्सएप)|(?:whatsapp|व्हाट्सऐप|व्हाट्सएप).*?(?:send|bhej|भेज)/iu.test(response) && !intent.reject(response)
+          : confirmation[pending.kind]?.test(response);
       if (approved) {
         grant = { kind: pending.kind, message, expires: Date.now() + 15_000 };
+      } else {
+        // Any denial, correction, or unrelated response requires a new spoken question.
+        pending.readyAt = null;
+        pending.spokenReview = "";
       }
     },
     get(kind) {
@@ -104,11 +145,11 @@ function createConfirmation() {
       return grant?.kind === kind && grant.expires >= Date.now() ? grant : null;
     },
     async waitFor(kind) {
-      if (!this.get(kind) && activeItem && (kind === "end" || (pending?.kind === kind && beganAt > pending.issuedAt))) {
+      if (!this.get(kind) && activeItem && (kind === "end" || (pending?.kind === kind && beganAt > (pending.readyAt || Infinity)))) {
         const awaiting = pending;
         const item = activeItem;
         const sequence = speechSequence;
-        for (let attempts = 0; attempts < 6 && awaiting === pending && item === activeItem; attempts += 1) {
+        for (let attempts = 0; attempts < 18 && awaiting === pending && item === activeItem; attempts += 1) {
           await new Promise((resolve) => setTimeout(resolve, 100));
         }
         if (awaiting !== pending || sequence !== speechSequence) return null;
@@ -130,29 +171,36 @@ const callerPhones = (phone) => {
   return local ? [local, `91${local}`, `+91${local}`] : [];
 };
 
-async function getConversation(account, phone) {
+async function getConversation(account, phone, includePending = false) {
   const filter = { account: account._id, customerWaId: phone };
   const state = await getCustomerState(account.phoneNumberId, phone);
+  let chat;
   try {
-    return await Conversation.findOneAndUpdate(filter, { $setOnInsert: { ...filter,
+    chat = await Conversation.findOneAndUpdate(filter, { $setOnInsert: { ...filter,
       ...(state?.deletedThrough && { awaitingCustomerMessage: true, resetBeforeFirstInbound: true }),
     } },
-      { upsert: true, new: true, setDefaultsOnInsert: true, timestamps: false }).select("_id").lean();
+      { upsert: true, new: true, setDefaultsOnInsert: true, timestamps: false }).select("_id checkout.orderId checkout.items").lean();
   } catch (error) {
     if (error.code !== 11000) throw error;
-    return Conversation.findOne(filter).select("_id").lean();
+    chat = await Conversation.findOne(filter).select("_id checkout.orderId checkout.items").lean();
   }
+  if (!chat || !includePending) return chat;
+  const existing = await Order.findOne({ whatsappAccount: account._id, whatsappConversation: chat._id,
+    "customer.whatsappNumber": { $in: callerPhones(phone) }, orderStatus: "awaiting_payment",
+    paymentStatus: { $in: ["pending", "failed"] } }).sort({ createdAt: -1 }).select("orderId").maxTimeMS(3000).lean();
+  return { ...chat, pendingOrderId: existing?.orderId };
 }
 
 function createVoiceTools({ call, account, consent, stopped = () => false, endCall, services = {} }) {
   const deps = {
     searchPublicProducts, createRepairBooking, previewCheckout, handleCheckoutButton,
     sendPaymentRequest, getConversation, getCheckoutOptions, loadVoiceChatContext, getWebsiteSection, getWebsiteArtwork, getVoiceProductDetail,
-    Booking, Order, Call, ...services,
+    Booking, Order, Call, hasVoiceCustomerServiceWindow, ...services,
   };
   const phones = callerPhones(call.phone);
   const callerOrderFilter = { "customer.whatsappNumber": { $in: phones } };
   let orderChoices = new Map();
+  let orderChoiceDate;
   let repair;
   let repairDraft = {};
   let bookingResult;
@@ -161,6 +209,7 @@ function createVoiceTools({ call, account, consent, stopped = () => false, endCa
   let callbackRequested = false;
   let summaryTopic;
   let summarySaved = false;
+  let referenceOffer;
   let tail = Promise.resolve();
   const conversation = {
     customerWaId: phones[1],
@@ -206,13 +255,13 @@ function createVoiceTools({ call, account, consent, stopped = () => false, endCa
   const withPhone = { requiresPhone: true };
   const forCallerOrders = { requiresPhone: true, requiresActiveCall: true };
   const retryOrderConfirmation = { status: "awaiting_confirmation",
-    instruction: "The order is not created and no payment message is queued. Ask briefly if the caller wants you to place the reviewed order, then listen and call submit_order again after their answer." };
+    instruction: "The order is not created and no payment message is queued. Read the current order review again, end with “Should I place this order?” (or “Kya main yeh order place kar doon?” / “क्या मैं यह ऑर्डर प्लेस कर दूँ?”), then listen and call submit_order again after their answer." };
   const instructionsFor = (kind, method) => {
     const status = "awaiting_confirmation";
     if (kind === "repair") return { status,
-      instruction: "Read back the whole booking summary and ask if the caller wants you to book the repair. Accept their clear yes in their own words." };
+      instruction: "Read back the whole booking summary and end with “Should I book this repair?” (or “Kya main repair booking kar doon?” / “क्या मैं रिपेयर बुकिंग कर दूँ?”). Accept a clear yes only after this question is completely spoken." };
     if (kind === "order") return { status,
-      instruction: "Read back the order and delivery details and ask whether to place it. Accept a clear yes in the caller's own words."
+      instruction: "Read back the order and delivery details and end with “Should I place this order?” (or “Kya main yeh order place kar doon?” / “क्या मैं यह ऑर्डर प्लेस कर दूँ?”). Accept a clear yes only after this question is completely spoken."
         + (method === "online" ? " Before asking, tell the caller that the Pay Now message will go to their current WhatsApp." : "") };
     return { status, phrase: confirmationPrompt[kind] };
   };
@@ -229,7 +278,7 @@ function createVoiceTools({ call, account, consent, stopped = () => false, endCa
       return { status: "review_unavailable", details: result.text };
     }
     order = { method, token: conversation.checkout.token };
-    consent.arm("order");
+    consent.arm("order", { requireReview: true });
     return { ...instructionsFor("order", method),
       method, summary: result.voiceSummary || result.text };
   }
@@ -240,6 +289,43 @@ function createVoiceTools({ call, account, consent, stopped = () => false, endCa
       const chat = await deps.loadVoiceChatContext({ accountId: account._id, customerWaId: phones[1], page });
       return chat ? { status: "found", chat } : { status: "no_chat_history" };
     }, withPhone),
+    offer_previous_whatsapp_result: tool("When the caller explicitly wants an already sent WhatsApp product result or payment card, select its exact referenceId from recalled chat, verify it, then ask whether to send a quoted WhatsApp reply. Never guess a message ID.", z.strictObject({
+      referenceId: z.string().regex(/^wamid\.[^\s]{1,500}$/),
+    }), async ({ referenceId }) => {
+      if (!account) return { status: "chat_unavailable" };
+      const saved = await deps.getConversation(account, phones[1]);
+      if (!saved?._id) return { status: "no_chat_history" };
+      const scopedConversation = { _id: saved._id, customerWaId: phones[1] };
+      const resolved = await reuse.resolveInboundQuote({ account, conversation: scopedConversation, replyToMessageId: referenceId });
+      if (!resolved.message || !reuse.validPriorMessage(resolved.message, account, scopedConversation) ||
+        !reuse.isPaymentMessage(resolved.message) && !reuse.productIdsOf(resolved.message).length) return { status: "reference_unavailable" };
+      referenceOffer = { referenceId, conversation: scopedConversation };
+      consent.arm("reference");
+      return { status: "awaiting_confirmation", instruction: "Identify this selected result and ask: Should I send the selected result to your WhatsApp? Then listen for consent." };
+    }, forCallerOrders),
+    send_previous_whatsapp_result: tool("Send only the selected, currently verified prior product/payment result to this caller after their spoken WhatsApp consent. Do not create a new payment request.", empty, async () => {
+      if (!referenceOffer || !await consent.waitFor("reference") || !await callIsActive()) return { status: "confirmation_required" };
+      const { referenceId, conversation: scopedConversation } = referenceOffer;
+      if (!await deps.hasVoiceCustomerServiceWindow({ callId: call._id, account, conversationId: scopedConversation._id, customerWaId: phones[1] })) return unavailable;
+      const selected = await reuse.resolveInboundQuote({ account, conversation: scopedConversation, replyToMessageId: referenceId });
+      const target = selected.message;
+      if (!target || !reuse.validPriorMessage(target, account, scopedConversation)) return { status: "reference_unavailable" };
+      let response;
+      if (reuse.isPaymentMessage(target)) {
+        response = await reuse.quotedPaymentReply({ account, conversation: scopedConversation, quotedContext: selected, customerMessage: "Ye link fir se bhejo" });
+      } else {
+        const productIds = reuse.productIdsOf(target);
+        const live = await require("./whatsappAIService").loadImageCatalog("", productIds);
+        const candidate = reuse.reusableCandidates([target], live.liveProducts)[0];
+        if (!candidate || candidate.kind !== "product") return { status: "result_changed", message: "The previous product result is no longer current. Check the live catalog." };
+        response = { target, text: "Yeh raha pehle bheja gaya product result. Original result kholne ke liye quoted message par tap karein." };
+      }
+      if (!response?.text || !consent.get("reference") || !await callIsActive()) return unavailable;
+      // Exact selected target only, with no raw payment link or creation fallback.
+      await reuse.sendQuotedText({ account, conversation: scopedConversation, target: response.target || target, text: response.text });
+      consent.clear(); referenceOffer = undefined;
+      return { status: "sent", message: response.text };
+    }, forCallerOrders),
     get_order_options: tool("Check which payment methods this store currently supports before collecting delivery details. Offer only methods returned as available.", empty, async () => {
       if (!account) return { status: "checkout_unavailable" };
       return deps.getCheckoutOptions(account);
@@ -258,9 +344,11 @@ function createVoiceTools({ call, account, consent, stopped = () => false, endCa
     }), async (selection) => deps.getWebsiteArtwork(selection)),
     review_repair: tool("Save the repair details collected so far or prepare the full review when every required field is present. Ask for any returned missing fields one at a time. Include the customer's approval before using their current WhatsApp number as the contact number.", z.strictObject({
       fullName: text(120), phoneNumber: localPhone,
-      useWhatsAppNumber: z.boolean(), device: text(100), brand: text(45), model: text(45), problem: text(750), ...location,
-    }).partial(), async ({ useWhatsAppNumber, ...patch }) => {
-      if (bookingResult) return bookingResult;
+      newRequest: z.boolean(), useWhatsAppNumber: z.boolean(), device: text(100), brand: text(45), model: text(45), problem: text(750), ...location,
+    }).partial(), async ({ useWhatsAppNumber, newRequest, ...patch }) => {
+      if (bookingResult && !newRequest) return { status: "already_booked", reference: bookingResult.reference,
+        message: "A booking already exists. For a separate requested repair call review_repair with newRequest true and collect its own details." };
+      if (bookingResult && newRequest) { bookingResult = undefined; repairDraft = {}; repair = undefined; }
       consent.clear();
       repair = undefined;
       repairDraft = { ...repairDraft, ...patch };
@@ -271,7 +359,7 @@ function createVoiceTools({ call, account, consent, stopped = () => false, endCa
       const details = { ...data, repairType: [device, brand, model].filter(Boolean).join(" "), message: problem, whatsappNumber: phones[1] };
       if (stopped()) return unavailable;
       repair = { id: new Types.ObjectId().toString(), data: details };
-      consent.arm("repair");
+      consent.arm("repair", { requireReview: true });
       return { ...instructionsFor("repair"), summary: { ...details, whatsappNumber: undefined } };
     }, withPhone),
     submit_repair: tool("Submit the reviewed repair after the caller clearly agrees in their own words to the booking question. A natural yes is enough. Silence, a correction, or an answer to a different question is not agreement.", empty, async () => {
@@ -287,22 +375,35 @@ function createVoiceTools({ call, account, consent, stopped = () => false, endCa
       return bookingResult;
     }, withPhone),
     review_order: tool("Quote the live order using catalog IDs and complete delivery details for this request. Reuse clear details from the caller's relevant WhatsApp chat. Read back products, quantities, delivery, charges and total, then ask if you should place the order.", z.strictObject({
-      method: z.enum(["online", "cod"]),
+      method: z.enum(["online", "cod"]), newRequest: z.boolean().optional(),
       customer: z.strictObject({ name: text(100), phone: localPhone.optional(), ...location, message: z.string().max(1000).optional() }),
       items: z.array(z.strictObject({ sourceType: z.enum(["shop-product", "project-part"]), sourceId: objectId,
         quantity: z.number().int().min(1).max(99), variantCombinationId: text(100).optional() })).min(1).max(20),
       couponCode: z.string().trim().max(60).optional(),
-    }), async ({ method, ...patch }) => {
-      if (orderResult || conversation.checkout?.orderId) return orderResult || { status: "order_already_started" };
+    }), async ({ method, newRequest, ...patch }) => {
+      if ((orderResult || conversation.checkout?.orderId) && !newRequest) return { status: "order_already_started",
+        reference: orderResult?.reference || conversation.checkout?.orderId, message: "Track this existing order or explicitly start a separate new order." };
+      if (newRequest && (orderResult || conversation.checkout?.orderId)) { orderResult = undefined; order = undefined; conversation.checkout = null; }
       consent.clear();
       order = undefined;
       if (!account) return { status: "checkout_unavailable" };
-      conversation._id ||= (await deps.getConversation(account, phones[1]))?._id;
+      const savedChat = await deps.getConversation(account, phones[1], true);
+      conversation._id ||= savedChat?._id;
       if (!conversation._id || stopped()) return unavailable;
+      if (savedChat?.pendingOrderId && !newRequest) return { status: "existing_order", reference: savedChat.pendingOrderId,
+        message: "Ask whether to continue the existing unpaid order or explicitly start a separate new order." };
+      if (savedChat?.checkout?.orderId && !savedChat.pendingOrderId && !newRequest) {
+        const existing = await deps.Order.findOne({ ...callerOrderFilter, orderId: savedChat.checkout.orderId,
+          orderStatus: "awaiting_payment", paymentStatus: { $in: ["pending", "failed"] } }).select("orderId").lean();
+        if (existing) return { status: "existing_order", reference: existing.orderId,
+          message: "Ask if the caller wants the existing unpaid order or a separate new order. Use track_order for existing; newRequest true only after an explicit separate-order request." };
+      }
       // Each review replaces the draft so removed items and delivery fields cannot carry over.
       conversation.checkout = null;
       patch.customer.phone ||= phones[0];
-      return orderReview(await deps.previewCheckout({ account, conversation, patch }), method);
+      const reviewed = orderReview(await deps.previewCheckout({ account, conversation, patch }), method);
+      return newRequest && savedChat?.pendingOrderId && reviewed.status === "awaiting_confirmation"
+        ? { ...reviewed, instruction: `Explain this is a separate NEW order; unpaid order ${savedChat.pendingOrderId} remains unchanged. ${reviewed.instruction}` } : reviewed;
     }, { ...withPhone, checkoutStep: "review" }),
     submit_order: tool("Place the reviewed order after the caller gives a clear yes in their own words. Wait for this result before saying the order was placed or the Pay Now message is coming. Read the returned Order ID for a created order.", empty, async () => {
       if (orderResult) return orderResult;
@@ -360,12 +461,14 @@ function createVoiceTools({ call, account, consent, stopped = () => false, endCa
       }
       return { status: "draft_discarded" };
     }),
-    list_orders_by_date: tool("List only this verified WhatsApp caller's orders for the date they said (YYYY-MM-DD in India). Ask the caller which numbered option they want before reading details. Use page 2 and later only if they want more from the same date.", z.strictObject({
-      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), page: pageNumber,
-    }), async ({ date, page = 1 }) => {
-      orderChoices = new Map();
-      const result = await listCallerOrders(deps.Order, callerOrderFilter, date, page);
-      orderChoices = new Map(result.orders?.map((entry) => [entry.choice, entry.reference]));
+    list_orders_by_date: tool("List only this verified WhatsApp caller's orders for the date they said (YYYY-MM-DD in India). Default confirmed means payment-completed date, or creation date for COD/unpaid; use created only when they specifically ask creation date, and paid when they ask payments completed on that date. Ask the caller which numbered option they want before reading details. Use page 2 and later only if they want more from the same date.", z.strictObject({
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), dateBasis: z.enum(["confirmed", "created", "paid"]).optional(), page: pageNumber,
+    }), async ({ date, page = 1, dateBasis = "confirmed" }) => {
+      const key = date + ":" + dateBasis;
+      if (key !== orderChoiceDate || page === 1) orderChoices = new Map();
+      const result = await listCallerOrders(deps.Order, callerOrderFilter, date, page, dateBasis);
+      orderChoiceDate = key;
+      for (const entry of result.orders || []) orderChoices.set(entry.choice, entry.reference);
       return result;
     }, forCallerOrders),
     track_order: tool("Look up the caller's chosen order from the latest list or by exact reference. You can use the reference from their WhatsApp chat when the caller clearly asks about that order. Default to status. Include items, delivery details, or all details only if the caller asks. Use itemsPage for more items in the selected order.", z.strictObject({

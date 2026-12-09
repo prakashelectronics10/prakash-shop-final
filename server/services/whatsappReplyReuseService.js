@@ -5,6 +5,7 @@ const { recordMessage } = require("./whatsappConversationService");
 const { formatINR } = require("../utils/productPricing");
 const { logger } = require("../utils/logger");
 const { createHash } = require("node:crypto");
+const intent = require("./whatsappIntentService");
 
 const SENT = ["sent", "delivered", "read"];
 const PRODUCT_RESULTS = ["product_carousel", "product"];
@@ -80,7 +81,7 @@ function contextualRequest(input) {
 
 function resendReferencedMessage(input) {
   const text = String(input || "").trim();
-  if (wantsNewOptions(text) || /\b(?:price|cost|details?|specs?|warranty|status|why|how|kitna|kaise|cancel|refund|issue|not working|expired|paid)\b|कीमत|कितना|कैसे|स्टेटस|रद्द/i.test(text)) return false;
+  if (intent.reject(text) || intent.replace(text) || intent.paymentProblem(text) || wantsNewOptions(text) || /\b(?:price|cost|details?|specs?|warranty|status|why|how|kitna|kaise|cancel|refund|issue|not working|expired|paid)\b|कीमत|कितना|कैसे|स्टेटस|रद्द/i.test(text)) return false;
   return /\b(?:send|resend|share|give|show|display|bhej\w*|dikha\w*|do|de|dijiye|chahiye)\b|भेज|दिखा|दीजिए|दो|चाहिए/i.test(text) &&
     (contextualRequest(text) || /\b(?:again|repeat|fir|phir|dobara|dubara)\b|दोबारा|दुबारा|फिर/i.test(text));
 }
@@ -138,7 +139,9 @@ function stableMessage(message) {
   const text = String(message.text || "").trim();
   if (!text || /\b(?:otp|verification code|password|pin|payment|pay now|razorpay|rzp\.io|checkout|order (?:id|status|confirmed)|booking (?:id|status|confirmed)|price|in stock|out of stock|discount|offer|expires?|today|tomorrow|currently|right now)\b|₹|\b(?:rs\.?|inr)\s*\d|पेमेंट|भुगतान|कीमत|ऑर्डर|ओटीपी|आज|कल/i.test(text)) return null;
   if (!["text", "interactive", "image", "document"].includes(message.type)) return null;
-  const links = (message.buttons || []).map((button) => button.url).filter(Boolean);
+  const links = [...(message.buttons || []).map((button) => button.url).filter(Boolean), ...(text.match(/https?:\/\/[^\s<>]+/gi) || [])];
+  const trustedOrigin = new URL(require("../config/env").productionUrl).origin;
+  if (links.some(link => { try { return new URL(link).origin !== trustedOrigin; } catch { return true; } })) return null;
   if (links.some((url) => /rzp\.io|razorpay|checkout|payment/i.test(url))) return null;
   return { message, kind: "information", summary: [text, ...links].join(" ").slice(0, 500), productIds: [] };
 }
@@ -157,11 +160,11 @@ function reusableCandidates(messages, liveProducts, activeOffers = new Map()) {
 }
 
 function wantsNewOptions(input) {
-  return /\b(?:another|different|new options?|more (?!about\b|details?\b)(?:[\w-]+ ){0,2}(?:options?|products?|models?|speakers?|fans?|coolers?)|other (?:options?|products?|models?)|(?:dusre|doosre|dusra|doosra|alag|naye|naya|aur) (?:options?|products?|models?|speakers?|fans?|coolers?|dikhao|dikhana))\b|\b(?:show|send|suggest) (?:me )?more\b|\baur (?:[\w-]+ ){0,2}(?:dikhao|dikhana)\b|दूसर[ेाी]|अलग|नए|नया|और (?:दिखा|प्रोडक्ट|ऑप्शन)/i.test(String(input || ""));
+  return (intent.replace(input) && !intent.paymentRequest(input)) || /\b(?:another|different|new options?|more (?!about\b|details?\b)(?:[\w-]+ ){0,2}(?:options?|products?|models?|speakers?|fans?|coolers?)|other (?:options?|products?|models?)|(?:dusre|doosre|dusra|doosra|alag|naye|naya|aur) (?:options?|products?|models?|speakers?|fans?|coolers?|dikhao|dikhana))\b|\b(?:show|send|suggest) (?:me )?more\b|\baur (?:[\w-]+ ){0,2}(?:dikhao|dikhana)\b|दूसर[ेाी]|अलग|नए|नया|और (?:दिखा|प्रोडक्ट|ऑप्शन)/i.test(String(input || ""));
 }
 
 function productRequestKey(input) {
-  if (wantsNewOptions(input)) return "";
+  if (wantsNewOptions(input) || intent.reject(input) || intent.orderSupport(input) || intent.repairRequest(input) || !intent.meaningfulTerms(input).length) return "";
   const normalized = String(input || "").toLowerCase().normalize("NFKC").replace(/[^\p{L}\p{N}\p{M}\s]/gu, " ")
     .replace(/\b(?:show|send|display|list|suggest|me|please|again|dobara|dubara|phir|dikhao|dikhana|bhejo|mujhe|karo)\b|दिखाओ|भेजो|दुबारा|दोबारा|मुझे/gu, " ")
     .replace(/\s+/g, " ").trim();
@@ -172,14 +175,14 @@ function productRequestKey(input) {
 function planQuotes({ selectedProducts, selectedOffers, candidates, requestedRefs, customerMessage, replyText }) {
   const requested = new Set(selectedProducts.map(({ id }) => String(id)));
   const requestedOffers = new Set(selectedOffers.map(({ id }) => String(id)));
-  const explicitNew = wantsNewOptions(customerMessage);
+  const explicitNew = wantsNewOptions(customerMessage) || intent.reject(customerMessage) || intent.orderSupport(customerMessage) || intent.repairRequest(customerMessage) || intent.paymentProblem(customerMessage);
   const chosen = [];
   const covered = new Set();
   const coveredOffers = new Set();
   if (!explicitNew) {
     // Prefer a single carousel covering the most requested products. Never
     // quote a carousel with even one no-longer-current card.
-    const remaining = [...candidates];
+    const remaining = candidates.filter((candidate) => !candidate.productIds.length || candidate.productIds.every((id) => requested.has(id)));
     while (requested.size > covered.size && chosen.length < 5) {
       const ranked = remaining.map((candidate) => [candidate,
         candidate.productIds.filter((id) => requested.has(id) && !covered.has(id)).length]).sort((a, b) => b[1] - a[1]);
@@ -197,8 +200,8 @@ function planQuotes({ selectedProducts, selectedOffers, candidates, requestedRef
     // A model can point directly at the provided opaque history references,
     // e.g. "show the products you sent earlier" or "send that address again".
     for (const candidate of requestedRefs) {
-      if (!candidate || chosen.some((entry) => entry.message.waMessageId === candidate.message.waMessageId)) continue;
-      if (candidate.productIds.length && requested.size && !candidate.productIds.some((id) => requested.has(id))) continue;
+      if (!candidate || !intent.repeatIntent(customerMessage) || !intent.matchesSubject(customerMessage, candidate.summary || candidate.message.text) || chosen.some((entry) => entry.message.waMessageId === candidate.message.waMessageId)) continue;
+      if (candidate.productIds.length && (!requested.size || !candidate.productIds.every((id) => requested.has(id)))) continue;
       if (candidate.offerId && requestedOffers.size && !requestedOffers.has(candidate.offerId)) continue;
       if (candidate.kind === "information" && (requested.size || requestedOffers.size)) continue;
       if (chosen.length < 5) chosen.push(candidate);
@@ -233,7 +236,7 @@ async function sendQuotedText({ account, conversation, target, text }) {
 
 function paymentLinkRequested(input) {
   const text = String(input || "").trim();
-  if (/\b(?:new order|different order|cancel|refund|status|failed|not working|expired|paid|payment done|amount change|buy|purchase|kharid\w*|naya order)\b|नया ऑर्डर|खरीद|रद्द|भुगतान हो गया|₹\s*\d/i.test(text)) return false;
+  if (intent.reject(text) || intent.paymentProblem(text) || intent.replace(text) || /\b(?:new order|different order|cancel|refund|status|failed|not working|expired|paid|payment done|amount change|buy|purchase|kharid\w*|naya order)\b|नया ऑर्डर|खरीद|रद्द|भुगतान हो गया|₹\s*\d/i.test(text)) return false;
   return /\b(?:payment|pay|razorpay|upi)\s*(?:link|card)\b|\b(?:link|card)\s*(?:for|to)\s*(?:pay|payment)\b|\b(?:link|card)\s+(?:bhejo|do|de do|dijiye)\s+(?:payment|pay)\b|(?:पेमेंट|पेमैंट|भुगतान|यूपीआई)\s*(?:का\s*)?(?:लिंक|कार्ड)/i.test(text);
 }
 
@@ -349,7 +352,7 @@ function unanchoredLinkRequest(input) {
 async function quotedPaymentReply({ account, conversation, quotedContext, customerMessage }) {
   const message = quotedContext?.message;
   const waMessageId = message?.waMessageId || quotedContext?.requestedId;
-  if (!validMessageId(waMessageId) || !contextualRequest(customerMessage)) return null;
+  if (!validMessageId(waMessageId) || !contextualRequest(customerMessage) && !/\b(?:date|created|create|creation|kab|when|placed)\b|तारीख|कब|बनाया|क्रिएट/i.test(customerMessage)) return null;
   const recognized = isPaymentMessage(message);
   if (message && !recognized && productIdsOf(message).length) return null;
   const clauses = [{ paymentRequestMessageId: waMessageId }];
@@ -371,6 +374,16 @@ async function quotedPaymentReply({ account, conversation, quotedContext, custom
     !itemTerms.every((term) => (owned.items || []).some((item) =>
       `${item.productName || ""} ${item.variantSummary || ""}`.toLowerCase().includes(term))))) {
     return { text: "Aapne ek payment card select kiya hai, lekin message mein doosre product/order ka zikr hai. Please sahi Order ID confirm karein." };
+  }
+  if (/\b(?:date|created|create|creation|kab|when|placed)\b|तारीख|कब|बनाया|क्रिएट/i.test(customerMessage)) {
+    const fmt = value => value && Number.isFinite(+new Date(value)) ? new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : "available nahi";
+    const creation = /\b(?:created|create|creation)\b|बनाया|क्रिएट/i.test(customerMessage);
+    return { target, text: `Order ${owned.orderId}: ${creation ? "Order creation: " + fmt(owned.createdAt) : owned.paidAt ? "Payment completed: " + fmt(owned.paidAt) : owned.paymentMethod === "cod" && owned.orderStatus !== "awaiting_payment" ? "Order confirmed (COD): " + fmt(owned.createdAt) : "Payment confirmation date available nahi hai"}. Payment: ${owned.paymentStatus}.` };
+  }
+  if (intent.reject(customerMessage) && !intent.paymentProblem(customerMessage)) return { text: "Theek hai, payment link dobara nahi bhejunga." };
+  if (intent.paymentProblem(customerMessage) || intent.orderSupport(customerMessage)) {
+    const action = /refund|रिफंड/i.test(customerMessage) ? "Refund" : /cancel|रद्द/i.test(customerMessage) ? "Cancellation" : "Payment/order support";
+    return { target, text: `Order ${owned.orderId}: payment ${owned.paymentStatus}, order ${owned.orderStatus}. ${action} ke liye shop team se contact karein: ${require("../config/env").productionUrl.replace(/\/$/, "")}/contact. Koi cancellation ya refund abhi initiate nahi hua hai.` };
   }
   const result = await paymentReplyForOrder(owned, target);
   // A question about payment status/amount is not permission to prompt payment.

@@ -55,6 +55,7 @@ test("Gemini confirmations reject partial, stale and interrupted transcripts", (
   text("earlier", false, phrase);
   end(earlier + 20);
   consent.arm("order");
+  consent.assistantSpoken("Should I place this order?");
   text("earlier", true, phrase, earlier + 10);
   assert.equal(consent.get("order"), null);
   const later = Date.now() + 10;

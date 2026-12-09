@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const intent = require("./whatsappIntentService");
 const Booking = require("../models/Booking");
 const { downloadInboundMedia } = require("./whatsappMediaService");
 const { uploadBuffer } = require("./cloudinaryService");
@@ -15,7 +16,7 @@ const requiredFields = {
 };
 
 function isRepairRequest(text) {
-  if (/\b(?:status|track|already booked)\b|स्टेटस/i.test(text)) return false;
+  if (intent.reject(text) || /\b(?:status|track|already booked)\b|स्टेटस/i.test(text)) return false;
   if (/^(?:repair|repair booking|book repair|book service|service booking)[.!]?$/i.test(text)) return true;
   return /(?:\brepairs?\b|\bservice\b|marammat|रिपेयर|मरम्मत|सर्विस).*(?:book|chah(?:iye|ie)|kar[aw]|कर|बुक)|(?:book|बुक).*(?:repair|service|marammat|रिपेयर|मरम्मत|सर्विस)/i.test(text);
 }
@@ -66,7 +67,7 @@ function mergeDetails(data, patch) {
   return { data: next, invalid };
 }
 
-async function handleRepairBooking({ account, conversation, customerMessage, media, buttonReplyId, forceStart, extractDetails }) {
+async function handleRepairBooking({ account, conversation, customerMessage, media, buttonReplyId, forceStart, extractDetails, allowShortConfirmation = false }) {
   let draft = conversation.repairDraft;
   const input = String(customerMessage || "").trim();
   if (!draft && !forceStart && !isRepairRequest(input)
@@ -82,6 +83,12 @@ async function handleRepairBooking({ account, conversation, customerMessage, med
     return "Repair booking draft cancel ho gaya.";
   }
 
+  if (draft && intent.topicSwitch(input, "repair") && !forceStart) {
+    await save({ ...draft, paused: true, reviewed: false });
+    return null;
+  }
+  if (draft?.paused && !forceStart && !isRepairRequest(input) && !/^(?:resume|continue|restart)(?: repair| booking)?[.!]?$/i.test(input)) return null;
+  if (draft?.paused) draft = { ...draft, paused: false, reviewed: false };
   const restart = Boolean(draft && /^restart[.!]?$/i.test(input));
   const starting = !draft || restart;
   if (starting) {
@@ -95,7 +102,7 @@ async function handleRepairBooking({ account, conversation, customerMessage, med
     };
   }
   const confirm = /^(?:confirm(?: booking| repair)?|booking confirm|yes|haan|han|ha|हाँ|हां|submit booking)[.!]?$/i.test(input);
-  if (confirm && draft.reviewed && Object.keys(requiredFields).every((field) => draft.data[field]) && !media) {
+  if (confirm && (!intent.shortAffirmation(input) || allowShortConfirmation) && draft.reviewed && Object.keys(requiredFields).every((field) => draft.data[field]) && !media) {
     const booking = await createRepairBooking({ id: draft.id, data: draft.data, images: draft.images }).catch((error) => {
       logger.error("whatsapp.repair_booking_failed", { code: error.code, bookingId: draft.id });
       return null;
@@ -143,6 +150,7 @@ async function handleRepairBooking({ account, conversation, customerMessage, med
   const askProblem = draft.data.repairType && !draft.data.message && !draft.problemAsked;
   if (askProblem) draft.problemAsked = true;
   draft.reviewed = missing.length === 0 && !askProblem;
+  draft.reviewToken = draft.reviewed ? new mongoose.Types.ObjectId().toString() : null;
   await save(draft);
   if (draft.reviewed) return [photoResult, review(draft)].filter(Boolean).join("\n\n");
 
