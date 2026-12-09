@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUpRight, Camera, Check, ChevronLeft, ChevronRight, ImagePlus, Images, Link2, Moon, PackageSearch, PanelLeftClose, PanelLeftOpen, Plus, ShoppingCart, Sun, Trash2, Wrench } from "lucide-react";
+import { ArrowDown, ArrowUpRight, Camera, Check, ChevronLeft, ChevronRight, ImagePlus, Images, Link2, Moon, PackageSearch, PanelLeftClose, PanelLeftOpen, Plus, ShoppingCart, Sun, Trash2, Wrench } from "lucide-react";
 import { apiRequest, apiUrl } from "../../api/client";
 import { SCIENCE_PROJECTS_CATEGORY, getCartStockLimit, useCart } from "../../context/CartContext";
 import { useSnapTrack } from "../../hooks/useSnapTrack";
+import { usePulseChatScroll } from "../../hooks/usePulseChatScroll";
 import { notifyCartResult } from "../../utils/cartToast";
 import { couponOrderItems, getAppliedCouponCode } from "../../utils/coupons";
 import { formatINR } from "../../utils/productPricing";
@@ -367,20 +368,20 @@ function inlineMarkdownParts(text) {
   let index = 0;
 
   const pushText = (content) => {
-    if (content) parts.push({ type: "text", content });
+    if (content) parts.push({ type: "text", content, start: index, end: index + content.length, contentStart: index });
   };
 
   while (index < value.length) {
     const rest = value.slice(index);
     const link = rest.match(/^\[([^\]\n]+)\]\(((?:https?:\/\/|\/(?!\/))[^\s)<>]+)\)|^((?:https?:\/\/|www\.)[^\s<>]+)/i);
     if (link) {
-      parts.push({ type: "link", content: link[0], label: link[1], url: link[2] || link[3] });
+      parts.push({ type: "link", content: link[0], label: link[1], url: link[2] || link[3], start: index, end: index + link[0].length });
       index += link[0].length;
       continue;
     }
     const route = (index === 0 || /[\s(]/.test(value[index - 1])) && rest.match(/^\/[a-z#][^\s<>]*/i)?.[0];
     if (route) {
-      parts.push({ type: "link", content: route, url: route });
+      parts.push({ type: "link", content: route, url: route, start: index, end: index + route.length });
       index += route.length;
       continue;
     }
@@ -392,6 +393,7 @@ function inlineMarkdownParts(text) {
         parts.push({
           type: marker === "`" ? "code" : "strong",
           content: value.slice(index + marker.length, closeIndex),
+          start: index, end: closeIndex + marker.length, contentStart: index + marker.length,
         });
         index = closeIndex + marker.length;
         continue;
@@ -402,7 +404,7 @@ function inlineMarkdownParts(text) {
     if ((char === "*" || char === "_") && value[index + 1] && value[index + 1] !== char && value[index + 1] !== " ") {
       const closeIndex = value.indexOf(char, index + 1);
       if (closeIndex > index + 1) {
-        parts.push({ type: "em", content: value.slice(index + 1, closeIndex) });
+        parts.push({ type: "em", content: value.slice(index + 1, closeIndex), start: index, end: closeIndex + 1, contentStart: index + 1 });
         index = closeIndex + 1;
         continue;
       }
@@ -430,32 +432,42 @@ const codePricePattern = new RegExp(`^${priceToken}$`, "i");
 const codeDiscountPattern = new RegExp(`^${discountToken}$`, "iu");
 const inlineChipPattern = new RegExp(`(^|[^\\p{L}\\p{N}\\p{M}_])(?:(${priceToken})|(${discountToken}))(?![\\p{L}\\p{N}\\p{M}_]|[.,]\\d)`, "giu");
 
-function renderInlineChips(text, key) {
+function renderInlineChips(text, key, visibleLength = text.length) {
   const parts = [];
+  const shown = Math.min(visibleLength, text.length);
   let cursor = 0;
   for (const match of text.matchAll(inlineChipPattern)) {
     const [, before, price, discount] = match;
     const label = price || discount;
     const start = match.index + before.length;
-    parts.push(text.slice(cursor, start), <span className={discount ? "ai-md-discount" : "ai-md-price"} key={`${key}-chip-${start}`}>{label}</span>);
+    if (start >= shown) break;
+    parts.push(text.slice(cursor, start));
+    // A price/discount chip appears atomically, avoiding reflow from a partial
+    // number changing into a badge midway through the reveal.
+    if (start + label.length > shown) return parts;
+    parts.push(<span className={discount ? "ai-md-discount" : "ai-md-price"} key={`${key}-chip-${start}`}>{label}</span>);
     cursor = start + label.length;
   }
-  return parts.length ? [...parts, text.slice(cursor)] : text;
+  return parts.length ? [...parts, text.slice(cursor, shown)] : text.slice(0, shown);
 }
 
-function renderInlineMarkdown(text, keyPrefix) {
+function renderInlineMarkdown(text, keyPrefix, visibleLength = text.length) {
   return inlineMarkdownParts(text).map((part, index) => {
+    if (visibleLength <= part.start) return null;
     const key = `${keyPrefix}-${index}`;
-    if (part.type === "strong") return <strong key={key}>{renderInlineMarkdown(part.content, key)}</strong>;
-    if (part.type === "em") return <em key={key}>{renderInlineMarkdown(part.content, key)}</em>;
+    const available = Math.max(0, visibleLength - (part.contentStart ?? part.start));
+    if (part.type === "strong") return <strong key={key}>{renderInlineMarkdown(part.content, key, available)}</strong>;
+    if (part.type === "em") return <em key={key}>{renderInlineMarkdown(part.content, key, available)}</em>;
     if (part.type === "code") {
+      if (visibleLength < part.end) return null;
       const value = part.content.trim();
       if (codePricePattern.test(value)) return <span className="ai-md-price" key={key}>{part.content}</span>;
       if (codeDiscountPattern.test(value)) return <span className="ai-md-discount" key={key}>{part.content}</span>;
       return <code key={key}>{part.content}</code>;
     }
-    if (part.type === "link") return renderMessageLink(part, key);
-    return renderInlineChips(part.content, key);
+    // Keep link targets and markdown delimiters out of the unfinished text.
+    if (part.type === "link") return visibleLength >= part.end ? renderMessageLink(part, key) : null;
+    return renderInlineChips(part.content, key, available);
   });
 }
 
@@ -595,61 +607,70 @@ function ProductListThumbnail({ imageUrl, number }) {
   );
 }
 
-function FormattedMessage({ text, fullText = text, suggestions = [], linkCards = [], inlineProducts = [] }) {
-  const lines = repairWrappedMarkdownLinks(text).split(/\r?\n/);
-  const fullLines = fullText === text ? lines : repairWrappedMarkdownLinks(fullText).split(/\r?\n/);
-  const products = productListThumbnails(suggestions, linkCards, inlineProducts);
+const EMPTY_REVEAL_PRODUCTS = [];
 
+const FormattedMessageRow = memo(function FormattedMessageRow({ row, visibleLength }) {
+  const { key, content, headingLevel, bullet, number, imageUrl, blank } = row;
+  if (blank) return <div className="ai-md-break" aria-hidden="true" />;
+  const rendered = renderInlineMarkdown(content, key, visibleLength);
+  if (imageUrl || bullet || number) {
+    return (
+      <div className={`ai-md-list-item${number ? " numbered" : ""}${imageUrl ? " has-product-thumbnail" : ""}`}>
+        {imageUrl ? <ProductListThumbnail key={imageUrl} imageUrl={imageUrl} number={number} />
+          : number ? <span>{number}.</span> : <span aria-hidden="true">•</span>}
+        <p className={headingLevel ? `ai-md-heading level-${headingLevel}` : undefined}
+          role={headingLevel ? "heading" : undefined} aria-level={headingLevel ? headingLevel + 1 : undefined}>{rendered}</p>
+      </div>
+    );
+  }
+  return <p className={headingLevel ? `ai-md-heading level-${headingLevel}` : undefined}
+    role={headingLevel ? "heading" : undefined} aria-level={headingLevel ? headingLevel + 1 : undefined}>{rendered}</p>;
+});
+
+const FormattedMessage = memo(function FormattedMessage({
+  text, revealEnd = null, suggestions = EMPTY_REVEAL_PRODUCTS, linkCards = EMPTY_REVEAL_PRODUCTS, inlineProducts = EMPTY_REVEAL_PRODUCTS,
+}) {
+  const rows = useMemo(() => {
+    const source = repairWrappedMarkdownLinks(text);
+    const products = productListThumbnails(suggestions, linkCards, inlineProducts);
+    let offset = 0;
+    return source.split(/\r?\n/).map((line, index) => {
+      const start = offset;
+      offset += line.length + (source[start + line.length] === "\r" ? 2 : 1);
+      const trimmed = line.trim();
+      const heading = trimmed.match(/^(#{1,3})\s+(.+)$/);
+      const bullet = trimmed.match(/^[-*•]\s+(.+)$/);
+      const numbered = trimmed.match(/^(\d+)[.)]\s+(.+)$/);
+      const titleText = heading?.[2] || bullet?.[1] || numbered?.[2] || trimmed;
+      const imageUrl = trimmed ? thumbnailForProductLine(titleText, products) : "";
+      const content = heading?.[2] || bullet?.[1] || numbered?.[2] || (imageUrl ? trimmed : line);
+      const contentOffset = heading || bullet || numbered || imageUrl
+        ? line.length - line.trimStart().length + trimmed.length - content.length : 0;
+      return {
+        key: `line-${index}`,
+        start,
+        contentStart: start + contentOffset,
+        content,
+        headingLevel: heading?.[1].length,
+        bullet: Boolean(bullet),
+        number: numbered?.[1],
+        imageUrl,
+        blank: !trimmed,
+      };
+    });
+  }, [text, suggestions, linkCards, inlineProducts]);
+
+  const revealing = revealEnd !== null;
   return (
-    <div className="ai-formatted-text">
-      {lines.map((line, index) => {
-        const trimmed = line.trim();
-        const key = `line-${index}`;
-        const heading = trimmed.match(/^(#{1,3})\s+(.+)$/);
-        const bullet = trimmed.match(/^[-*•]\s+(.+)$/);
-        const numbered = trimmed.match(/^(\d+)[.)]\s+(.+)$/);
-
-        if (!trimmed) return <div className="ai-md-break" key={key} aria-hidden="true" />;
-        const fullItem = fullLines[index]?.trim() || trimmed;
-        const titleText = fullItem.replace(/^(?:#{1,3}|[-*•]|\d+[.)])\s+/, "");
-        const imageUrl = thumbnailForProductLine(titleText, products);
-        if (imageUrl && (heading || bullet || numbered || titleText === fullItem)) {
-          const headingLevel = heading ? heading[1].length : null;
-          return (
-            <div className={`ai-md-list-item${numbered ? " numbered" : ""} has-product-thumbnail`} key={key}>
-              <ProductListThumbnail key={imageUrl} imageUrl={imageUrl} number={numbered?.[1]} />
-              <p className={headingLevel ? `ai-md-heading level-${headingLevel}` : undefined}
-                role={headingLevel ? "heading" : undefined} aria-level={headingLevel ? headingLevel + 1 : undefined}>
-                {renderInlineMarkdown(heading?.[2] || bullet?.[1] || numbered?.[2] || trimmed, key)}
-              </p>
-            </div>
-          );
-        }
-        if (heading) {
-          const level = heading[1].length;
-          return <p className={`ai-md-heading level-${level}`} role="heading" aria-level={level + 1} key={key}>{renderInlineMarkdown(heading[2], key)}</p>;
-        }
-        if (bullet) {
-          return (
-            <div className="ai-md-list-item" key={key}>
-              <span aria-hidden="true">•</span>
-              <p>{renderInlineMarkdown(bullet[1], key)}</p>
-            </div>
-          );
-        }
-        if (numbered) {
-          return (
-            <div className="ai-md-list-item numbered" key={key}>
-              <span>{numbered[1]}.</span>
-              <p>{renderInlineMarkdown(numbered[2], key)}</p>
-            </div>
-          );
-        }
-        return <p key={key}>{renderInlineMarkdown(line, key)}</p>;
+    <div className={`ai-formatted-text${revealing ? " is-revealing" : ""}`}>
+      {rows.map((row) => {
+        if (revealing && (row.blank ? revealEnd <= row.start : revealEnd <= row.contentStart)) return null;
+        const visibleLength = revealing ? Math.min(row.content.length, revealEnd - row.contentStart) : row.content.length;
+        return <FormattedMessageRow key={row.key} row={row} visibleLength={visibleLength} />;
       })}
     </div>
   );
-}
+});
 
 function offlinePulseMessage(promptText, imageCount = 0) {
   const prompt = String(promptText || "").toLowerCase();
@@ -703,7 +724,6 @@ export function ScienceAIPage() {
   const [mediaMenuOpen, setMediaMenuOpen] = useState(false);
   const [mediaMenuPosition, setMediaMenuPosition] = useState({ left: -9999, top: -9999 });
   const [serviceIcons, setServiceIcons] = useState(null);
-  const endRef = useRef(null);
   const uploadButtonRef = useRef(null);
   const mediaMenuRef = useRef(null);
   const galleryInputRef = useRef(null);
@@ -740,12 +760,16 @@ export function ScienceAIPage() {
   }, [needsSavedServiceIcons]);
   const lastMessageId = visibleMessages[visibleMessages.length - 1]?.id || "";
   const revealEnd = replyReveal?.id === lastMessageId ? replyReveal.end : null;
-  useEffect(() => {
-    if (!lastMessageId && !busy) return;
-    endRef.current?.scrollIntoView({ behavior: busy || revealEnd !== null ? "auto" : "smooth" });
-  }, [lastMessageId, busy, revealEnd]);
+  const { scrollRef, arrowVisible, onScroll, onScrollIntent, followLatest, jumpToBottom, keepArrowVisible, releaseArrow } = usePulseChatScroll({
+    sessionId: session.id,
+    lastMessageId,
+    busy,
+    revealEnd,
+    viewportHeight: visualViewport.height,
+    attachmentCount: images.length,
+  });
 
-  useEffect(() => () => window.clearInterval(revealTimer.current), []);
+  useEffect(() => () => window.cancelAnimationFrame(revealTimer.current), []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => saveScienceAIState(chatState), 500);
@@ -898,7 +922,8 @@ export function ScienceAIPage() {
   };
 
   const finishReplyReveal = useCallback(() => {
-    window.clearInterval(revealTimer.current);
+    window.cancelAnimationFrame(revealTimer.current);
+    revealTimer.current = null;
     setReplyReveal(null);
   }, []);
 
@@ -913,19 +938,32 @@ export function ScienceAIPage() {
 
     if (isError || window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return;
     const wordEnds = Array.from(replyText.matchAll(/\S+\s*/g), (match) => match.index + match[0].length);
-    const wordsPerFrame = Math.max(3, Math.ceil(wordEnds.length / 30));
-    if (wordEnds.length <= wordsPerFrame) return;
+    const initialWords = Math.min(3, wordEnds.length);
+    if (wordEnds.length <= initialWords) return;
 
-    let wordsShown = wordsPerFrame;
+    // Use elapsed time, not a fixed number of interval ticks. Frames can be
+    // skipped on slower devices without building up a backlog of renders.
+    const duration = Math.min(3600, Math.max(320, (wordEnds.length - initialWords) * 24));
+    const startedAt = performance.now();
+    let wordsShown = initialWords;
+    let lastPaint = startedAt;
     setReplyReveal({ id: message.id, end: wordEnds[wordsShown - 1] });
-    revealTimer.current = window.setInterval(() => {
-      wordsShown += wordsPerFrame;
-      if (wordsShown >= wordEnds.length) {
+    const revealNext = () => {
+      const now = performance.now();
+      const elapsed = Math.max(0, now - startedAt);
+      if (elapsed >= duration) {
         finishReplyReveal();
         return;
       }
-      setReplyReveal({ id: message.id, end: wordEnds[wordsShown - 1] });
-    }, 40);
+      const target = initialWords + Math.floor((wordEnds.length - initialWords) * elapsed / duration);
+      if (target > wordsShown && now - lastPaint >= 30) {
+        wordsShown = target;
+        lastPaint = now;
+        setReplyReveal({ id: message.id, end: wordEnds[wordsShown - 1] });
+      }
+      revealTimer.current = window.requestAnimationFrame(revealNext);
+    };
+    revealTimer.current = window.requestAnimationFrame(revealNext);
   }, [finishReplyReveal, updateSessionById]);
 
   const newChat = () => {
@@ -972,6 +1010,7 @@ export function ScienceAIPage() {
     const text = String(overrideText ?? input).trim();
     if ((!text && images.length === 0) || activeReply.current) return;
     finishReplyReveal();
+    followLatest();
 
     const targetSessionId = session.id;
     const reply = { sessionId: targetSessionId };
@@ -1059,7 +1098,7 @@ export function ScienceAIPage() {
         setBusy(false);
       }
     }
-  }, [addAssistantMessage, cartItems, conversationHistory, conversationMemory, finishReplyReveal, images, input, session.id, session.titleGenerated, updateSessionById]);
+  }, [addAssistantMessage, cartItems, conversationHistory, conversationMemory, finishReplyReveal, followLatest, images, input, session.id, session.titleGenerated, updateSessionById]);
 
   useEffect(() => {
     const prompt = consumePulseAIStartupPrompt();
@@ -1198,7 +1237,8 @@ export function ScienceAIPage() {
           </div>
         </header>
 
-        <section className="ai-messages" aria-live="polite">
+        <section className="ai-messages" ref={scrollRef} onScroll={onScroll}
+          onWheel={onScrollIntent} onPointerDown={onScrollIntent} onTouchStart={onScrollIntent} aria-live="polite">
           {!hasStarted && <EmptyState animationData={heroAnimationData} />}
 
           {visibleMessages.map((message, index) => (
@@ -1235,13 +1275,13 @@ export function ScienceAIPage() {
                 )}
                 <div className="ai-message-body">
                   <FormattedMessage
-                    text={message.id === replyReveal?.id ? message.text.slice(0, replyReveal.end) : message.text}
-                    fullText={message.text}
+                    text={message.text}
+                    revealEnd={message.id === replyReveal?.id ? replyReveal.end : null}
                     suggestions={message.role === "ai" ? message.suggestions : undefined}
                     linkCards={message.role === "ai" ? message.linkCards : undefined}
                     inlineProducts={message.role === "ai" ? message.inlineProducts : undefined}
                   />
-                  {message.id === replyReveal?.id && <span className="ai-stream-cursor" aria-hidden="true" />}
+
                 </div>
                 {message.id !== replyReveal?.id && message.warning && (
                   <small className="ai-response-warning-pro">
@@ -1266,10 +1306,22 @@ export function ScienceAIPage() {
               <div className="ai-reply"><AITextLoading text={replyStatus.text} /></div>
             </article>
           )}
-          <div ref={endRef} />
         </section>
 
           <footer className="science-ai-composer">
+          <button
+            type="button"
+            className={`ai-scroll-bottom${arrowVisible ? " is-visible" : ""}`}
+            aria-label="Scroll to latest message"
+            aria-hidden={!arrowVisible}
+            tabIndex={arrowVisible ? 0 : -1}
+            disabled={!arrowVisible}
+            onClick={jumpToBottom}
+            onFocus={keepArrowVisible}
+            onBlur={releaseArrow}
+          >
+            <ArrowDown size={20} strokeWidth={2.2} aria-hidden="true" />
+          </button>
 
           {images.length > 0 && (
             <div className="ai-image-preview-grid">
@@ -1363,7 +1415,7 @@ function EmptyState({ animationData }) {
   );
 }
 
-function SuggestionCards({ suggestions, theme, latest }) {
+const SuggestionCards = memo(function SuggestionCards({ suggestions, theme, latest }) {
   const { addItem, getQuantity } = useCart();
   const availableSuggestions = (suggestions || []).filter((item) => item.available);
   const navigation = useSnapTrack({ count: availableSuggestions.length });
@@ -1547,9 +1599,9 @@ function SuggestionCards({ suggestions, theme, latest }) {
       </div>
     </div>
   );
-}
+});
 
-function WebsiteLinkChips({ links, serviceIcons }) {
+const WebsiteLinkChips = memo(function WebsiteLinkChips({ links, serviceIcons }) {
   return (
     <div className="ai-website-links" role="group" aria-label="Helpful website links">
       {links.map((link) => {
@@ -1579,4 +1631,4 @@ function WebsiteLinkChips({ links, serviceIcons }) {
       })}
     </div>
   );
-}
+});

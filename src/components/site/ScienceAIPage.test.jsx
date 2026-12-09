@@ -349,3 +349,166 @@ test("shows thumbnails for real catalog names paraphrased like the mobile screen
     HTMLElement.prototype.scrollIntoView = oldScrollIntoView;
   }
 });
+
+function setChatScrollGeometry(element, { scrollHeight = 1800, clientHeight = 600, scrollTop = 1200 } = {}) {
+  Object.defineProperties(element, {
+    scrollHeight: { configurable: true, value: scrollHeight },
+    clientHeight: { configurable: true, value: clientHeight },
+    scrollTop: { configurable: true, writable: true, value: scrollTop },
+  });
+  element.scrollTo = jest.fn();
+}
+
+test("return-to-latest arrow stays hidden while scrolling, appears briefly after idle, and disappears at bottom", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const storageKey = "prakash:pulse-ai-sessions:v2";
+  const oldActEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  jest.useFakeTimers();
+  sessionStorage.setItem(storageKey, JSON.stringify({ activeSessionId: "scroll-chat", sessions: [{
+    id: "scroll-chat", messages: [{ role: "user", text: "Show products" }, { role: "ai", text: "Here are your products." }],
+  }] }));
+
+  try {
+    await act(async () => root.render(<CartProvider><ScienceAIPage /></CartProvider>));
+    const messages = container.querySelector(".ai-messages");
+    const arrow = container.querySelector(".ai-scroll-bottom");
+    setChatScrollGeometry(messages);
+    const scroll = (top) => act(() => {
+      messages.scrollTop = top;
+      messages.dispatchEvent(new Event("scroll"));
+    });
+    expect(arrow.getAttribute("aria-hidden")).toBe("true");
+    scroll(900);
+    act(() => jest.advanceTimersByTime(130));
+    expect(arrow.disabled).toBe(true);
+    scroll(730);
+    act(() => jest.advanceTimersByTime(130));
+    expect(arrow.classList.contains("is-visible")).toBe(false);
+    act(() => jest.advanceTimersByTime(50));
+    expect(arrow.classList.contains("is-visible")).toBe(true);
+    expect(arrow.disabled).toBe(false);
+    expect(arrow.tabIndex).toBe(0);
+
+    // Resume scrolling: hide immediately, then re-show once it stops.
+    scroll(610);
+    expect(arrow.classList.contains("is-visible")).toBe(false);
+    act(() => jest.advanceTimersByTime(180));
+    expect(arrow.disabled).toBe(false);
+    act(() => jest.advanceTimersByTime(2800));
+    expect(arrow.disabled).toBe(true);
+    expect(arrow.tabIndex).toBe(-1);
+
+    scroll(420);
+    act(() => jest.advanceTimersByTime(180));
+    act(() => arrow.click());
+    expect(messages.scrollTo).toHaveBeenCalledWith({ top: 1800, behavior: "smooth" });
+    expect(arrow.disabled).toBe(true);
+    scroll(1000);
+    expect(arrow.disabled).toBe(true);
+    scroll(1200);
+    act(() => jest.advanceTimersByTime(4000));
+    expect(arrow.classList.contains("is-visible")).toBe(false);
+  } finally {
+    act(() => root.unmount());
+    jest.useRealTimers();
+    sessionStorage.removeItem(storageKey);
+    globalThis.IS_REACT_ACT_ENVIRONMENT = oldActEnvironment;
+  }
+});
+
+test("progressive typing preserves product markup and does not pull a reader away from an older message", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const oldActEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  const oldUrl = window.location.href;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  jest.useFakeTimers();
+  window.history.replaceState({}, "", "/pulse-ai#catalog-search");
+  sessionStorage.setItem("prakash:pulse-ai-catalog-prompt", "Show products");
+  const product = { name: "Polar Megamite Ceiling Fan – 400 RPM with 2 years of warranty.", slug: "polar-fan", imageUrl: "/fan.webp" };
+  const answer = [
+    "1. **Polar Megamite Ceiling Fan – 400 RPM (Brown)**",
+    "- Price: Rs. 1499",
+    "- [See product details](/product/polar-fan)",
+    "This product is useful for daily home cooling. Please check the details for more information and specifications.",
+  ].join("\n");
+  apiRequest.mockClear();
+  apiRequest.mockResolvedValueOnce({ data: { response: answer, inlineProducts: [product], linkCards: [{ title: "See product", url: "/products" }] } });
+
+  try {
+    await act(async () => root.render(<CartProvider><ScienceAIPage /></CartProvider>));
+    const reply = container.querySelector('[aria-label="Pulse AI response"]');
+    const messages = container.querySelector(".ai-messages");
+    setChatScrollGeometry(messages);
+    const row = reply.querySelector(".has-product-thumbnail");
+    const initialImg = row.querySelector("img");
+    expect(reply.getAttribute("aria-busy")).toBe("true");
+    expect(row.querySelector("strong").textContent.trim()).toBe("Polar Megamite");
+    expect(reply.querySelector(".ai-message-body").textContent).not.toContain("**");
+    expect(initialImg.getAttribute("src")).toBe("/fan.webp");
+
+    act(() => {
+      messages.scrollTop = 200;
+      messages.dispatchEvent(new Event("scroll"));
+    });
+    act(() => jest.advanceTimersByTime(340));
+    expect(reply.getAttribute("aria-busy")).toBe("true");
+    expect(messages.scrollTop).toBe(200);
+    expect(reply.querySelector(".has-product-thumbnail img")).toBe(initialImg);
+    expect(reply.querySelector(".ai-message-body").textContent).not.toContain("**");
+
+    act(() => jest.advanceTimersByTime(4000));
+    expect(reply.getAttribute("aria-busy")).toBeNull();
+    expect(messages.scrollTop).toBe(200);
+    expect(reply.querySelector(".ai-md-price").textContent).toBe("Rs. 1499");
+    expect(reply.querySelector(".ai-response-link").getAttribute("href")).toBe("/product/polar-fan");
+    expect(reply.querySelector(".ai-website-link-chip")).not.toBeNull();
+    expect(reply.querySelector(".has-product-thumbnail img")).toBe(initialImg);
+  } finally {
+    act(() => root.unmount());
+    jest.useRealTimers();
+    sessionStorage.removeItem("prakash:pulse-ai-sessions:v2");
+    sessionStorage.removeItem("prakash:pulse-ai-catalog-prompt");
+    window.history.replaceState({}, "", oldUrl);
+    globalThis.IS_REACT_ACT_ENVIRONMENT = oldActEnvironment;
+  }
+});
+
+test("reduced motion displays a reply immediately and jumps to bottom without animation", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const oldActEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  const oldMatchMedia = window.matchMedia;
+  const oldUrl = window.location.href;
+  window.matchMedia = jest.fn(() => ({ matches: true }));
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  jest.useFakeTimers();
+  window.history.replaceState({}, "", "/pulse-ai#catalog-search");
+  sessionStorage.setItem("prakash:pulse-ai-catalog-prompt", "Show products");
+  const answer = "Here is a complete response for the customer without animation.";
+  apiRequest.mockClear();
+  apiRequest.mockResolvedValueOnce({ data: { response: answer } });
+  try {
+    await act(async () => root.render(<CartProvider><ScienceAIPage /></CartProvider>));
+    const reply = container.querySelector('[aria-label="Pulse AI response"]');
+    expect(reply.getAttribute("aria-busy")).toBeNull();
+    expect(reply.querySelector(".ai-message-body").textContent).toBe(answer);
+    const messages = container.querySelector(".ai-messages");
+    setChatScrollGeometry(messages, { scrollTop: 300 });
+    act(() => messages.dispatchEvent(new Event("scroll")));
+    act(() => jest.advanceTimersByTime(180));
+    act(() => container.querySelector(".ai-scroll-bottom").click());
+    expect(messages.scrollTo).not.toHaveBeenCalled();
+    expect(messages.scrollTop).toBe(1200);
+  } finally {
+    act(() => root.unmount());
+    jest.useRealTimers();
+    sessionStorage.removeItem("prakash:pulse-ai-sessions:v2");
+    sessionStorage.removeItem("prakash:pulse-ai-catalog-prompt");
+    window.history.replaceState({}, "", oldUrl);
+    window.matchMedia = oldMatchMedia;
+    globalThis.IS_REACT_ACT_ENVIRONMENT = oldActEnvironment;
+  }
+});

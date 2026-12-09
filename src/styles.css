@@ -12637,3 +12637,81 @@ img[data-optimized-image].optimized-image--loading,
     background-image: none;
   }
 }
+
+/* Pulse AI progressive reveal and temporary return-to-latest control. */
+.science-ai-chat .ai-messages {
+  scroll-behavior: auto;
+}
+
+.science-ai-page .ai-formatted-text.is-revealing > :not(.ai-md-break) {
+  animation: pulse-reply-line-in 160ms ease-out both;
+}
+
+@keyframes pulse-reply-line-in {
+  from { opacity: 0.55; }
+  to { opacity: 1; }
+}
+
+.science-ai-composer .ai-scroll-bottom {
+  position: absolute;
+  z-index: 3;
+  bottom: calc(100% + 0.65rem);
+  left: 50%;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid rgba(148, 163, 184, 0.38);
+  border-radius: 50%;
+  color: #e5edf8;
+  background: rgba(23, 35, 53, 0.82);
+  box-shadow: 0 5px 16px rgba(8, 15, 30, 0.18);
+  backdrop-filter: blur(12px) saturate(135%);
+  -webkit-backdrop-filter: blur(12px) saturate(135%);
+  cursor: pointer;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translate(-50%, 5px) scale(0.94);
+  transition: opacity 120ms ease, transform 120ms ease, visibility 0s linear 120ms;
+}
+
+.science-ai-page.light .ai-scroll-bottom {
+  color: #18314f;
+  background: rgba(248, 251, 255, 0.86);
+  border-color: rgba(100, 116, 139, 0.26);
+  box-shadow: 0 5px 16px rgba(30, 64, 105, 0.13);
+}
+
+.science-ai-composer .ai-scroll-bottom.is-visible {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translate(-50%, 0) scale(1);
+  transition: opacity 180ms ease-out, transform 180ms ease-out, visibility 0s;
+}
+
+.science-ai-composer .ai-scroll-bottom:focus-visible {
+  outline: 2px solid #60a5fa;
+  outline-offset: 3px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .science-ai-composer .ai-scroll-bottom.is-visible:hover {
+    transform: translate(-50%, -2px) scale(1.04);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .science-ai-page .ai-message,
+  .science-ai-page .ai-formatted-text.is-revealing > :not(.ai-md-break) {
+    animation: none;
+  }
+
+  .science-ai-composer .ai-scroll-bottom,
+  .science-ai-composer .ai-scroll-bottom.is-visible {
+    transition: none;
+  }
+}
