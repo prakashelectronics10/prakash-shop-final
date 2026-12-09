@@ -16,6 +16,16 @@
   --pulse-scroll-thumb: rgba(15, 23, 42, 0.28);
   --pulse-scroll-thumb-hover: rgba(15, 23, 42, 0.42);
   --pulse-scroll-track: transparent;
+  --pulse-control-size: 44px;
+  --pulse-pad-inline: 12px;
+  --pulse-pad-block: 9px;
+  --pulse-control-gap: 6px;
+  --pulse-field-height: 44px;
+  --pulse-wave-height: 0px;
+  --pulse-compact-radius: 32px;
+  --pulse-expanded-radius: 25px;
+  --pulse-layout-duration: 220ms;
+  --pulse-layout-ease: cubic-bezier(.2, .75, .28, 1);
   --pulse-shadow: 0 18px 46px -24px rgba(15, 23, 42, 0.28), 0 4px 14px rgba(15, 23, 42, 0.045);
   --pulse-shadow-strong: 0 22px 54px -24px rgba(15, 23, 42, 0.34), 0 6px 18px rgba(15, 23, 42, 0.055);
 
@@ -23,17 +33,19 @@
   max-width: 48rem;
   margin: 0 auto;
   overflow: hidden;
-  border-radius: 32px;
+  box-sizing: border-box;
+  border-radius: var(--pulse-compact-radius);
   background: var(--pulse-surface);
   color: var(--pulse-text);
   border: 1px solid var(--pulse-border);
   box-shadow: var(--pulse-shadow);
   cursor: text;
-  will-change: height, box-shadow;
-  transition: box-shadow 220ms ease, border-color 220ms ease, background 220ms ease;
+  transition: border-radius var(--pulse-layout-duration) var(--pulse-layout-ease),
+    box-shadow 220ms ease, border-color 220ms ease, background 220ms ease;
 }
 
 .pulse-ai-input.expanded {
+  border-radius: var(--pulse-expanded-radius);
   box-shadow: var(--pulse-shadow-strong);
 }
 
@@ -69,6 +81,7 @@
 }
 
 .pulse-ai-input.listening {
+  --pulse-wave-height: 32px;
   border-color: rgba(59, 130, 246, 0.35);
 }
 
@@ -76,18 +89,27 @@
   display: flex;
   flex-direction: column;
   width: 100%;
-  height: 100%;
 }
 
+/* Keep a single, focused textarea. The action rail stays in the same
+   screen position while the solid input surface expands upwards. */
 .pulse-ai-input-row {
-  display: flex;
-  flex: 1 1 auto;
-  align-items: flex-end;
-  gap: 0.35rem;
+  position: relative;
+  flex: 0 0 auto;
   min-height: 0;
-  padding: 0.7rem 0.75rem;
   width: 100%;
+  height: calc(var(--pulse-control-size) + 2 * var(--pulse-pad-block));
   box-sizing: border-box;
+  transition: height var(--pulse-layout-duration) var(--pulse-layout-ease);
+}
+
+.pulse-ai-input.expanded .pulse-ai-input-row {
+  height: calc(var(--pulse-field-height) + var(--pulse-wave-height) + var(--pulse-control-size) + 2 * var(--pulse-pad-block) + var(--pulse-control-gap));
+}
+
+/* Don't animate every line-height change while a customer is typing. */
+.pulse-ai-input.has-draft .pulse-ai-input-row {
+  transition: none;
 }
 
 .pulse-ai-icon-btn,
@@ -103,8 +125,8 @@
 
 .pulse-ai-icon-btn {
   flex: 0 0 auto;
-  width: 44px;
-  height: 44px;
+  width: var(--pulse-control-size);
+  height: var(--pulse-control-size);
   border-radius: 999px;
   background: transparent;
   color: inherit;
@@ -127,24 +149,62 @@
   cursor: not-allowed;
 }
 
+.pulse-ai-input-row > .pulse-ai-icon-btn,
+.pulse-ai-input-row > .pulse-ai-send {
+  position: absolute;
+  z-index: 2;
+  bottom: var(--pulse-pad-block);
+}
+
+.pulse-ai-icon-btn.attach {
+  left: var(--pulse-pad-inline);
+}
+
+.pulse-ai-icon-btn.mic {
+  right: var(--pulse-pad-inline);
+  transition: right var(--pulse-layout-duration) var(--pulse-layout-ease),
+    background 180ms ease, color 180ms ease, opacity 180ms ease;
+}
+
+.pulse-ai-input.has-submit .pulse-ai-icon-btn.mic {
+  right: calc(var(--pulse-pad-inline) + var(--pulse-control-size) + var(--pulse-control-gap));
+}
+
 .pulse-ai-field {
-  position: relative;
-  flex: 1 1 auto;
+  position: absolute;
+  top: var(--pulse-pad-block);
+  left: calc(var(--pulse-pad-inline) + var(--pulse-control-size) + var(--pulse-control-gap) / 2);
+  right: calc(var(--pulse-pad-inline) + var(--pulse-control-size) + var(--pulse-control-gap) / 2);
   min-width: 0;
-  min-height: 44px;
+  height: var(--pulse-control-size);
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  justify-content: flex-start;
   align-items: stretch;
   gap: 0.2rem;
+  transition: left var(--pulse-layout-duration) var(--pulse-layout-ease),
+    right var(--pulse-layout-duration) var(--pulse-layout-ease);
+}
+
+.pulse-ai-input.expanded .pulse-ai-field {
+  left: var(--pulse-pad-inline);
+  right: var(--pulse-pad-inline);
+  height: calc(var(--pulse-field-height) + var(--pulse-wave-height));
+}
+
+.pulse-ai-input.has-draft .pulse-ai-field,
+.pulse-ai-input.listening .pulse-ai-field {
+  transition: none;
 }
 
 .pulse-ai-field textarea {
   position: relative;
   z-index: 1;
+  flex: 0 0 auto;
   box-sizing: border-box;
   width: 100%;
-  min-height: 44px;
+  height: var(--pulse-field-height);
+  min-height: var(--pulse-control-size);
   max-height: 110px;
   border: 0;
   outline: 0;
@@ -153,7 +213,7 @@
   font: inherit;
   font-size: 1rem;
   line-height: 1.45;
-  padding: 0.55rem 0.45rem 0.55rem 0.35rem;
+  padding: 0.6rem 0.55rem;
   margin: 0;
   resize: none;
   overflow-x: hidden;
@@ -165,6 +225,15 @@
   scrollbar-gutter: stable;
   scrollbar-width: thin;
   scrollbar-color: var(--pulse-scroll-thumb) var(--pulse-scroll-track);
+}
+
+.pulse-ai-input.collapsed .pulse-ai-field textarea {
+  height: var(--pulse-control-size);
+}
+
+.pulse-ai-field textarea::placeholder {
+  color: var(--pulse-muted);
+  opacity: 1;
 }
 
 .pulse-ai-field textarea::-webkit-scrollbar {
@@ -206,7 +275,7 @@
   align-items: center;
   justify-content: flex-start;
   pointer-events: none;
-  padding: 0.55rem 0.45rem 0.55rem 0.35rem;
+  padding: 0.6rem 0.55rem;
   text-align: left;
 }
 
@@ -295,12 +364,31 @@
 
 .pulse-ai-send {
   flex: 0 0 auto;
-  width: 44px;
-  height: 44px;
+  right: var(--pulse-pad-inline);
+  width: var(--pulse-control-size);
+  height: var(--pulse-control-size);
   border-radius: 999px;
   background: var(--pulse-send-bg);
   color: var(--pulse-send-text);
   box-shadow: 0 8px 18px rgba(15, 23, 42, 0.18);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: scale(.85);
+  transition: opacity 160ms ease, transform 180ms ease, visibility 0s linear 180ms, background 180ms ease;
+}
+
+.pulse-ai-input.has-submit .pulse-ai-send {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: scale(1);
+  transition-delay: 0s;
+}
+
+.pulse-ai-input.has-submit .pulse-ai-send:disabled {
+  opacity: .45;
+  pointer-events: none;
 }
 
 .pulse-ai-send:hover:not(:disabled) {
@@ -331,45 +419,26 @@
 
 @media (max-width: 640px) {
   .pulse-ai-input {
-    border-radius: 22px;
+    --pulse-control-size: 42px;
+    --pulse-pad-inline: 8px;
+    --pulse-pad-block: 7px;
+    --pulse-control-gap: 5px;
+    --pulse-compact-radius: 29px;
+    --pulse-expanded-radius: 23px;
     max-width: 100%;
   }
 
-  .pulse-ai-input-row {
-    align-items: center;
-    gap: 0.15rem;
-    padding: 0.5rem 0.45rem;
-  }
-
-  .pulse-ai-icon-btn,
-  .pulse-ai-send {
-    width: 38px;
-    height: 38px;
-    flex-shrink: 0;
-  }
-
-  .pulse-ai-field {
-    min-height: 38px;
-  }
-
   .pulse-ai-field textarea {
-    min-height: 38px;
-    font-size: 0.94rem;
-    line-height: 1.35;
-    padding: 0.5rem 0.45rem;
+    font-size: 16px;
+    line-height: 1.4;
+    padding: 0.55rem 0.45rem;
     max-height: 102px;
   }
 
   .pulse-ai-placeholder {
-    font-size: 0.9rem;
-    line-height: 1.35;
-    padding: 0.5rem 0.45rem;
-    justify-content: flex-start;
-    text-align: left;
-  }
-
-  .pulse-ai-placeholder-text {
-    text-align: left;
+    font-size: 0.94rem;
+    line-height: 1.4;
+    padding: 0.55rem 0.45rem;
   }
 
   .pulse-voice-wave-track {
@@ -387,8 +456,8 @@
 }
 
 @media (max-width: 420px) {
-  .pulse-ai-input-row {
-    padding: 0.45rem 0.4rem;
+  .pulse-ai-input {
+    --pulse-pad-inline: 7px;
   }
 
   .pulse-ai-placeholder-text {
@@ -408,8 +477,10 @@
 
 @media (prefers-reduced-motion: reduce) {
   .pulse-ai-input,
+  .pulse-ai-input-row,
+  .pulse-ai-field,
   .pulse-ai-icon-btn,
-  .pulse-ai-send,
+  .pulse-ai-input-row > .pulse-ai-send,
   .pulse-voice-bar {
     transition: none !important;
   }

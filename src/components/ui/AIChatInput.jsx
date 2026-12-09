@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Mic, Paperclip, Send, X } from "lucide-react";
 import "./AIChatInput.css";
@@ -20,9 +20,8 @@ const WAVE_MIN = 0.08;
 const TEXTAREA_MIN_PX = 44;
 /** ~4 lines at 1rem / 1.45 line-height + vertical padding */
 const TEXTAREA_MAX_PX = 110;
-const COLLAPSED_HEIGHT = 68;
-const EXPANDED_BASE_HEIGHT = 68;
-const LISTENING_WAVE_EXTRA = 34;
+const KEYBOARD_OPEN_THRESHOLD = 120;
+const KEYBOARD_CLOSED_THRESHOLD = 64;
 
 function getWaveBarCount() {
   if (typeof window === "undefined") return WAVE_BAR_COUNT_DESKTOP;
@@ -155,6 +154,7 @@ export function AIChatInput({
     recognitionRef.current = null;
     stopAudioMeters();
     setListening(false);
+    setIsActive(document.activeElement === inputRef.current);
     setInterimText("");
     waveHistoryRef.current = createIdleWave(waveBarCount);
     paintWaveBars();
@@ -252,31 +252,101 @@ export function AIChatInput({
     }
   };
 
-  const syncTextareaHeight = () => {
+  const syncTextareaHeight = useCallback(() => {
     const el = inputRef.current;
     if (!el) return;
+    const style = window.getComputedStyle(el);
+    const min = Number.parseFloat(style.minHeight) || TEXTAREA_MIN_PX;
+    const max = Number.parseFloat(style.maxHeight) || TEXTAREA_MAX_PX;
+    const currentHeight = el.style.height;
+    const scrollTop = el.scrollTop;
     el.style.height = "0px";
-    const next = Math.min(TEXTAREA_MAX_PX, Math.max(TEXTAREA_MIN_PX, el.scrollHeight));
-    el.style.height = `${next}px`;
-    setTextareaHeight(next);
-  };
+    const next = Math.min(max, Math.max(min, el.scrollHeight));
+    el.style.height = currentHeight;
+    if (scrollTop > 0) el.scrollTop = scrollTop;
+    setTextareaHeight((previous) => previous === next ? previous : next);
+  }, []);
 
   useLayoutEffect(() => {
     syncTextareaHeight();
     const el = inputRef.current;
-    if (listening && el) {
-      el.scrollTop = el.scrollHeight;
-    }
-  }, [value, interimText, listening, expanded, isActive]);
+    if (listening && el) el.scrollTop = el.scrollHeight;
+  }, [value, interimText, listening, expanded, syncTextareaHeight]);
 
   useEffect(() => {
     const onResize = () => {
       const next = getWaveBarCount();
       setWaveBarCount((prev) => (prev === next ? prev : next));
     };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    let lastWidth = wrapperRef.current?.clientWidth;
+    const measureWidth = () => {
+      const width = wrapperRef.current?.clientWidth;
+      if (width === lastWidth) return;
+      lastWidth = width;
+      syncTextareaHeight();
+    };
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measureWidth) : null;
+    if (wrapperRef.current) observer?.observe(wrapperRef.current);
+    window.addEventListener("resize", onResize, { passive: true });
+    window.addEventListener("resize", measureWidth, { passive: true });
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("resize", measureWidth);
+    };
+  }, [syncTextareaHeight]);
+
+  // Android's Back button can dismiss the keyboard without a textarea blur.
+  // Remember the unobstructed viewport, and only collapse after a real
+  // keyboard-sized shrink has been observed and then restored.
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const viewportHeight = () => viewport?.height || window.innerHeight;
+    const viewportWidth = () => viewport?.width || window.innerWidth;
+    let restingHeight = viewportHeight();
+    let restingWidth = viewportWidth();
+    let keyboardWasOpen = false;
+    let frame = 0;
+
+    const checkViewport = () => {
+      frame = 0;
+      if (viewport?.scale && Math.abs(viewport.scale - 1) > 0.05) return;
+      const height = viewportHeight();
+      const width = viewportWidth();
+      if (Math.abs(width - restingWidth) > 64) {
+        restingWidth = width;
+        restingHeight = height;
+        keyboardWasOpen = false;
+        return;
+      }
+      restingHeight = Math.max(restingHeight, height);
+      const difference = restingHeight - height;
+      const keyboardSizedViewport = mobileVoice.current
+        || (viewport && window.innerHeight - viewport.height >= KEYBOARD_OPEN_THRESHOLD);
+      if (!keyboardWasOpen && keyboardSizedViewport && document.activeElement === inputRef.current && difference >= KEYBOARD_OPEN_THRESHOLD) {
+        keyboardWasOpen = true;
+      } else if (keyboardWasOpen && difference <= KEYBOARD_CLOSED_THRESHOLD) {
+        keyboardWasOpen = false;
+        setIsActive(false);
+        // A draft or attachment still keeps the expanded layout after blur.
+        if (document.activeElement === inputRef.current) inputRef.current?.blur();
+      }
+    };
+    const scheduleViewportCheck = () => {
+      if (!frame) frame = window.requestAnimationFrame(checkViewport);
+    };
+    viewport?.addEventListener("resize", scheduleViewportCheck, { passive: true });
+    window.addEventListener("resize", scheduleViewportCheck, { passive: true });
+    return () => {
+      window.cancelAnimationFrame(frame);
+      viewport?.removeEventListener("resize", scheduleViewportCheck);
+      window.removeEventListener("resize", scheduleViewportCheck);
+    };
   }, []);
+
+  useEffect(() => {
+    if (disabled || busy) setIsActive(false);
+  }, [disabled, busy]);
 
   useEffect(() => {
     if (!listening) return undefined;
@@ -286,29 +356,34 @@ export function AIChatInput({
   }, [listening, waveBarCount]);
 
   useEffect(() => {
-    if (isActive || hasText || listening) return undefined;
-
+    if (expanded) return undefined;
+    setShowPlaceholder(true);
+    let revealTimer = 0;
     const interval = window.setInterval(() => {
       setShowPlaceholder(false);
-      window.setTimeout(() => {
+      revealTimer = window.setTimeout(() => {
         setPlaceholderIndex((prev) => (prev + 1) % PLACEHOLDERS.length);
         setShowPlaceholder(true);
       }, 400);
     }, 3000);
 
-    return () => window.clearInterval(interval);
-  }, [isActive, hasText, listening]);
+    return () => {
+      window.clearInterval(interval);
+      window.clearTimeout(revealTimer);
+    };
+  }, [expanded]);
 
   useEffect(() => {
     const handleClickOutside = (event) => {
       if (wrapperRef.current && !wrapperRef.current.contains(event.target)) {
-        if (!hasText && !listening) setIsActive(false);
+        setIsActive(false);
+        if (document.activeElement === inputRef.current) inputRef.current?.blur();
       }
     };
 
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, [hasText, listening]);
+    document.addEventListener("click", handleClickOutside);
+    return () => document.removeEventListener("click", handleClickOutside);
+  }, []);
 
   useEffect(() => () => {
     wantListeningRef.current = false;
@@ -386,9 +461,9 @@ export function AIChatInput({
   }, [listening]);
 
   const handleActivate = () => {
-    if (disabled) return;
+    if (disabled || busy || listening) return;
     setIsActive(true);
-    inputRef.current?.focus();
+    if (document.activeElement !== inputRef.current) inputRef.current?.focus();
   };
 
   const handleSubmit = (event) => {
@@ -548,26 +623,15 @@ export function AIChatInput({
     }
   };
 
-  const extraTextHeight = Math.max(0, textareaHeight - TEXTAREA_MIN_PX);
-  const composerHeight = expanded
-    ? EXPANDED_BASE_HEIGHT + extraTextHeight + (listening ? LISTENING_WAVE_EXTRA : 0)
-    : COLLAPSED_HEIGHT;
-
   const displayValue = listening && interimText
     ? `${baseValueRef.current ? `${baseValueRef.current} ` : ""}${interimText}`
     : value;
 
-  const heightTransition = lowPower.current
-    ? { duration: 0.18, ease: "easeOut" }
-    : { type: "spring", stiffness: 120, damping: 18 };
-
   return (
-    <motion.div
+    <div
       ref={wrapperRef}
-      className={`pulse-ai-input ${expanded ? "expanded" : "collapsed"} ${listening ? "listening" : ""} ${className}`}
-      animate={{ height: composerHeight }}
-      initial={{ height: COLLAPSED_HEIGHT }}
-      transition={heightTransition}
+      className={`pulse-ai-input ${expanded ? "expanded" : "collapsed"} ${listening ? "listening" : ""} ${canSubmit ? "has-submit" : ""} ${hasText ? "has-draft" : ""} ${className}`}
+      style={{ "--pulse-field-height": `${textareaHeight}px` }}
       onClick={handleActivate}
       role="group"
       aria-label="Pulse AI message composer"
@@ -576,7 +640,7 @@ export function AIChatInput({
         <div className="pulse-ai-input-row">
           <button
             ref={attachButtonRef}
-            className="pulse-ai-icon-btn"
+            className="pulse-ai-icon-btn attach"
             title="Attach image"
             type="button"
             tabIndex={0}
@@ -629,10 +693,15 @@ export function AIChatInput({
                 onChange?.(event.target.value);
               }}
               onFocus={handleActivate}
-              onInput={syncTextareaHeight}
+              onBlur={() => setIsActive(false)}
+              placeholder={expanded && !listening ? "Message Pulse AI" : ""}
               onKeyDown={(event) => {
                 if (listening) return;
-                if (event.key === "Enter" && !event.shiftKey) {
+                if (event.key === "Escape") {
+                  inputRef.current?.blur();
+                  return;
+                }
+                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                   event.preventDefault();
                   handleSubmit(event);
                 }
@@ -643,10 +712,10 @@ export function AIChatInput({
               spellCheck
             />
 
-            {!listening ? (
+            {!expanded && !listening ? (
               <div className="pulse-ai-placeholder" aria-hidden="true">
                 <AnimatePresence mode="wait">
-                  {showPlaceholder && !isActive && !hasText && (
+                  {showPlaceholder && !hasText && (
                     <motion.span
                       key={placeholderIndex}
                       className="pulse-ai-placeholder-text"
@@ -682,7 +751,8 @@ export function AIChatInput({
             className="pulse-ai-send"
             title="Send"
             type="button"
-            tabIndex={0}
+            tabIndex={canSubmit ? 0 : -1}
+            aria-hidden={!canSubmit}
             disabled={disabled || busy || !canSubmit}
             onClick={(event) => {
               event.stopPropagation();
@@ -695,7 +765,7 @@ export function AIChatInput({
 
         {voiceError ? <div className="pulse-ai-voice-error">{voiceError}</div> : null}
       </div>
-    </motion.div>
+    </div>
   );
 }
 

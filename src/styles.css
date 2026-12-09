@@ -12513,18 +12513,18 @@ body.pulse-ai-route-active .science-ai-chat {
   }
 }
 
-/* Pulse AI composer overlays the chat so attachment glass can blur real content. */
+/* Pulse AI composer overlays the chat without a tinted or blurred backdrop. */
 .science-ai-chat {
   position: relative;
   grid-template-rows: auto minmax(0, 1fr);
 }
 
 .science-ai-chat .ai-messages {
-  padding-bottom: calc(7rem + env(safe-area-inset-bottom));
+  padding-bottom: var(--pulse-composer-reserve, calc(7rem + env(safe-area-inset-bottom)));
 }
 
 .science-ai-chat:has(.ai-image-preview-grid) .ai-messages {
-  padding-bottom: calc(13rem + env(safe-area-inset-bottom));
+  padding-bottom: var(--pulse-composer-reserve, calc(13rem + env(safe-area-inset-bottom)));
 }
 
 .science-ai-composer {
@@ -12538,22 +12538,7 @@ body.pulse-ai-route-active .science-ai-chat {
 }
 
 .science-ai-composer::before {
-  position: absolute;
-  z-index: -1;
-  top: -0.55rem;
-  right: -0.75rem;
-  bottom: 0;
-  left: -0.75rem;
-  border-radius: 24px 24px 0 0;
-  background: rgba(8, 13, 25, 0.18);
-  backdrop-filter: blur(16px) saturate(118%);
-  -webkit-backdrop-filter: blur(16px) saturate(118%);
-  content: "";
-  pointer-events: none;
-}
-
-.science-ai-page.light .science-ai-composer::before {
-  background: rgba(248, 251, 255, 0.16);
+  content: none;
 }
 
 .science-ai-composer .ai-image-preview-grid {
@@ -12573,37 +12558,13 @@ body.pulse-ai-route-active .science-ai-chat {
   -webkit-backdrop-filter: none;
 }
 
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .science-ai-composer::before {
-    background: rgba(15, 23, 42, 0.84);
-  }
-
-  .science-ai-page.light .science-ai-composer::before {
-    background: rgba(248, 251, 255, 0.86);
-  }
-}
-
 @media (max-width: 860px) {
   .science-ai-chat .ai-messages {
-    padding-bottom: calc(6.25rem + env(safe-area-inset-bottom));
+    padding-bottom: var(--pulse-composer-reserve, calc(6.25rem + env(safe-area-inset-bottom)));
   }
 
   .science-ai-chat:has(.ai-image-preview-grid) .ai-messages {
-    padding-bottom: calc(11.75rem + env(safe-area-inset-bottom));
-  }
-
-  .science-ai-composer::before {
-    top: -0.4rem;
-    right: -0.35rem;
-    left: -0.35rem;
-    border-radius: 19px 19px 0 0;
-    background: rgba(8, 13, 25, 0.2);
-    backdrop-filter: blur(10px) saturate(112%);
-    -webkit-backdrop-filter: blur(10px) saturate(112%);
-  }
-
-  .science-ai-page.light .science-ai-composer::before {
-    background: rgba(248, 251, 255, 0.18);
+    padding-bottom: var(--pulse-composer-reserve, calc(11.75rem + env(safe-area-inset-bottom)));
   }
 
   .science-ai-composer .ai-image-preview-grid {

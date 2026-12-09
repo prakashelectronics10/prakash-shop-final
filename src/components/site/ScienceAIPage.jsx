@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowDown, ArrowUpRight, Camera, Check, ChevronLeft, ChevronRight, ImagePlus, Images, Link2, Moon, PackageSearch, PanelLeftClose, PanelLeftOpen, Plus, ShoppingCart, Sun, Trash2, Wrench } from "lucide-react";
 import { apiRequest, apiUrl } from "../../api/client";
@@ -724,6 +724,7 @@ export function ScienceAIPage() {
   const [mediaMenuOpen, setMediaMenuOpen] = useState(false);
   const [mediaMenuPosition, setMediaMenuPosition] = useState({ left: -9999, top: -9999 });
   const [serviceIcons, setServiceIcons] = useState(null);
+  const composerRef = useRef(null);
   const uploadButtonRef = useRef(null);
   const mediaMenuRef = useRef(null);
   const galleryInputRef = useRef(null);
@@ -760,7 +761,7 @@ export function ScienceAIPage() {
   }, [needsSavedServiceIcons]);
   const lastMessageId = visibleMessages[visibleMessages.length - 1]?.id || "";
   const revealEnd = replyReveal?.id === lastMessageId ? replyReveal.end : null;
-  const { scrollRef, arrowVisible, onScroll, onScrollIntent, followLatest, jumpToBottom, keepArrowVisible, releaseArrow } = usePulseChatScroll({
+  const { scrollRef, arrowVisible, onScroll, onScrollIntent, followLatest, jumpToBottom, keepArrowVisible, releaseArrow, syncLayout } = usePulseChatScroll({
     sessionId: session.id,
     lastMessageId,
     busy,
@@ -768,6 +769,33 @@ export function ScienceAIPage() {
     viewportHeight: visualViewport.height,
     attachmentCount: images.length,
   });
+
+  // Reserve the composer's actual height, including expanded drafts and
+  // attachment previews, without re-rendering the chat on each animation frame.
+  useLayoutEffect(() => {
+    const composer = composerRef.current;
+    const pane = scrollRef.current;
+    if (!composer || !pane) return undefined;
+    let lastHeight = 0;
+    const updateReserve = () => {
+      const height = Math.ceil(composer.getBoundingClientRect().height);
+      if (!height || height === lastHeight) return;
+      lastHeight = height;
+      pane.style.setProperty("--pulse-composer-reserve", `${height + 18}px`);
+      syncLayout();
+    };
+    updateReserve();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(updateReserve) : null;
+    observer?.observe(composer);
+    window.addEventListener("resize", updateReserve, { passive: true });
+    composer.addEventListener("transitionend", updateReserve);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", updateReserve);
+      composer.removeEventListener("transitionend", updateReserve);
+      pane.style.removeProperty("--pulse-composer-reserve");
+    };
+  }, [scrollRef, syncLayout]);
 
   useEffect(() => () => window.cancelAnimationFrame(revealTimer.current), []);
 
@@ -1308,7 +1336,7 @@ export function ScienceAIPage() {
           )}
         </section>
 
-          <footer className="science-ai-composer">
+          <footer ref={composerRef} className="science-ai-composer">
           <button
             type="button"
             className={`ai-scroll-bottom${arrowVisible ? " is-visible" : ""}`}

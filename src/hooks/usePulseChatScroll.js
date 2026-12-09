@@ -121,15 +121,19 @@ export function usePulseChatScroll({ sessionId, lastMessageId, busy, revealEnd, 
     followLatest();
   }, [sessionId, followLatest]);
 
-  useLayoutEffect(() => {
+  const syncLayout = useCallback(() => {
     if (following.current && !jumping.current) scrollInstantly();
     else if (nearBottom(scrollRef.current)) {
       following.current = true;
       hideArrow();
     }
-  }, [lastMessageId, busy, revealEnd, viewportHeight, attachmentCount, hideArrow, scrollInstantly]);
+  }, [hideArrow, scrollInstantly]);
+
+  useLayoutEffect(() => {
+    syncLayout();
+  }, [lastMessageId, busy, revealEnd, viewportHeight, attachmentCount, syncLayout]);
 
   useEffect(() => clearTimers, [clearTimers]);
 
-  return { scrollRef, arrowVisible, onScroll, onScrollIntent, followLatest, jumpToBottom, keepArrowVisible, releaseArrow };
+  return { scrollRef, arrowVisible, onScroll, onScrollIntent, followLatest, jumpToBottom, keepArrowVisible, releaseArrow, syncLayout };
 }

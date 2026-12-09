@@ -512,3 +512,49 @@ test("reduced motion displays a reply immediately and jumps to bottom without an
     globalThis.IS_REACT_ACT_ENVIRONMENT = oldActEnvironment;
   }
 });
+
+test("changing composer height reserves space without pulling an older chat position down", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const storageKey = "prakash:pulse-ai-sessions:v2";
+  const oldActEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  const oldResizeObserver = globalThis.ResizeObserver;
+  const observers = [];
+  globalThis.ResizeObserver = class {
+    constructor(callback) { this.callback = callback; this.nodes = []; observers.push(this); }
+    observe(node) { this.nodes.push(node); }
+    disconnect() {}
+  };
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  jest.useFakeTimers();
+  sessionStorage.setItem(storageKey, JSON.stringify({ activeSessionId: "composer-size", sessions: [{
+    id: "composer-size", messages: [{ role: "user", text: "Show products" }, { role: "ai", text: "Here are your products." }],
+  }] }));
+  try {
+    await act(async () => root.render(<CartProvider><ScienceAIPage /></CartProvider>));
+    const pane = container.querySelector(".ai-messages");
+    const composer = container.querySelector(".science-ai-composer");
+    const observer = observers.find(({ nodes }) => nodes.includes(composer));
+    expect(observer).toBeDefined();
+    setChatScrollGeometry(pane);
+    composer.getBoundingClientRect = () => ({ height: 70 });
+    act(() => observer.callback());
+    expect(pane.style.getPropertyValue("--pulse-composer-reserve")).toBe("88px");
+    expect(pane.scrollTop).toBe(1200);
+
+    act(() => {
+      pane.scrollTop = 300;
+      pane.dispatchEvent(new Event("scroll"));
+    });
+    composer.getBoundingClientRect = () => ({ height: 126 });
+    act(() => observer.callback());
+    expect(pane.style.getPropertyValue("--pulse-composer-reserve")).toBe("144px");
+    expect(pane.scrollTop).toBe(300);
+  } finally {
+    act(() => root.unmount());
+    jest.useRealTimers();
+    sessionStorage.removeItem(storageKey);
+    globalThis.ResizeObserver = oldResizeObserver;
+    globalThis.IS_REACT_ACT_ENVIRONMENT = oldActEnvironment;
+  }
+});
