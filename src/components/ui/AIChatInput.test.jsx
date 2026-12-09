@@ -360,11 +360,24 @@ test("each uploaded image is in the composer above the textarea; open correct im
     const dialog = document.body.querySelector('[role="dialog"][aria-label="speaker.png"]');
     expect(dialog).not.toBeNull();
     expect(dialog.querySelector(".lightbox-counter").textContent).toContain("2 / 3");
-    await act(async () => dialog.querySelector('[aria-label="Next"]').click());
+    await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" })));
     expect(document.body.querySelector('[role="dialog"][aria-label="bulb.png"]')).not.toBeNull();
     await act(async () => document.body.querySelector('[aria-label="Close"]').click());
     await act(async () => strip.querySelector('[aria-label="Remove speaker.png"]').click());
     expect([...strip.querySelectorAll("img")].map((img) => img.alt)).toEqual(["fan.png", "bulb.png"]);
     expect(composer.classList.contains("expanded")).toBe(true);
+  } finally { fixture.dispose(); }
+});
+
+test("single uploaded image preview hides the image counter", async () => {
+  const image = { id: "one", name: "fan.png", preview: "data:image/png;base64,YQ==" };
+  const fixture = mountComposer(<ControlledComposer hasAttachments attachments={[image]} />);
+  try {
+    await fixture.render();
+    await act(async () => fixture.container.querySelector('[aria-label="Preview fan.png"]').click());
+    const dialog = document.body.querySelector('[role="dialog"][aria-label="fan.png"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog.querySelector(".lightbox-counter")).toBeNull();
+    expect(dialog.querySelectorAll("button")).toHaveLength(1);
   } finally { fixture.dispose(); }
 });

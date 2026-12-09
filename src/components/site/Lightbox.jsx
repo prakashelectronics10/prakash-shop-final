@@ -1,7 +1,7 @@
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useEffect, useState, useCallback, useRef, useId } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { X, ChevronLeft, ChevronRight } from "lucide-react";
+import { X } from "lucide-react";
 import { OptimizedImage } from "./OptimizedImage";
 
 const MIN_ZOOM = 1;
@@ -19,7 +19,7 @@ function pointerMidpoint(first, second) {
   return { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 };
 }
 
-export function Lightbox({ items, index, onClose, onIndexChange }) {
+export function Lightbox({ items, index, onClose, onIndexChange, showCounter = false }) {
   const open = index !== null;
   const [zoom, setZoom] = useState(1);
   const [rotation, setRotation] = useState(0);
@@ -27,6 +27,8 @@ export function Lightbox({ items, index, onClose, onIndexChange }) {
   const [swipeOffset, setSwipeOffset] = useState(0);
   const [interacting, setInteracting] = useState(false);
   const stageRef = useRef(null);
+  const closeRef = useRef(null);
+  const instructionsId = useId();
   const pointersRef = useRef(new Map());
   const gestureRef = useRef(null);
   const zoomRef = useRef(1);
@@ -105,11 +107,32 @@ export function Lightbox({ items, index, onClose, onIndexChange }) {
   useEffect(() => {
     if (!open) return undefined;
     const previousOverflow = document.body.style.overflow;
+    const previousFocus = document.activeElement;
+    document.body.style.overflow = "hidden";
+    closeRef.current?.focus({ preventScroll: true });
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return undefined;
     const onKey = (event) => {
+      // The minimal inspector has one visible control. Keep focus within it.
+      if (event.key === "Tab") {
+        event.preventDefault();
+        closeRef.current?.focus({ preventScroll: true });
+        return;
+      }
       if (event.key === "Escape") onClose();
-      else if (event.key === "ArrowRight") next();
-      else if (event.key === "ArrowLeft") prev();
-      else if (event.key === "+" || event.key === "=") {
+      else if (event.key === "ArrowRight") {
+        event.preventDefault();
+        if (items.length > 1) next();
+      } else if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        if (items.length > 1) prev();
+      } else if (event.key === "+" || event.key === "=") {
         const rect = stageRef.current?.getBoundingClientRect();
         if (rect) zoomAtPoint(zoomRef.current + 0.5, rect.left + rect.width / 2, rect.top + rect.height / 2);
       } else if (event.key === "-") {
@@ -118,13 +141,9 @@ export function Lightbox({ items, index, onClose, onIndexChange }) {
       } else if (event.key.toLowerCase() === "r") setRotation((current) => (current + 90) % 360);
       else if (event.key === "0") reset();
     };
-    document.body.style.overflow = "hidden";
     window.addEventListener("keydown", onKey);
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [next, onClose, open, prev, reset, zoomAtPoint]);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [items.length, next, onClose, open, prev, reset, zoomAtPoint]);
 
   useEffect(() => {
     const stage = stageRef.current;
@@ -157,6 +176,7 @@ export function Lightbox({ items, index, onClose, onIndexChange }) {
   };
 
   const onPointerDown = (event) => {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
     pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     event.currentTarget.setPointerCapture?.(event.pointerId);
     suppressClickRef.current = false;
@@ -218,9 +238,11 @@ export function Lightbox({ items, index, onClose, onIndexChange }) {
     if (gesture.type === "swipe") {
       const deltaX = event.clientX - gesture.startX;
       const deltaY = event.clientY - gesture.startY;
-      if (Math.abs(deltaX) > 5 && Math.abs(deltaX) > Math.abs(deltaY)) {
+      if (Math.abs(deltaX) > 5 || Math.abs(deltaY) > 5) suppressClickRef.current = true;
+      if (items.length > 1 && Math.abs(deltaX) > 5 && Math.abs(deltaX) > Math.abs(deltaY)) {
         setSwipeOffset(deltaX);
-        suppressClickRef.current = true;
+      } else {
+        setSwipeOffset(0);
       }
     }
   };
@@ -243,11 +265,13 @@ export function Lightbox({ items, index, onClose, onIndexChange }) {
 
     if (!cancelled && gesture?.type === "swipe" && items.length > 1) {
       const deltaX = event.clientX - gesture.startX;
+      const deltaY = event.clientY - gesture.startY;
       const elapsed = Math.max(1, performance.now() - gesture.startedAt);
       const velocity = Math.abs(deltaX) / elapsed;
       const stageWidth = stageRef.current?.clientWidth || 320;
       const threshold = Math.min(80, stageWidth * 0.16);
-      if (Math.abs(deltaX) >= threshold || (Math.abs(deltaX) > 24 && velocity > 0.45)) {
+      if (Math.abs(deltaX) > Math.abs(deltaY) && (Math.abs(deltaX) >= threshold || (Math.abs(deltaX) > 24 && velocity > 0.45))) {
+        suppressClickRef.current = true;
         if (deltaX < 0) next();
         else prev();
       }
@@ -288,21 +312,16 @@ export function Lightbox({ items, index, onClose, onIndexChange }) {
           role="dialog"
           aria-modal="true"
           aria-label={current.label}
+          aria-describedby={instructionsId}
         >
-          <div className="lightbox-toolbar absolute inset-x-0 top-0 z-20 flex items-center justify-between" onClick={(event) => event.stopPropagation()}>
-            <div className="lightbox-counter">{safeIndex + 1} / {items.length} - {Math.round(zoom * 100)}%</div>
-            <p className="lightbox-zoom-hint">Hold Ctrl and scroll over the image to zoom at your pointer</p>
-            <div className="lightbox-controls">
-              <button type="button" aria-label="Previous" onClick={(event) => { event.stopPropagation(); prev(); }} className="lightbox-control">
-                <ChevronLeft className="h-6 w-6" />
-              </button>
-              <button type="button" aria-label="Next" onClick={(event) => { event.stopPropagation(); next(); }} className="lightbox-control">
-                <ChevronRight className="h-6 w-6" />
-              </button>
-              <button type="button" aria-label="Close" onClick={onClose} className="lightbox-control lightbox-close">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
+          <p className="lightbox-instructions sr-only" id={instructionsId}>
+            {items.length > 1 ? "Swipe, drag or use the left and right arrow keys to browse images. " : ""}
+            Tap the image or pinch to zoom. Use plus and minus keys to change zoom, and Escape to close.
+          </p>
+          <div className="lightbox-toolbar" onClick={(event) => event.stopPropagation()}>
+            <button ref={closeRef} type="button" aria-label="Close" onClick={onClose} className="lightbox-control lightbox-close">
+              <X size={21} strokeWidth={1.9} aria-hidden="true" />
+            </button>
           </div>
 
           <div
@@ -331,7 +350,7 @@ export function Lightbox({ items, index, onClose, onIndexChange }) {
                         src={item.src}
                         alt={item.label}
                         maxWidth={2000}
-                        sizes="(max-width: 768px) calc(100vw - 2rem), 90vw"
+                        sizes="(max-width: 768px) 100vw, 90vw"
                         loading="eager"
                         fetchPriority={selected ? "high" : "low"}
                         style={selected ? {
@@ -347,6 +366,11 @@ export function Lightbox({ items, index, onClose, onIndexChange }) {
               })}
             </div>
           </div>
+          {showCounter && (
+            <div className="lightbox-counter" role="status" aria-live="polite" aria-atomic="true">
+              <span className="sr-only">Image </span>{safeIndex + 1} / {items.length}
+            </div>
+          )}
         </motion.div>
       )}
     </AnimatePresence>

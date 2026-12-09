@@ -94,6 +94,7 @@ export function GalleryPage() {
 
       <Lightbox
         items={items}
+        showCounter
         index={active}
         onClose={() => setActive(null)}
         onIndexChange={setActive}
