@@ -25,7 +25,7 @@ const { productHasVariants, resolveVariantStock } = require("../utils/productVar
 const { priorMessages, reusableCandidates, productIdsOf, planQuotes, wantsNewOptions, contextRejected,
   sendQuotedText, previousPaymentReply, paymentLinkRequested, sameProductUrl, productRequestKey,
   resolveInboundQuote, contextualRequest, resendReferencedMessage, unanchoredLinkRequest,
-  quotedPaymentReply, isPaymentMessage, validPriorMessage } = require("./whatsappReplyReuseService");
+  quotedPaymentReply, isPaymentMessage, validPriorMessage, noMeaningfulText, unclearQuotedRequest } = require("./whatsappReplyReuseService");
 
 const { downloadInboundMedia, transcribeAudio } = require("./whatsappMediaService");
 const { previewCheckout, handleCheckoutButton } = require("./whatsappCheckoutService");
@@ -271,7 +271,11 @@ async function generateWhatsAppAIReply({
   if (!apiKey || !models.length) return fallbackReply(conversation, customerMessage);
 
   const quotedMessage = quotedContext?.message;
-  const anchored = Boolean(quotedMessage && contextualRequest(customerMessage));
+  // An explicit WA reply target is authoritative for every phrasing, even
+  // when it is missing from our database or a keyword heuristic misses it.
+  const anchored = Boolean(quotedContext);
+  const freshQuotedOptions = anchored && Boolean(quotedMessage && productIdsOf(quotedMessage).length)
+    && wantsNewOptions(customerMessage);
   const paymentOnlyRequest = paymentLinkRequested(customerMessage);
   const anchoredProductIds = quotedMessage ? productIdsOf(quotedMessage) : [];
   const [knowledge, imageCatalog, history, existingOrder, prior] = await Promise.all([
@@ -285,7 +289,7 @@ async function generateWhatsAppAIReply({
   ]);
   const activeOffers = new Map(imageCatalog.offers.map((offer) => [String(offer.id), offer]));
   const candidateHistory = anchored
-    ? (validPriorMessage(quotedMessage, account, conversation) ? [quotedMessage] : [])
+    ? (quotedMessage && validPriorMessage(quotedMessage, account, conversation) ? [quotedMessage] : [])
     : prior;
   const candidates = reusableCandidates(candidateHistory, imageCatalog.liveProducts, activeOffers);
   const historyRefs = new Map(candidates.slice(0, 40).map((candidate, index) => [`H${index + 1}`, candidate]));
@@ -344,7 +348,7 @@ ${JSON.stringify(historyReferences)}
 - If the customer asks for a new, different or additional option, select genuinely new in-stock products; do not use old references as a substitute for new options. If they ask follow-up questions, answer the new question, even when referencing an earlier product.
 - Do not reference past payment messages, private codes, or stale order/booking status; the backend separately verifies live payment links.
 
-${formatConversationMemoryForModel(conversation.conversationMemory || {})}
+${anchored ? "For this explicit reply, use the selected message and latest request, not old conversation topics." : formatConversationMemoryForModel(conversation.conversationMemory || {})}
 
 WHATSAPP CHECKOUT:
 - Customer can buy here. Collect full name, 10-digit Indian phone, complete address (house/street/area/city), 6-digit pincode. Landmark and delivery message optional. Do not invent missing details. Ask for them conversationally.
@@ -371,7 +375,9 @@ WHATSAPP_BUTTONS: [{"label":"max 20 chars","type":"url|quick_reply|copy_code","u
 CONVERSATION_MEMORY: {"summary":"...","importantFacts":[],"openTopics":[]}
 `;
 
-  const contents = history.slice(-14).map((item) => ({
+  // Do not feed unrelated recent conversation turns into a quoted follow-up.
+  // The exact target and current request below provide its subject.
+  const contents = (anchored ? [] : history.slice(-14)).map((item) => ({
     role: item.role,
     parts: [{ text: String(item.text || "").slice(0, 4000) }],
   }));
@@ -451,8 +457,8 @@ CONVERSATION_MEMORY: {"summary":"...","importantFacts":[],"openTopics":[]}
         const key = String(ref?.id || ref || "").trim();
         const item = imageLookup.get(key);
         if (!item) return null;
-        if (anchored && (item.kind === "product" ? !anchoredProductIds.includes(item.id)
-          : quotedMessage.meta?.kind !== "offer" || String(quotedMessage.meta.imageId) !== item.id)) return null;
+        if (anchored && (item.kind === "product" ? !freshQuotedOptions && !anchoredProductIds.includes(item.id)
+          : quotedMessage?.meta?.kind !== "offer" || String(quotedMessage?.meta?.imageId) !== item.id)) return null;
         if (item.kind === "offer" && settings.sendOfferImages === false) return null;
         if (item.kind === "product" && settings.sendProductImages === false) return null;
         if (item.kind === "product" && !item.available) return null;
@@ -490,9 +496,9 @@ CONVERSATION_MEMORY: {"summary":"...","importantFacts":[],"openTopics":[]}
       }));
   if (anchored) {
     const allowedUrls = [
-      ...(quotedMessage.buttons || []).filter((button) => button.type === "url").map((button) => button.url),
+      ...(quotedMessage?.buttons || []).filter((button) => button.type === "url").map((button) => button.url),
       ...anchoredProductIds.map((id) => imageCatalog.liveProducts.get(id)).filter((product) => product?.available).map((product) => product.productUrl),
-      ...String(quotedMessage.text || "").match(/https:\/\/[^\s]+/g) || [],
+      ...String(quotedMessage?.text || "").match(/https:\/\/[^\s]+/g) || [],
     ];
     buttons = buttons.filter((button) => button.type !== "url" || allowedUrls.some((url) => sameProductUrl(url, button.url)));
   }
@@ -808,6 +814,7 @@ async function replyWithAI({ account, conversation, customerMessage, media, butt
     }
     const reply = { text: quoted ? previous.text : previous.fallback || previous.text, model };
     if (!quoted) await sendAIOutbound({ account, conversation, reply });
+    logger.info("whatsapp.ai.reference_replied", { model, quoted, unclear: unclearQuotedRequest(customerMessage) });
     return { skipped: false, reply };
   };
 
@@ -830,9 +837,21 @@ async function replyWithAI({ account, conversation, customerMessage, media, butt
         logger.warn("whatsapp.ai.selected_payment_lookup_failed", { errorType: error.name });
         return sendReferenceReply({ text: "Is selected message ka payment/link status abhi verify nahi ho paya. Please thodi der baad try karein." });
       }
-      if (payment) return sendReferenceReply(payment, "payment_reference");
+      if (payment) {
+        if (unclearQuotedRequest(customerMessage)) {
+          // This is a status/clarification, never an invitation to pay again.
+          payment = { target: payment.target, text: payment.text + "\nAap is payment/order ke baare mein kya jaanna chahte hain?" };
+        }
+        return sendReferenceReply(payment, "payment_reference");
+      }
       const target = quotedContext.message;
       if (!target) return sendReferenceReply({ text: "Aapne jis message ko reply kiya hai, woh mujhe verify nahi ho paya. Please uska product name, link ya Order ID bata dein." });
+      if (unclearQuotedRequest(customerMessage)) {
+        return sendReferenceReply({
+          target: validPriorMessage(target, account, conversation) ? target : undefined,
+          text: "Aap is selected message ke baare mein kya jaanna chahte hain? Thoda detail mein bataiye.",
+        });
+      }
       if (paymentLinkRequested(customerMessage)) {
         return sendReferenceReply({ text: "Yeh selected message payment card nahi hai. Kis order ka payment link chahiye? Please Order ID ya payment message ko Reply karein." });
       }
@@ -875,11 +894,27 @@ async function replyWithAI({ account, conversation, customerMessage, media, butt
         }
       }
     }
+    if (!media && !quotedContext.message) {
+      return sendReferenceReply({ text: "Aapne jis message ko reply kiya hai, woh mujhe verify nahi ho paya. Please product name, link ya Order ID bata dein." });
+    }
+    if (!media && isPaymentMessage(quotedContext.message)) {
+      // Non-keyword payment-card follow-ups must not reach a different
+      // checkout, repair draft or product history. Clarify the actual intent.
+      return sendReferenceReply({
+        target: validPriorMessage(quotedContext.message, account, conversation) ? quotedContext.message : undefined,
+        text: "Aap is selected payment card/order ke baare mein puch rahe hain ya kisi naye product ke baare mein? Please thoda detail bataiye.",
+      });
+    }
+  }
+  if (!buttonReplyId && !media && !quotedContext &&
+    (noMeaningfulText(customerMessage) || (unclearQuotedRequest(customerMessage) &&
+      !conversation.checkout && !conversation.repairDraft && !conversation.flowState))) {
+    return sendReferenceReply({ text: "Ji, aapko kis cheez mein help chahiye? Please thoda detail mein bataiye." });
   }
   if (!buttonReplyId && !media && !quotedContext && unanchoredLinkRequest(customerMessage)) {
     return sendReferenceReply({ text: "Kaunsa link dobara chahiye? Please us message ko Reply karein ya product name/Order ID bata dein." });
   }
-  if (!buttonReplyId && !media && !(quotedContext && contextualRequest(customerMessage)) && paymentLinkRequested(customerMessage)) {
+  if (!buttonReplyId && !media && !quotedContext && paymentLinkRequested(customerMessage)) {
     let previous;
     try { previous = await previousPaymentReply({ account, conversation, customerMessage }); }
     catch (error) {
@@ -904,15 +939,15 @@ async function replyWithAI({ account, conversation, customerMessage, media, butt
     await sendAIOutbound({ account, conversation, reply });
     return { skipped: false, reply };
   };
-  if (media?.type !== "audio" && !(quotedContext && contextualRequest(customerMessage) &&
+  if (media?.type !== "audio" && !(quotedContext &&
     !/\b(?:repair|booking|service)\b|रिपेयर|बुकिंग|सर्विस/i.test(customerMessage))) {
     const repair = await replyToRepair(customerMessage, media);
     if (repair) return repair;
   }
-  if (!buttonReplyId && conversation.checkout?.confirmDelivery && !conversation.checkout.orderId
+  if (!buttonReplyId && !quotedContext && conversation.checkout?.confirmDelivery && !conversation.checkout.orderId
     && /^(?:confirm(?: delivery)?|same|yes|haan|han|ha|हाँ|हां)[.!]?$/i.test(String(customerMessage || "").trim())) {
     buttonReplyId = "checkout:delivery:" + conversation.checkout.token;
-  } else if (!buttonReplyId && conversation.checkout?.quoteHash && !conversation.checkout.orderId) {
+  } else if (!buttonReplyId && !quotedContext && conversation.checkout?.quoteHash && !conversation.checkout.orderId) {
     const confirmation = String(customerMessage || "").trim().toLowerCase();
     if (/^(confirm cod|cash on delivery|cod)$/.test(confirmation)) buttonReplyId = "checkout:cod:" + conversation.checkout.token;
     else if (/^(confirm|confirm order|order confirm|pay online|confirm online|yes|haan|ha)$/.test(confirmation)) {

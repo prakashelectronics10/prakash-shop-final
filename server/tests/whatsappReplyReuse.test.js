@@ -121,7 +121,7 @@ test("only a verified existing unpaid payment message in this chat can be quoted
 
 test("inbound context ID resolves the exact selected message, including older quote chains, with chat isolation", async (t) => {
   const cloud = require("../services/whatsappCloudApiService");
-  const { resolveInboundQuote, unanchoredLinkRequest, contextualRequest } = require("../services/whatsappReplyReuseService");
+  const { resolveInboundQuote, unanchoredLinkRequest, contextualRequest, resendReferencedMessage, noMeaningfulText } = require("../services/whatsappReplyReuseService");
   const events = cloud.parseInboundWebhook({ entry: [{ changes: [{ field: "messages", value: {
     metadata: { phone_number_id: "phone" },
     messages: [{ id: "wamid.incoming", from: conversation.customerWaId, type: "text",
@@ -143,6 +143,13 @@ test("inbound context ID resolves the exact selected message, including older qu
   assert.equal(contextualRequest("Ye link fir se bhejo"), true);
   assert.equal(unanchoredLinkRequest("Ye link fir se bhejo"), true);
   assert.equal(contextualRequest("Bluetooth speakers dubara dikhao"), false);
+  for (const input of ["....", "???", "👍", "hmm", "हाँ"]) {
+    assert.equal(contextualRequest(input), true);
+    assert.equal(resendReferencedMessage(input), false);
+  }
+  assert.equal(noMeaningfulText("...."), true);
+  assert.equal(noMeaningfulText("₹1543"), false);
+  assert.equal(noMeaningfulText("कीमत"), false);
 });
 
 test("selected paid payment card beats a recent unrelated pending order and never creates or sends another link", async (t) => {

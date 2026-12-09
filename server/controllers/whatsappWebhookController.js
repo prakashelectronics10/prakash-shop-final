@@ -23,7 +23,7 @@ const permission = require("../services/whatsappVoicePermissionService");
 const { sendGreetingForAccount } = require("../services/whatsappGreetingService");
 const { shouldIgnoreInbound } = require("../services/whatsappCustomerService");
 const { preferenceCommand, saveMarketingPreference } = require("../services/whatsappMarketingAudienceService");
-const { priorMessages, sendQuotedText, contextRejected, contextualRequest } = require("../services/whatsappReplyReuseService");
+const { priorMessages, sendQuotedText, contextRejected, noMeaningfulText } = require("../services/whatsappReplyReuseService");
 
 function requestsOrderHistory(text = "") {
   const message = text.toLowerCase().trim().replace(/[.!?]+$/, "");
@@ -306,7 +306,11 @@ exports.handleWhatsAppWebhook = catchAsync(async (req, res) => {
       }
 
       // Payment unsuccessful guided flow / WhatsApp Flow reply — skip greeting + normal AI
-      const explicitlyReferenced = event.type === "text" && event.replyToMessageId && contextualRequest(event.text);
+      // Native replies belong to the explicitly selected message, not a
+      // possibly unrelated active payment-issue flow. Flow/button replies
+      // continue through the dedicated handler.
+      const explicitlyReferenced = event.type === "text" && !event.buttonReplyId &&
+        (event.replyToMessageId || noMeaningfulText(event.text));
       const paymentFlow = explicitlyReferenced ? { handled: false } : await handlePaymentIssueFlow({
         account,
         conversation,

@@ -329,7 +329,7 @@ test("captionless images reach vision, voice transcripts reach chat/history, and
     assert.equal(filter.conversation, conversation._id);
     assert.equal(filter.customerWaId, conversation.customerWaId);
     return query(filter.waMessageId === paidFanMessage.waMessageId ? paidFanMessage
-      : filter.waMessageId === prior[0].waMessageId ? prior[0] : null);
+      : prior.find((message) => message.waMessageId === filter.waMessageId) || null);
   });
   t.mock.method(require("../models/Order"), "find", () => query([payable, paidFanOrder]));
   const noGemini = t.mock.method(global, "fetch", async () => { throw new Error("Explicit quoted payment must not reach Gemini"); });
@@ -346,6 +346,41 @@ test("captionless images reach vision, voice transcripts reach chat/history, and
   assert.equal(interactive.mock.callCount(), beforePaidCards);
   assert.equal(carouselSends.length, beforePaidCarousels);
   assert.equal(noGemini.mock.callCount(), 0);
+  // The second production screenshot used only dots, not a link keyword.
+  // These replies must retain the payment target and NEVER invoke Gemini
+  // or emit old speaker results, even with an unrelated unpaid order.
+  for (const customerMessage of ["....", "???", "hmm", "👍", "हाँ"]) {
+    const before = textSends.length;
+    const response = await maybeReplyWithAI({ ...inbound, customerMessage, replyToMessageId: paidFanMessage.waMessageId });
+    assert.equal(response.reply.model, "payment_reference");
+    assert.equal(textSends.length, before + 1);
+    assert.equal(textSends.at(-1).replyToMessageId, paidFanMessage.waMessageId);
+    assert.match(textSends.at(-1).text, /payment pehle hi complete/i);
+    assert.match(textSends.at(-1).text, /kya jaanna chahte hain/);
+    assert.doesNotMatch(textSends.at(-1).text, /speaker|rzp\.io/i);
+  }
+  const pendingDotReply = await maybeReplyWithAI({ ...inbound, customerMessage: "....", replyToMessageId: "wamid.payment" });
+  assert.equal(pendingDotReply.reply.model, "payment_reference");
+  assert.equal(textSends.at(-1).replyToMessageId, "wamid.payment");
+  assert.match(textSends.at(-1).text, /Payment abhi complete nahi hua/);
+  assert.doesNotMatch(textSends.at(-1).text, /rzp\.io|tap karke payment card kholein|speaker/i);
+  assert.match(textSends.at(-1).text, /kya jaanna chahte hain/);
+  // A non-keyword question on the payment card must not fall back either.
+  await maybeReplyWithAI({ ...inbound, customerMessage: "warranty?", replyToMessageId: paidFanMessage.waMessageId });
+  assert.equal(textSends.at(-1).replyToMessageId, paidFanMessage.waMessageId);
+  assert.match(textSends.at(-1).text, /selected payment card/);
+  await maybeReplyWithAI({ ...inbound, customerMessage: "....", replyToMessageId: "wamid.unavailable" });
+  assert.match(textSends.at(-1).text, /verify nahi ho paya/);
+  assert.equal(textSends.at(-1).replyToMessageId, undefined);
+  await maybeReplyWithAI({ ...inbound, customerMessage: "...." });
+  assert.match(textSends.at(-1).text, /kis cheez mein help/);
+  assert.equal(textSends.at(-1).replyToMessageId, undefined);
+  await maybeReplyWithAI({ ...inbound, customerMessage: "....", replyToMessageId: prior[0].waMessageId });
+  assert.equal(textSends.at(-1).replyToMessageId, prior[0].waMessageId);
+  assert.match(textSends.at(-1).text, /kya jaanna chahte hain/);
+  assert.equal(interactive.mock.callCount(), beforePaidCards);
+  assert.equal(carouselSends.length, beforePaidCarousels);
+  assert.equal(noGemini.mock.callCount(), 0);
   // Without a resolved target this exact vague request must ask, not guess.
   await maybeReplyWithAI({ ...inbound, replyToMessageId: "wamid.unavailable" });
   assert.match(textSends.at(-1).text, /verify nahi ho paya/);
@@ -359,6 +394,30 @@ test("captionless images reach vision, voice transcripts reach chat/history, and
   assert.equal(textSends.at(-1).replyToMessageId, prior[0].waMessageId);
   assert.equal(carouselSends.length, beforePaidCarousels);
   assert.equal(noGemini.mock.callCount(), 0);
+  // A meaningful follow-up not covered by the keyword matcher is still
+  // anchored; even deliberately wrong model references cannot emit unrelated cards.
+  const selected = oldCarousel(2);
+  prior = [selected, oldCarousel(3)];
+  t.mock.method(Messages, "findOne", (filter) => query(prior.find((message) => message.waMessageId === filter.waMessageId)));
+  t.mock.method(global, "fetch", async (_url, options) => {
+    const request = JSON.parse(options.body);
+    assert.equal(request.contents.length, 1);
+    assert.match(request.contents[0].parts.at(-1).text, /CUSTOMER'S EXPLICIT WHATSAPP REPLY TARGET/);
+    assert.match(request.systemInstruction.parts[0].text, /"ref":"H1"/);
+    assert.doesNotMatch(request.systemInstruction.parts[0].text, /"ref":"H2"/);
+    return Response.json({ candidates: [{ content: { parts: [{
+      text: `Selected speakers ki weight detail confirm karni hogi.\nWHATSAPP_QUOTES: ["H2"]\nWHATSAPP_IMAGES: [{"id":"product:${speakers[2]._id}"}]\nWHATSAPP_BUTTONS: [{"type":"url","label":"Other","url":"${catalogSite}/product/speaker-3"}]`,
+    }] } }] });
+  });
+  const countBeforeFollowup = textSends.length;
+  const followup = await maybeReplyWithAI({ ...inbound, customerMessage: "weight?", replyToMessageId: selected.waMessageId });
+  assert.match(followup.reply.text, /weight detail/);
+  assert.equal(followup.reply.quoteTargets.length, 0);
+  assert.equal(followup.reply.images.length, 0);
+  assert.equal(followup.reply.buttons.length, 0);
+  assert.equal(textSends.length, countBeforeFollowup + 1);
+  assert.equal(interactive.mock.callCount(), beforePaidCards);
+  assert.equal(carouselSends.length, beforePaidCarousels);
   prior = [];
   activeSpeakerCount = 2;
 

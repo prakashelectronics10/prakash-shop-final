@@ -57,8 +57,21 @@ async function resolveInboundQuote({ account, conversation, replyToMessageId }) 
   return { requestedId: replyToMessageId, message: null };
 }
 
+// Punctuation, emoji-only messages and short acknowledgements are not
+// requests to repeat a catalog result or permission to initiate a payment.
+function noMeaningfulText(input) {
+  return !/[\p{L}\p{N}]/u.test(String(input || ""));
+}
+
+function unclearQuotedRequest(input) {
+  const text = String(input || "").trim().normalize("NFKC");
+  return noMeaningfulText(text) ||
+    /^(?:h+m+|m+h+m+|h+a+n*|h+a+a+n+|yes|yep|ok(?:ay)?|acha|achha|accha|theek(?: hai)?|thanks|thank you|ji|huh|हाँ|हां|अच्छा|ठीक(?: है)?|जी|धन्यवाद)[\s\p{P}\p{S}\p{M}]*$/iu.test(text);
+}
+
 function contextualRequest(input) {
   const text = String(input || "").trim();
+  if (unclearQuotedRequest(text)) return true;
   if (wantsNewOptions(text)) return false;
   return /\b(?:ye|yeh|yah|ise|isse|iska|iski|iske|iss|uska|wahi|wohi|this|that|it|same|quoted|above|link|card|payment|pay|refund|cancel|status)\b|ये|यह|इस|उस|वही|लिंक|कार्ड|पेमेंट|भुगतान|रिफंड|रद्द/i.test(text) ||
     /^(?:price|details?|kitna|kitne|available|availability|amount|कीमत|कितना|डिटेल)(?:\s+(?:hai|please|batao|batayein|है|बताओ))?[?.!]*$/i.test(text) ||
@@ -367,4 +380,4 @@ async function quotedPaymentReply({ account, conversation, quotedContext, custom
 
 module.exports = { priorMessages, reusableCandidates, productIdsOf, planQuotes, wantsNewOptions, contextRejected,
   sendQuotedText, previousPaymentReply, paymentLinkRequested, validPriorMessage, sameProductUrl, productRequestKey,
-  resolveInboundQuote, contextualRequest, resendReferencedMessage, unanchoredLinkRequest, quotedPaymentReply, isPaymentMessage };
+  resolveInboundQuote, contextualRequest, resendReferencedMessage, unanchoredLinkRequest, quotedPaymentReply, isPaymentMessage, noMeaningfulText, unclearQuotedRequest };
