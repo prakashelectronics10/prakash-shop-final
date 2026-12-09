@@ -314,6 +314,51 @@ test("captionless images reach vision, voice transcripts reach chat/history, and
   assert.equal(paymentReply.reply.model, "payment_reference");
   assert.equal(textSends.at(-1).replyToMessageId, "wamid.payment");
   assert.doesNotMatch(textSends.at(-1).text, /https:\/\/rzp\.io/);
+
+  // Reproduce the reported screenshot: a speaker history exists, but the
+  // customer directly replies to an older, already-paid fan payment card.
+  const fanOrderId = "PEPOLARABCDE";
+  const paidFanMessage = { ...oldCarousel(2), waMessageId: "wamid.paid-fan-card", sender: "system",
+    text: "Polar Megamite Ceiling Fan — Quantity 1", meta: { kind: "awaiting_payments", orderId: fanOrderId } };
+  const paidFanOrder = { ...payable, _id: "fan-order", orderId: fanOrderId, paymentStatus: "paid", orderStatus: "confirmed",
+    total: 1543.97, paymentRequestMessageId: paidFanMessage.waMessageId,
+    items: [{ productName: "Polar Megamite Ceiling Fan" }] };
+  prior = [oldCarousel(3), ...prior];
+  t.mock.method(Messages, "findOne", (filter) => {
+    assert.equal(filter.account, account._id);
+    assert.equal(filter.conversation, conversation._id);
+    assert.equal(filter.customerWaId, conversation.customerWaId);
+    return query(filter.waMessageId === paidFanMessage.waMessageId ? paidFanMessage
+      : filter.waMessageId === prior[0].waMessageId ? prior[0] : null);
+  });
+  t.mock.method(require("../models/Order"), "find", () => query([payable, paidFanOrder]));
+  const noGemini = t.mock.method(global, "fetch", async () => { throw new Error("Explicit quoted payment must not reach Gemini"); });
+  const beforePaid = textSends.length;
+  const beforePaidCards = interactive.mock.callCount();
+  const beforePaidCarousels = carouselSends.length;
+  const inbound = { account: waAccount, conversation, customerMessage: "Ye link fir se bhejo" };
+  const completed = await maybeReplyWithAI({ ...inbound, replyToMessageId: paidFanMessage.waMessageId });
+  assert.equal(completed.reply.model, "payment_reference");
+  assert.equal(textSends.length, beforePaid + 1);
+  assert.equal(textSends.at(-1).replyToMessageId, paidFanMessage.waMessageId);
+  assert.match(textSends.at(-1).text, /payment pehle hi complete/i);
+  assert.doesNotMatch(textSends.at(-1).text, /speaker|rzp\.io/i);
+  assert.equal(interactive.mock.callCount(), beforePaidCards);
+  assert.equal(carouselSends.length, beforePaidCarousels);
+  assert.equal(noGemini.mock.callCount(), 0);
+  // Without a resolved target this exact vague request must ask, not guess.
+  await maybeReplyWithAI({ ...inbound, replyToMessageId: "wamid.unavailable" });
+  assert.match(textSends.at(-1).text, /verify nahi ho paya/);
+  assert.equal(textSends.at(-1).replyToMessageId, undefined);
+  await maybeReplyWithAI(inbound);
+  assert.match(textSends.at(-1).text, /Kaunsa link/);
+  assert.equal(textSends.at(-1).replyToMessageId, undefined);
+  // A selected old product result is still reused exactly (not the payment).
+  activeSpeakerCount = 3;
+  await maybeReplyWithAI({ ...inbound, replyToMessageId: prior[0].waMessageId });
+  assert.equal(textSends.at(-1).replyToMessageId, prior[0].waMessageId);
+  assert.equal(carouselSends.length, beforePaidCarousels);
+  assert.equal(noGemini.mock.callCount(), 0);
   prior = [];
   activeSpeakerCount = 2;
 

@@ -147,13 +147,13 @@ test("new messages trigger greeting before permission and chat, while returning 
     return Response.json({ messages: [{ id: "greeting-id" }] });
   });
   t.mock.method(require("../services/whatsappVoicePermissionService"), "sendAfterGreeting", async () => handled.push("permission"));
-  t.mock.method(require("../services/whatsappAIService"), "maybeReplyWithAI", async ({ customerMessage }) => handled.push(customerMessage));
+  const ai = t.mock.method(require("../services/whatsappAIService"), "maybeReplyWithAI", async ({ customerMessage }) => handled.push(customerMessage));
   const { handleWhatsAppWebhook } = require("../controllers/whatsappWebhookController");
 
   const body = Buffer.from(JSON.stringify({ object: "whatsapp_business_account", entry: [{ changes: [{ field: "messages", value: {
     metadata: { phone_number_id: "123" }, messages: [
       { id: "direct", from: customerWaId, type: "text", text: { body: "Hi directly" } },
-      { id: "second", from: customerWaId, type: "text", text: { body: "My next message" } },
+      { id: "second", from: customerWaId, type: "text", context: { id: "wamid.selected-payment", from: "123" }, text: { body: "Ye link fir se bhejo" } },
       { id: "old_event", from: "919876543212", type: "request_welcome" },
     ],
   } }] }] }));
@@ -165,6 +165,9 @@ test("new messages trigger greeting before permission and chat, while returning 
   await new Promise(setImmediate);
   assert.ifError(failure);
   assert.equal(status, 200);
-  assert.deepEqual(handled, ["greeting", "permission", "Hi directly", "My next message"]);
+  assert.deepEqual(handled, ["greeting", "permission", "Hi directly", "Ye link fir se bhejo"]);
+  assert.equal(ai.mock.calls[1].arguments[0].replyToMessageId, "wamid.selected-payment");
+  const recordedReply = record.mock.calls.map((call) => call.arguments[0]).find((message) => message.waMessageId === "second");
+  assert.equal(recordedReply.meta.replyToMessageId, "wamid.selected-payment");
   assert.equal(record.mock.callCount(), 3);
 });

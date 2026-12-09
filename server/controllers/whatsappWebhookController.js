@@ -23,7 +23,7 @@ const permission = require("../services/whatsappVoicePermissionService");
 const { sendGreetingForAccount } = require("../services/whatsappGreetingService");
 const { shouldIgnoreInbound } = require("../services/whatsappCustomerService");
 const { preferenceCommand, saveMarketingPreference } = require("../services/whatsappMarketingAudienceService");
-const { priorMessages, sendQuotedText, contextRejected } = require("../services/whatsappReplyReuseService");
+const { priorMessages, sendQuotedText, contextRejected, contextualRequest } = require("../services/whatsappReplyReuseService");
 
 function requestsOrderHistory(text = "") {
   const message = text.toLowerCase().trim().replace(/[.!?]+$/, "");
@@ -254,6 +254,7 @@ exports.handleWhatsAppWebhook = catchAsync(async (req, res) => {
           rawType: event.type,
           mediaId: event.mediaId || "",
           channel: "whatsapp",
+          ...(event.replyToMessageId && { replyToMessageId: event.replyToMessageId }),
           ...(event.marketingPreference && { marketingPreference: event.marketingPreference }),
         },
       });
@@ -305,7 +306,8 @@ exports.handleWhatsAppWebhook = catchAsync(async (req, res) => {
       }
 
       // Payment unsuccessful guided flow / WhatsApp Flow reply — skip greeting + normal AI
-      const paymentFlow = await handlePaymentIssueFlow({
+      const explicitlyReferenced = event.type === "text" && event.replyToMessageId && contextualRequest(event.text);
+      const paymentFlow = explicitlyReferenced ? { handled: false } : await handlePaymentIssueFlow({
         account,
         conversation,
         customerMessage: event.text || "",
@@ -349,6 +351,7 @@ exports.handleWhatsAppWebhook = catchAsync(async (req, res) => {
         account,
         conversation,
         customerMessage: aiInput,
+        replyToMessageId: event.replyToMessageId,
         buttonReplyId: event.buttonReplyId,
         media: event.mediaId ? { id: event.mediaId, type: event.type, mimeType: event.mediaMimeType, messageId: event.messageId } : null,
       });

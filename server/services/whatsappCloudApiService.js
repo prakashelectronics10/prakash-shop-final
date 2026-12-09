@@ -268,6 +268,7 @@ function parseInboundWebhook(body) {
           customerWaId: String(message.from || ""),
           customerName: String(contact?.profile?.name || ""),
           messageId: String(message.id || ""),
+          replyToMessageId: typeof message.context?.id === "string" ? message.context.id.trim() : "",
           timestamp: message.timestamp ? new Date(Number(message.timestamp) * 1000) : new Date(),
           type,
           isWelcomeRequest: isWelcome,

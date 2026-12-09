@@ -110,11 +110,79 @@ test("only a verified existing unpaid payment message in this chat can be quoted
   providerLink = { ...providerLink, short_url: order.paymentLinkUrl, status: "paid", amount_paid: 50000 };
   assert.equal((await check()).target, undefined);
   orders = [{ ...order, paymentStatus: "paid", orderStatus: "confirmed" }];
-  assert.match((await check()).text, /dobara payment na karein/);
+  assert.match((await check()).text, /payment pehle hi complete/i);
   orders = [{ ...order, whatsappConversation: "another-chat" }];
   assert.equal(await check(), null);
   orders = [order];
   history = [{ ...previous, status: "failed" }];
   assert.equal(await check(), null);
   assert.equal(create.mock.callCount(), 0);
+});
+
+test("inbound context ID resolves the exact selected message, including older quote chains, with chat isolation", async (t) => {
+  const cloud = require("../services/whatsappCloudApiService");
+  const { resolveInboundQuote, unanchoredLinkRequest, contextualRequest } = require("../services/whatsappReplyReuseService");
+  const events = cloud.parseInboundWebhook({ entry: [{ changes: [{ field: "messages", value: {
+    metadata: { phone_number_id: "phone" },
+    messages: [{ id: "wamid.incoming", from: conversation.customerWaId, type: "text",
+      context: { id: "wamid.selected-quote", from: "business-number" }, text: { body: "Ye link fir se bhejo" } }],
+  } }] }] });
+  assert.equal(events[0].replyToMessageId, "wamid.selected-quote");
+  const card = record({ waMessageId: "wamid.fan-payment", type: "interactive", meta: { kind: "payment_request" } });
+  const quote = record({ waMessageId: "wamid.selected-quote", meta: { kind: "quoted_reply", replyToMessageId: card.waMessageId } });
+  t.mock.method(Messages, "findOne", (filter) => {
+    assert.equal(filter.account, account._id);
+    assert.equal(filter.conversation, conversation._id);
+    assert.equal(filter.customerWaId, conversation.customerWaId);
+    return query([card, quote].find((item) => item.waMessageId === filter.waMessageId) ||
+      { ...card, waMessageId: filter.waMessageId, conversation: "other-chat" });
+  });
+  const resolved = await resolveInboundQuote({ account, conversation, replyToMessageId: events[0].replyToMessageId });
+  assert.equal(resolved.message.waMessageId, card.waMessageId);
+  assert.equal((await resolveInboundQuote({ account, conversation, replyToMessageId: "wamid.foreign" })).message, null);
+  assert.equal(contextualRequest("Ye link fir se bhejo"), true);
+  assert.equal(unanchoredLinkRequest("Ye link fir se bhejo"), true);
+  assert.equal(contextualRequest("Bluetooth speakers dubara dikhao"), false);
+});
+
+test("selected paid payment card beats a recent unrelated pending order and never creates or sends another link", async (t) => {
+  const { quotedPaymentReply } = require("../services/whatsappReplyReuseService");
+  const fanId = "PEABCDEFGHJK";
+  const speakerId = "PEZXCVBNMASD";
+  const target = record({ waMessageId: "wamid.fan-paid", type: "interactive", sender: "system",
+    text: "Polar Megamite Ceiling Fan", meta: { kind: "awaiting_payments", orderId: fanId } });
+  const fan = { _id: "fan", orderId: fanId, source: "whatsapp", whatsappAccount: account._id, whatsappConversation: conversation._id,
+    paymentMethod: "online", paymentStatus: "paid", orderStatus: "confirmed", total: 1543.97,
+    items: [{ productName: "Polar Megamite Ceiling Fan" }], paymentRequestMessageId: target.waMessageId,
+    razorpayPaymentLinkId: "plink_fan", paymentLinkUrl: "https://rzp.io/i/fan" };
+  const speaker = { ...fan, _id: "speaker", orderId: speakerId, paymentStatus: "pending", orderStatus: "awaiting_payment",
+    paymentRequestMessageId: "wamid.speaker-payment", items: [{ productName: "Bluetooth speaker" }] };
+  let orders = [speaker, fan]; // Deliberately include the unrelated current order.
+  t.mock.method(Order, "find", () => query(orders));
+  t.mock.method(Order, "exists", async () => true);
+  const gateway = t.mock.method(razorpay, "getPaymentLink", async () => ({
+    id: fan.razorpayPaymentLinkId, reference_id: fanId, short_url: fan.paymentLinkUrl, currency: "INR",
+    amount: 154397, amount_paid: 0, status: "created",
+  }));
+  const send = (customerMessage = "Ye link fir se bhejo", message = target) => quotedPaymentReply({
+    account, conversation: { ...conversation, checkout: { orderId: speakerId } },
+    quotedContext: { requestedId: target.waMessageId, message }, customerMessage,
+  });
+  const paid = await send();
+  assert.equal(paid.target.waMessageId, target.waMessageId);
+  assert.match(paid.text, /payment pehle hi complete/i);
+  assert.match(paid.text, new RegExp(fanId));
+  assert.doesNotMatch(paid.text, /Bluetooth|rzp\.io/);
+  assert.equal(gateway.mock.callCount(), 0);
+  assert.match((await send("Send payment link for Bluetooth speaker")).text, /sahi Order ID/);
+  orders = [speaker, { ...fan, paymentStatus: "pending", orderStatus: "awaiting_payment" }];
+  const active = await send();
+  assert.equal(active.target.waMessageId, target.waMessageId);
+  assert.match(active.fallback, /rzp\.io\/i\/fan/);
+  // The exact order-to-message association also recovers a card whose old
+  // message record is no longer stored.
+  orders = [speaker, fan];
+  assert.match((await send("Ye link fir se bhejo", null)).text, /payment pehle hi complete/i);
+  orders = [{ ...fan, whatsappConversation: "other-chat" }];
+  assert.match((await send()).text, /verify nahi ho paya/);
 });

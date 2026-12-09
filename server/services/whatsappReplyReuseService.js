@@ -8,7 +8,7 @@ const { createHash } = require("node:crypto");
 
 const SENT = ["sent", "delivered", "read"];
 const PRODUCT_RESULTS = ["product_carousel", "product"];
-const PAYMENT_RESULTS = ["payment_request", "awaiting_payments"];
+const PAYMENT_RESULTS = ["payment_request", "awaiting_payments", "order_details_with_product_list", "order_details"];
 const same = (a, b) => String(a || "") === String(b || "");
 const ids = (values) => [...new Set((values || []).filter(Boolean).map(String))];
 
@@ -29,6 +29,54 @@ async function priorMessages(account, conversation, condition = {}, limit = 80) 
     .sort({ createdAt: -1, _id: -1 }).limit(limit).lean();
   // Also enforce isolation on the hydrated records before any model selection.
   return messages.filter((message) => validPriorMessage(message, account, conversation));
+}
+
+// Inbound WhatsApp context.id is the customer's explicit selection. Resolve it
+// by the full chat scope, not by proximity in the recent-message window.
+function validMessageId(value) {
+  return typeof value === "string" && /^wamid\.[^\s]+$/.test(value) && value.length <= 512;
+}
+
+async function resolveInboundQuote({ account, conversation, replyToMessageId }) {
+  let id = replyToMessageId;
+  const seen = new Set();
+  for (let depth = 0; depth < 5 && validMessageId(id) && !seen.has(id); depth++) {
+    seen.add(id);
+    const message = await WhatsAppMessage.findOne({
+      account: account._id, conversation: conversation._id, customerWaId: conversation.customerWaId, waMessageId: id,
+    }).lean();
+    if (!message || !same(message.account, account._id) || !same(message.conversation, conversation._id) ||
+      !same(message.customerWaId, conversation.customerWaId) || !same(message.waMessageId, id) ||
+      message.status === "failed") return { requestedId: replyToMessageId, message: null };
+    if (message.meta?.kind === "quoted_reply" && validMessageId(message.meta.replyToMessageId)) {
+      id = message.meta.replyToMessageId;
+      continue;
+    }
+    return { requestedId: replyToMessageId, message };
+  }
+  return { requestedId: replyToMessageId, message: null };
+}
+
+function contextualRequest(input) {
+  const text = String(input || "").trim();
+  if (wantsNewOptions(text)) return false;
+  return /\b(?:ye|yeh|yah|ise|isse|iska|iski|iske|iss|uska|wahi|wohi|this|that|it|same|quoted|above|link|card|payment|pay|refund|cancel|status)\b|ये|यह|इस|उस|वही|लिंक|कार्ड|पेमेंट|भुगतान|रिफंड|रद्द/i.test(text) ||
+    /^(?:price|details?|kitna|kitne|available|availability|amount|कीमत|कितना|डिटेल)(?:\s+(?:hai|please|batao|batayein|है|बताओ))?[?.!]*$/i.test(text) ||
+    (/\b(?:again|fir|phir|dobara|dubara|resend)\b|दोबारा|दुबारा|फिर/i.test(text) && paymentItemTerms(text).length === 0);
+}
+
+function resendReferencedMessage(input) {
+  const text = String(input || "").trim();
+  if (wantsNewOptions(text) || /\b(?:price|cost|details?|specs?|warranty|status|why|how|kitna|kaise|cancel|refund|issue|not working|expired|paid)\b|कीमत|कितना|कैसे|स्टेटस|रद्द/i.test(text)) return false;
+  return /\b(?:send|resend|share|give|show|display|bhej\w*|dikha\w*|do|de|dijiye|chahiye)\b|भेज|दिखा|दीजिए|दो|चाहिए/i.test(text) &&
+    (contextualRequest(text) || /\b(?:again|repeat|fir|phir|dobara|dubara)\b|दोबारा|दुबारा|फिर/i.test(text));
+}
+
+function isPaymentMessage(message) {
+  const meta = message?.meta || {};
+  return PAYMENT_RESULTS.includes(meta.kind) || PAYMENT_RESULTS.includes(meta.template) ||
+    Boolean(meta.orderId && /(?:payment|razorpay|pay now|review and pay|पेमेंट|भुगतान)/i.test(String(message?.text || ""))) ||
+    (message?.buttons || []).some((button) => /(?:rzp\.io|rzpy\.in|razorpay\.me)/i.test(String(button.url || "")));
 }
 
 function productIdsOf(message) {
@@ -186,10 +234,11 @@ function paymentItemTerms(input) {
       "payment", "pay", "razorpay", "upi", "link", "card", "please", "pls", "send", "share", "show", "give", "me",
       "the", "a", "my", "for", "of", "to", "this", "that", "same", "previous", "old", "again", "order", "id",
       "can", "could", "would", "you", "i", "want", "need", "provide", "kindly", "resend", "once", "more",
-      "mujhe", "mera", "mere", "do", "de", "dijiye", "bhejo", "bhej", "karo", "kar", "ka", "ki", "ke", "liye",
-      "dobara", "dubara", "phir", "pehle", "wala", "wali", "waala", "hai", "chahiye", "chahie", "dena", "dijiye",
+      "mujhe", "mera", "mere", "do", "de", "dijiye", "bhejo", "bhej", "karo", "kar", "ka", "ki", "ke", "liye", "se", "dikhao", "dikhana",
+      "dobara", "dubara", "fir", "phir", "firse", "phirse", "pehle", "wala", "wali", "waala", "hai", "chahiye", "chahie", "dena", "dijiye", "ko",
+      "ye", "yeh", "yah", "ise", "isse", "iska", "iss", "wahi", "wohi", "woh", "wo", "us", "uska", "it",
       "पेमेंट", "पेमैंट", "भुगतान", "यूपीआई", "लिंक", "कार्ड", "मुझे", "दो", "दे", "भेजो", "भेज", "करो", "का", "की",
-      "के", "लिए", "दुबारा", "दोबारा", "फिर", "पहले", "वाला", "ऑर्डर", "इस", "उस", "मेरा", "चाहिए", "दीजिए",
+      "के", "लिए", "दुबारा", "दोबारा", "फिर", "से", "को", "पहले", "वाला", "ऑर्डर", "इस", "उस", "मेरा", "चाहिए", "दीजिए", "ये", "यह", "इसे", "वही", "दिखाओ",
   ]);
   return String(input || "").toLowerCase().normalize("NFKC")
     .replace(/\bpe[a-z0-9]{10}\b/gi, " ")
@@ -221,8 +270,22 @@ async function previousPaymentReply({ account, conversation, customerMessage }) 
   if (pending.length > 1 && !preferredOrder) return { text: "Aapke ek se zyada unpaid orders hain. Kis order ka payment link chahiye? Order ID bhejein." };
   const order = pending[0] || relevant[0];
   if (!order) return null;
+  const target = candidates.find((message) => same(message.waMessageId, order.paymentRequestMessageId));
+  return paymentReplyForOrder(order, target);
+}
+
+function isPendingPayment(order) {
+  return order.paymentMethod === "online" && order.orderStatus === "awaiting_payment" && ["pending", "failed"].includes(order.paymentStatus);
+}
+
+async function paymentReplyForOrder(order, target) {
   const unavailable = (text) => ({ text });
-  if (!pending.includes(order)) return unavailable(`Order ${order.orderId} ka purana payment link ab payable nahi hai. Order status check karein; dobara payment na karein.`);
+  if (order.paymentStatus === "paid") return unavailable(`Order ${order.orderId} ka payment pehle hi complete ho chuka hai. Dobara payment karne ki zaroorat nahi hai.`);
+  if (order.paymentStatus === "refunded") return unavailable(`Order ${order.orderId} ka payment refund ho chuka hai. Purana link dobara use na karein.`);
+  if (!isPendingPayment(order)) return unavailable(`Order ${order.orderId} ka purana payment link ab payable nahi hai. Order status check karein; dobara payment na karein.`);
+  if (!target || !same(target.waMessageId, order.paymentRequestMessageId)) {
+    return unavailable(`Order ${order.orderId} ka yeh purana payment card current payment request se match nahi karta. Please current order status check karein.`);
+  }
   if (!order.razorpayPaymentLinkId || !order.paymentLinkUrl || (order.paymentLinkExpiresAt && new Date(order.paymentLinkExpiresAt) <= new Date())) {
     return unavailable(`Order ${order.orderId} ka purana payment link ab valid nahi hai. Naya payment request ke liye shop team se contact karein.`);
   }
@@ -230,6 +293,11 @@ async function previousPaymentReply({ account, conversation, customerMessage }) 
     // Read only: never create another payment link for a repeated request.
     const razorpay = require("./razorpayService");
     const link = await razorpay.getPaymentLink(order.razorpayPaymentLinkId);
+    if (link.id === order.razorpayPaymentLinkId && link.reference_id === order.orderId &&
+      link.currency === "INR" && Number(link.amount) === Math.round(order.total * 100) &&
+      link.status === "paid" && Number(link.amount_paid) === Number(link.amount)) {
+      return unavailable(`Order ${order.orderId} ka payment gateway par complete dikh raha hai. Dobara payment na karein; order status verify hone dein.`);
+    }
     if (link.id !== order.razorpayPaymentLinkId || link.reference_id !== order.orderId ||
       link.short_url !== order.paymentLinkUrl || link.currency !== "INR" ||
       Number(link.amount) !== Math.round(order.total * 100) || link.status !== "created" ||
@@ -251,7 +319,6 @@ async function previousPaymentReply({ account, conversation, customerMessage }) 
       razorpayPaymentLinkId: order.razorpayPaymentLinkId, paymentLinkUrl: order.paymentLinkUrl,
       orderStatus: "awaiting_payment", paymentStatus: { $in: ["pending", "failed"] } });
     if (!stillPending) return unavailable("Payment status badal gaya hai. Please order status check karein; dobara payment na karein.");
-    const target = candidates.find((message) => same(message.waMessageId, order.paymentRequestMessageId));
     return { target, text: `Order ${order.orderId} ka payment request yeh raha. Quoted message par tap karke payment card kholein. Payment verify hone par order confirm hoga.`,
       fallback: `Order ${order.orderId} ka existing payment link: ${url.href}\nPayment verify hone par order confirm hoga.` };
   } catch (error) {
@@ -260,5 +327,44 @@ async function previousPaymentReply({ account, conversation, customerMessage }) 
   }
 }
 
+
+function unanchoredLinkRequest(input) {
+  return /\blink\b|लिंक/i.test(String(input || "")) && !paymentLinkRequested(input) &&
+    resendReferencedMessage(input) && paymentItemTerms(input).length === 0;
+}
+
+async function quotedPaymentReply({ account, conversation, quotedContext, customerMessage }) {
+  const message = quotedContext?.message;
+  const waMessageId = message?.waMessageId || quotedContext?.requestedId;
+  if (!validMessageId(waMessageId) || !contextualRequest(customerMessage)) return null;
+  const recognized = isPaymentMessage(message);
+  if (message && !recognized && productIdsOf(message).length) return null;
+  const clauses = [{ paymentRequestMessageId: waMessageId }];
+  if (recognized && message?.meta?.orderId) clauses.push({ orderId: message.meta.orderId });
+  const orders = await Order.find({ $or: clauses }).lean();
+  const owned = orders.find((order) =>
+    (same(order.paymentRequestMessageId, waMessageId) || (recognized && same(order.orderId, message?.meta?.orderId))) &&
+    (order.source === "whatsapp" ? same(order.whatsappAccount, account._id) && same(order.whatsappConversation, conversation._id)
+      : order.source === "website" && sameCustomerNumber(order.customer?.whatsappNumber, conversation.customerWaId)));
+  if (!owned && !recognized) return null;
+  const target = message && validPriorMessage(message, account, conversation) ? message
+    : owned && same(owned.paymentRequestMessageId, waMessageId) ? { waMessageId } : null;
+  if (!owned) return { target, text: "Is selected payment message ka order verify nahi ho paya. Please sahi Order ID bhejein; abhi dobara payment na karein." };
+  // Context wins over the current checkout or any unrelated older payment.
+  const explicitOrder = /\bPE[A-Z0-9]{10}\b/i.exec(String(customerMessage))?.[0]?.toUpperCase();
+  const resend = resendReferencedMessage(customerMessage);
+  const itemTerms = explicitOrder || !resend ? [] : paymentItemTerms(customerMessage);
+  if ((explicitOrder && !same(explicitOrder, owned.orderId)) || (itemTerms.length &&
+    !itemTerms.every((term) => (owned.items || []).some((item) =>
+      `${item.productName || ""} ${item.variantSummary || ""}`.toLowerCase().includes(term))))) {
+    return { text: "Aapne ek payment card select kiya hai, lekin message mein doosre product/order ka zikr hai. Please sahi Order ID confirm karein." };
+  }
+  const result = await paymentReplyForOrder(owned, target);
+  // A question about payment status/amount is not permission to prompt payment.
+  if (!resend && result.fallback) return { target, text: `Order ${owned.orderId} ka total ${formatINR(owned.total)} hai. Payment abhi complete nahi hua hai. Aap isi order ka status check kar sakte hain.` };
+  return { ...result, target: result.target || target };
+}
+
 module.exports = { priorMessages, reusableCandidates, productIdsOf, planQuotes, wantsNewOptions, contextRejected,
-  sendQuotedText, previousPaymentReply, paymentLinkRequested, validPriorMessage, sameProductUrl, productRequestKey };
+  sendQuotedText, previousPaymentReply, paymentLinkRequested, validPriorMessage, sameProductUrl, productRequestKey,
+  resolveInboundQuote, contextualRequest, resendReferencedMessage, unanchoredLinkRequest, quotedPaymentReply, isPaymentMessage };
