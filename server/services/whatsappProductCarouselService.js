@@ -28,10 +28,10 @@ function variables(text) {
 }
 
 function carouselSchema(template, count) {
-  const reject = (reason, cardIndex) => {
+  const reject = (reason, cardIndex, details = {}) => {
     logger.info("whatsapp.ai.carousel_template_rejected", {
       templateName: template.name, language: template.language, status: template.status,
-      category: template.category, requestedCards: count, reason, cardIndex,
+      category: template.category, requestedCards: count, reason, cardIndex, ...details,
     });
     return null;
   };
@@ -47,12 +47,20 @@ function carouselSchema(template, count) {
     const header = components.find((component) => component.type === "HEADER");
     const cardBody = components.find((component) => component.type === "BODY");
     const buttons = components.find((component) => component.type === "BUTTONS")?.buttons;
-    const button = buttons?.[0];
     if (header?.format !== "IMAGE") return reject("card_header_not_image", index);
     if (variables(cardBody?.text) !== "1,2") return reject("card_body_variables", index);
-    if (buttons?.length !== 1) return reject("card_button_count", index);
-    if (button?.type !== "URL" || !button.url?.endsWith("{{1}}")) return reject("card_button_not_dynamic_url", index);
-    return { body: cardBody.text, button };
+    if (!Array.isArray(buttons) || buttons.length < 1 || buttons.length > 2) {
+      return reject("card_button_count", index, { actualButtonCount: buttons?.length, componentTypes: components.map(({ type }) => type) });
+    }
+    // The approved Pulse templates can include a Buy now URL and an
+    // "I like this one" quick reply. Keep the approved button indices.
+    const urlIndices = buttons.flatMap((button, i) => button.type === "URL" ? [i] : []);
+    if (urlIndices.length !== 1 || buttons.some(({ type }) => !["URL", "QUICK_REPLY"].includes(type))) {
+      return reject("card_button_types", index, { buttonTypes: buttons.map(({ type }) => type) });
+    }
+    const urlIndex = urlIndices[0];
+    if (!buttons[urlIndex].url?.endsWith("{{1}}")) return reject("card_button_not_dynamic_url", index);
+    return { body: cardBody.text, buttons, urlIndex };
   });
   return cardLayouts.every(Boolean) ? { ...template, body, cardLayouts } : null;
 }
@@ -108,7 +116,8 @@ async function uploadCardImage(creds, imageUrl) {
 
 function cardValues(product, layout) {
   const productUrl = new URL(product.productUrl);
-  const prefix = layout.button.url.slice(0, -"{{1}}".length);
+  const urlButton = layout.buttons[layout.urlIndex];
+  const prefix = urlButton.url.slice(0, -"{{1}}".length);
   const templateUrl = new URL(prefix);
   if (templateUrl.origin !== productUrl.origin || templateUrl.pathname !== "/product/" ||
     templateUrl.search || templateUrl.hash || templateUrl.username || templateUrl.password ||
@@ -119,11 +128,17 @@ function cardValues(product, layout) {
   const nameLimit = 160 - layout.body.replace(/\{\{\s*[12]\s*\}\}/g, "").length - bodyPrice.length;
   if (nameLimit < 1) throw new Error("Carousel template card body exceeds the WhatsApp limit");
   const name = String(product.name).replace(/\s+/g, " ").trim();
+  const suffix = productUrl.pathname.slice("/product/".length);
+  const interestPayload = `pulse-product-interest:${product.id}`;
   return {
     name: name.length > nameLimit ? `${name.slice(0, nameLimit - 1).trimEnd()}…` : name,
     price: bodyPrice,
-    suffix: productUrl.pathname.slice("/product/".length),
-    button: { type: "url", label: layout.button.text || "View product", url: productUrl.href },
+    buttonComponents: layout.buttons.map((button, index) => button.type === "URL"
+      ? { type: "button", sub_type: "url", index: String(index), parameters: [textParameter(suffix)] }
+      : { type: "button", sub_type: "quick_reply", index: String(index), parameters: [{ type: "payload", payload: interestPayload }] }),
+    buttons: layout.buttons.map((button) => button.type === "URL"
+      ? { type: "url", label: button.text || "View product", url: productUrl.href }
+      : { type: "quick_reply", label: button.text || "I like this one", payload: interestPayload }),
   };
 }
 
@@ -165,14 +180,14 @@ async function sendProductCarousel({ account, creds, products, category }) {
           components: [
             { type: "header", parameters: [{ type: "image", image: { id: media[index] } }] },
             { type: "body", parameters: [textParameter(value.name), textParameter(value.price)] },
-            { type: "button", sub_type: "url", index: 0, parameters: [textParameter(value.suffix)] },
+            ...value.buttonComponents,
           ],
         })) },
       ],
     });
     if (!result?.messages?.[0]?.id) throw new Error("WhatsApp did not acknowledge the carousel");
     logger.info("whatsapp.ai.carousel_sent", { templateName: template.name, cards: selected.length });
-    return { result, products: selected, buttons: values.map((value) => value.button), templateName: template.name };
+    return { result, products: selected, buttons: values.flatMap((value) => value.buttons), templateName: template.name };
   } catch (error) {
     error.carouselStage = stage;
     throw error;

@@ -81,7 +81,7 @@ function stripWhatsAppMetadata(text) {
     .trim();
 }
 
-async function loadImageCatalog(customerMessage = "") {
+async function loadImageCatalog(customerMessage = "", interestedProductId) {
   const now = new Date();
   const fields = "name slug category subCategory imageUrl images price mrp discountPercent colors tags hasVariants variantGroups variantCombinations quantity stock";
   const [offers, shopProducts, projectParts] = await Promise.all([
@@ -108,8 +108,12 @@ async function loadImageCatalog(customerMessage = "") {
     return Boolean(offer.imageUrl);
   });
 
-  const rankedProducts = rankProductsForDemand(customerMessage, "", [...shopProducts, ...projectParts], true)
-    .map(({ product }) => product);
+  const allProducts = [...shopProducts, ...projectParts];
+  const interestedProduct = interestedProductId && allProducts.find((product) => String(product._id) === interestedProductId);
+  const rankedProducts = [
+    ...(interestedProduct ? [interestedProduct] : []),
+    ...rankProductsForDemand(customerMessage, "", allProducts, true).map(({ product }) => product),
+  ];
   const prioritizeCheckoutProducts = (list) =>
     [...new Set([...rankedProducts.filter((product) => list.includes(product)), ...list])].slice(0, 80);
   const recentProducts = [...rankedProducts, ...shopProducts.slice(0, 80), ...projectParts.slice(0, 80)];
@@ -244,6 +248,7 @@ async function generateWhatsAppAIReply({
   customerMessage,
   settings,
   mediaPart,
+  interestedProductId,
 }) {
   const apiKey = env.geminiApiKey;
   const models = [...new Set([env.geminiModel, ...FALLBACK_MODELS].filter(Boolean))]
@@ -252,7 +257,7 @@ async function generateWhatsAppAIReply({
 
   const [knowledge, imageCatalog, history, existingOrder] = await Promise.all([
     getPulseAIKnowledge(),
-    loadImageCatalog(customerMessage),
+    loadImageCatalog(customerMessage, interestedProductId),
     buildHistoryForModel(conversation._id),
     conversation.checkout?.orderId
       ? Order.findOne({ orderId: conversation.checkout.orderId, whatsappConversation: conversation._id }).select("orderId paymentStatus orderStatus total").lean()
@@ -335,7 +340,11 @@ CONVERSATION_MEMORY: {"summary":"...","importantFacts":[],"openTopics":[]}
     parts: [{ text: String(item.text || "").slice(0, 4000) }],
   }));
   const reviewParts = imageCatalog.reviewData ? [{ text: imageCatalog.reviewData }] : [];
-  contents.push({ role: "user", parts: [...reviewParts, { text: String(customerMessage || "").slice(0, 8000) }, ...(mediaPart ? [mediaPart] : [])] });
+  const interestedProduct = imageCatalog.checkoutProducts.find(({ id }) => id === interestedProductId);
+  const interestContext = interestedProduct
+    ? `\nCustomer selected the "I like this one" button on product:${interestedProduct.id}. This is interest, not an order or payment confirmation.`
+    : interestedProductId ? "\nThe customer selected a product that is no longer in the active catalog." : "";
+  contents.push({ role: "user", parts: [...reviewParts, { text: String(customerMessage || "").slice(0, 8000) + interestContext }, ...(mediaPart ? [mediaPart] : [])] });
 
   const requestBody = JSON.stringify({
     contents,
@@ -700,7 +709,8 @@ async function replyWithAI({ account, conversation, customerMessage, media, butt
   }
   let reply;
   try {
-    reply = await generateWhatsAppAIReply({ account, conversation, customerMessage, settings, mediaPart });
+    const interestedProductId = /^pulse-product-interest:([a-f0-9]{24})$/i.exec(String(buttonReplyId || ""))?.[1];
+    reply = await generateWhatsAppAIReply({ account, conversation, customerMessage, settings, mediaPart, interestedProductId });
   } catch (error) {
     logger.warn("whatsapp.ai.generation_failed", { code: error.code, errorType: error.name });
     reply = fallbackReply(conversation, customerMessage);

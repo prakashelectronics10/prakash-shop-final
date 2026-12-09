@@ -42,10 +42,13 @@ test("captionless images reach vision, voice transcripts reach chat/history, and
     assert.equal(path, "message_templates");
     if (!["test-waba", "invalid-template"].includes(businessAccountId) || !approvedNames.has(params.name)) return { data: [] };
     const count = Number(params.name.at(-1));
+    const buy = { type: "URL", text: count === 2 ? "View product" : "Buy now", url: `${catalogSite}/product/{{1}}` };
+    const like = { type: "QUICK_REPLY", text: "I like this one" };
+    const buttons = count === 2 ? [buy] : count === 3 ? [buy, like] : [like, buy];
     const card = { components: [
       { type: "HEADER", format: "IMAGE" },
       { type: "BODY", text: businessAccountId === "invalid-template" ? "{{1}}" : "Product: {{1}}\nPrice: ₹{{2}}\nView product details." },
-      { type: "BUTTONS", buttons: [{ type: "URL", text: "View product", url: `${catalogSite}/product/{{1}}` }] },
+      { type: "BUTTONS", buttons },
     ] };
     return { data: [{ name: params.name, language: "en_GB", status: "APPROVED", category: "MARKETING", components: [
       { type: "BODY", text: "Here are {{1}} options." },
@@ -150,7 +153,7 @@ test("captionless images reach vision, voice transcripts reach chat/history, and
   assert.equal(new URL(card.action.parameters.url).pathname, "/product/test-speaker");
 
   const speakers = Array.from({ length: 4 }, (_, index) => ({
-    _id: `66b00000000000000000001${10 + index}`, name: `Speaker ${index + 1}`, slug: `speaker-${index + 1}`,
+    _id: `66b0000000000000000001${10 + index}`, name: `Speaker ${index + 1}`, slug: `speaker-${index + 1}`,
     price: 800 + index, imageUrl: `${catalogSite}/seed-assets/speaker-${index + 1}.png`,
   }));
   let activeSpeakerCount = 2;
@@ -174,7 +177,22 @@ test("captionless images reach vision, voice transcripts reach chat/history, and
     assert.deepEqual(sent.components[1].cards.map((entry) => entry.card_index), Array.from({ length: count }, (_, index) => index));
     assert.equal(sent.components[1].cards[0].components[0].parameters[0].image.id, "uploaded-product-photo");
     assert.equal(sent.components[1].cards[0].components[1].parameters[1].text, "800");
-    assert.equal(sent.components[1].cards[0].components[2].parameters[0].text, "speaker-1");
+    for (const [i, entry] of sent.components[1].cards.entries()) {
+      const buttons = entry.components.slice(2);
+      const urlIndex = count === 4 ? 1 : 0;
+      assert.deepEqual(buttons[urlIndex], {
+        type: "button", sub_type: "url", index: String(urlIndex),
+        parameters: [{ type: "text", text: `speaker-${i + 1}` }],
+      });
+      if (count !== 2) {
+        const likeIndex = 1 - urlIndex;
+        assert.deepEqual(buttons[likeIndex], {
+          type: "button", sub_type: "quick_reply", index: String(likeIndex),
+          parameters: [{ type: "payload", payload: `pulse-product-interest:${speakers[i]._id}` }],
+        });
+      }
+      assert.equal(buttons.length, count === 2 ? 1 : 2);
+    }
     assert.doesNotMatch(reply.reply.text, /WHATSAPP_/);
   }
   assert.equal(interactive.mock.callCount(), productCardsBefore);
@@ -188,6 +206,17 @@ test("captionless images reach vision, voice transcripts reach chat/history, and
   assert.equal(carouselSends.length, 3);
   assert.ok(carouselDiagnostics.some(({ event, details }) =>
     event === "whatsapp.ai.carousel_template_rejected" && details.reason === "card_body_variables"));
+
+  t.mock.method(global, "fetch", async (_url, options) => {
+    const request = JSON.parse(options.body);
+    const latest = request.contents.at(-1).parts.at(-1).text;
+    assert.match(latest, new RegExp(`product:${speakers[1]._id}`));
+    assert.match(latest, /interest, not an order or payment confirmation/);
+    return Response.json({ candidates: [{ content: { parts: [{ text: "Great choice! Speaker 2 details." }] } }] });
+  });
+  await maybeReplyWithAI({ account, conversation, customerMessage: "I like this one",
+    buttonReplyId: `pulse-product-interest:${speakers[1]._id}` });
+  assert.match(sends.at(-1), /Speaker 2 details/);
 
   t.mock.method(Messages, "find", (filter) => {
     assert.equal(filter.conversation, conversation._id);
