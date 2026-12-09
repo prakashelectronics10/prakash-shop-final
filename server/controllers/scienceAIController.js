@@ -41,6 +41,7 @@ const {
   stripCatalogMatchLine,
 } = require("./scienceAIProductMatch");
 const { productDetailPath } = require("../services/productMetadataService");
+const { inlineProductImages } = require("../services/pulseAIInlineProductImages");
 const { servicePath } = require("../services/storefrontSeoService");
 const { buildOrderQuote } = require("./orderController");
 
@@ -723,6 +724,7 @@ async function runScienceAIChat(req, sendProgress, sendResult) {
         chatTitle: localChatTitle,
         suggestions,
         linkCards,
+        inlineProducts: inlineProductImages(aiResponse, catalogProducts),
         model: "local-fallback",
         warning,
         memory,
@@ -980,6 +982,7 @@ ${formatCatalogForGemini(catalogProducts, Boolean(deepSearch))}`;
       chatTitle,
       suggestions,
       linkCards,
+      inlineProducts: inlineProductImages(aiResponse, catalogProducts),
       model: usedModel,
       memory,
       conversationHistory: [

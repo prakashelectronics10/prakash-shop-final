@@ -164,12 +164,13 @@ test("online and fallback suggestions include the catalog's public rating summar
     reviewExcerpts: [{ rating: 5, text: "Clear sound" }],
   }] }));
   t.mock.method(globalThis, "fetch", async () => Response.json({
-    candidates: [{ content: { parts: [{ text: "Try the Mini Pocket Speaker.\nCATALOG_MATCHES: Mini Pocket Speaker" }] } }],
+    candidates: [{ content: { parts: [{ text: "1. **Mini Pocket Speaker** 🔊\nCATALOG_MATCHES: Mini Pocket Speaker" }] } }],
   }));
 
   const message = "I want to buy the Mini Pocket Speaker";
   const online = (await runChat({ message })).at(-1).payload.data;
   assert.notEqual(online.model, "local-fallback");
+  assert.equal(online.inlineProducts[0].productId, String(speaker._id));
   env.geminiApiKey = "";
   const offline = (await runChat({ message })).at(-1).payload.data;
   assert.equal(offline.model, "local-fallback");

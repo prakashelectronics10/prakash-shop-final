@@ -287,3 +287,65 @@ test("numbered product results use their own main image without changing other n
     HTMLElement.prototype.scrollIntoView = oldScrollIntoView;
   }
 });
+
+test("shows thumbnails for real catalog names paraphrased like the mobile screenshots", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const storageKey = "prakash:pulse-ai-sessions:v2";
+  const oldActEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  const oldScrollIntoView = HTMLElement.prototype.scrollIntoView;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  HTMLElement.prototype.scrollIntoView = jest.fn();
+
+  const fan = { name: "Polar Megamite Ceiling Fan – 400 RPM with 2 years of warranty.", slug: "polar-megamite-ceiling-fan-brown", imageUrl: "/fan-main.webp", available: true };
+  const retro = { name: "MZ Pink Retro Wireless Bluetooth Speaker 5W with TWS & TF Card Support", slug: "mz-pink-retro-wireless-bluetooth-speaker-5w", imageUrl: "/retro-main.webp", available: true };
+  const box = { name: "Bluetooth sound box", slug: "sound-box", imageUrl: "/sound-box-main.webp", available: true };
+  const mic = { name: "Bluetooth speaker with Mic", slug: "speaker-mic", imageUrl: "/mic-main.webp", available: true };
+
+  sessionStorage.setItem(storageKey, JSON.stringify({
+    activeSessionId: "mobile-product-headings",
+    sessions: [{
+      id: "mobile-product-headings",
+      messages: [
+        { role: "user", text: "Show ceiling fans and speakers" },
+        { role: "ai", text: [
+          "1. **Polar Megamite Ceiling Fan – 400 RPM (Brown)** ⚡",
+          "- **Price:** ₹1,499",
+          "- **Warranty:** 2 Years Warranty",
+          "1. **Bluetooth sound box (MZ A005) 📻**",
+          "2. **MZ Pink Retro Wireless Bluetooth Speaker 5W** 📻💖",
+          "3. **Bluetooth speaker with Mic (24 Energy Party Mic 124) 🎤✨**",
+          "- [Product Detail](/product/speaker-mic)",
+          "4. Check your budget first.",
+          "5. **Bluetooth speaker stand**",
+        ].join("\n"), suggestions: [mic, retro, box, fan] },
+        { role: "ai", text: [
+          "## Bluetooth sound box (MZ A005) 📻",
+          "**Polar Megamite Ceiling Fan – 400 RPM (Brown)**",
+          "- **MZ Pink Retro Wireless Bluetooth Speaker 5W**",
+          "Bluetooth speaker with Mic (24 Energy Party Mic 124)",
+          "1. **Bluetooth speaker stand**",
+        ].join("\n"), inlineProducts: [fan, retro, box, mic] },
+      ],
+    }],
+  }));
+
+  try {
+    await act(async () => root.render(<CartProvider><ScienceAIPage /></CartProvider>));
+    const replies = [...container.querySelectorAll('[aria-label="Pulse AI response"]')];
+    const imageSources = (reply) => [...reply.querySelectorAll(".ai-md-product-thumbnail img")].map((img) => img.getAttribute("src"));
+    expect(imageSources(replies[0])).toEqual(["/fan-main.webp", "/sound-box-main.webp", "/retro-main.webp", "/mic-main.webp"]);
+    expect(imageSources(replies[1])).toEqual(["/sound-box-main.webp", "/fan-main.webp", "/retro-main.webp", "/mic-main.webp"]);
+    expect(replies[0].querySelectorAll(".ai-formatted-text .numbered:not(.has-product-thumbnail)")).toHaveLength(2);
+    expect(replies[0].querySelector(".ai-md-price").textContent).toBe("₹1,499");
+    expect(replies[0].querySelector('a[href="/product/speaker-mic"]').textContent).toBe("Product Detail");
+    expect(replies[1].querySelector('[role="heading"]').textContent).toBe("Bluetooth sound box (MZ A005) 📻");
+    expect(replies[1].querySelectorAll(".ai-suggestion-card")).toHaveLength(0);
+    expect(JSON.parse(sessionStorage.getItem(storageKey)).sessions[0].messages.at(-1).inlineProducts).toHaveLength(4);
+  } finally {
+    act(() => root.unmount());
+    sessionStorage.removeItem(storageKey);
+    globalThis.IS_REACT_ACT_ENVIRONMENT = oldActEnvironment;
+    HTMLElement.prototype.scrollIntoView = oldScrollIntoView;
+  }
+});

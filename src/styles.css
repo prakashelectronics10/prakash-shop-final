@@ -3811,6 +3811,7 @@ a.cart-item-image:focus-visible {
 }
 
 .ai-md-list-item.has-product-thumbnail {
+  padding-inline-start: 0;
   grid-template-columns: clamp(60px, 11vw, 72px) minmax(0, 1fr);
   gap: 0.65rem;
   align-items: start;

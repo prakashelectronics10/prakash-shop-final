@@ -256,6 +256,7 @@ function normalizeStoredMessage(message = {}) {
       mimeType: image.mimeType || "image/jpeg",
     })),
     suggestions: Array.isArray(message.suggestions) ? message.suggestions : [],
+    inlineProducts: Array.isArray(message.inlineProducts) ? message.inlineProducts : [],
     linkCards: normalizeLinkCards(message.linkCards),
     warning: message.warning || "",
     isError: Boolean(message.isError),
@@ -496,18 +497,21 @@ function repairWrappedMarkdownLinks(text) {
 }
 
 function normalizedProductTitle(value) {
-  return String(value || "").normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+  // Treat emoji, punctuation, casing and spacing as presentation, not product identity.
+  return String(value || "").normalize("NFKC").toLowerCase()
+    .replace(/[^\p{L}\p{N}\p{M}]+/gu, " ").trim();
 }
 
-function productListThumbnails(suggestions = [], linkCards = []) {
+function productListThumbnails(suggestions = [], linkCards = [], inlineProducts = []) {
   const products = new Map();
-  for (const item of suggestions) {
+  for (const item of [...suggestions, ...inlineProducts]) {
     const identifier = item.slug || item.productId;
     const path = identifier ? `/product/${encodeURIComponent(identifier)}` : "";
     const name = normalizedProductTitle(item.name);
     if (!name) continue;
     const key = path || `name:${name}`;
-    products.set(key, { name, path, imageUrl: item.imageUrl });
+    const existing = products.get(key);
+    products.set(key, { name, path, imageUrl: item.imageUrl || existing?.imageUrl });
   }
   for (const card of linkCards) {
     if (card.kind !== "product") continue;
@@ -533,38 +537,49 @@ function thumbnailForProductLine(line, products) {
   if (!products.length) return "";
   const parts = inlineMarkdownParts(line);
   const first = parts[0];
-  const firstTitle = first?.type === "strong" || first?.type === "em"
-    ? inlineMarkdownParts(first.content)[0]
-    : first;
+  const emphasized = first?.type === "strong" || first?.type === "em";
+  const titleParts = emphasized ? inlineMarkdownParts(first.content) : parts;
+  const firstTitle = titleParts[0];
 
-  // An explicit catalog link identifies a product even when its display name is abbreviated.
-  if (firstTitle?.type === "link" && firstTitle.url.startsWith("/product/")) {
+  // A verified direct link can identify an abbreviated title, but generic
+  // "Product Detail"/"View Product" links are actions, not product headings.
+  if (firstTitle?.type === "link" && firstTitle.url.startsWith("/product/")
+      && !/^(?:product details?|view (?:product|details?)|buy now|open link|see details?)$/i.test(firstTitle.label || "")) {
     return products.find((product) => product.path === firstTitle.url)?.imageUrl || "";
   }
 
-  const title = normalizedProductTitle(plainMarkdownText(parts));
-  const emphasizedTitle = (first?.type === "strong" || first?.type === "em")
-    ? normalizedProductTitle(plainMarkdownText(inlineMarkdownParts(first.content)))
-    : "";
-  const matches = products.filter((product) => {
-    if (!product.name) return false;
-    if (product.name === emphasizedTitle) return true;
-    if (emphasizedTitle && emphasizedTitle.startsWith(product.name)
-      && !/^\s*(?:[:–—|]|-(?:\s|$)|₹|(?:rs\.?|inr)\s*\d)/iu.test(emphasizedTitle.slice(product.name.length))) return false;
-    return title.startsWith(product.name)
-      && /^\s*(?:$|[:–—|,(]|-(?:\s|$)|\.(?:\s|$)|₹|(?:rs\.?|inr)\s*\d)/iu.test(title.slice(product.name.length));
-  }).sort((a, b) => b.name.length - a.name.length);
+  const rawTitle = plainMarkdownText(titleParts)
+    .replace(/\p{Extended_Pictographic}|\p{Emoji_Modifier}|[\uFE0F\u200D]/gu, "").trim();
+  const title = normalizedProductTitle(rawTitle);
+  // Models often append a colour or model number in parentheses even when
+  // the catalogue name doesn't contain it.
+  const coreTitle = normalizedProductTitle(rawTitle.replace(/\s*\([^()]*\)\s*[.!:]*$/, ""));
+  const beforePrice = normalizedProductTitle(rawTitle.split(/(?:₹|Rs\.?\s*\d|INR\s*\d)/i)[0]);
+  const titleVariants = new Set([title, coreTitle, beforePrice].filter(Boolean));
+  const descriptionPrefixes = rawTitle.split(/\s+[–—-]\s+|:\s+|\s+\|\s+/)
+    .slice(0, -1).map((_, index, pieces) => normalizedProductTitle(pieces.slice(0, index + 1).join(" ")));
 
-  // A number is safer than a wrong thumbnail when catalog names are ambiguous.
-  if (!matches.length || matches[0].name === matches[1]?.name) return "";
-  return matches[0].imageUrl || "";
+  const ranked = products.map((product) => {
+    if (!product.name) return { product, score: 0 };
+    if (product.name === title) return { product, score: 400 };
+    if (product.name === coreTitle) return { product, score: 300 };
+    if (product.name === beforePrice || descriptionPrefixes.includes(product.name)) return { product, score: 250 };
+    // A shortened title must be a whole-token prefix of a catalogue name,
+    // not just a category word. Ties stay unassigned rather than guessing.
+    const abbreviated = [...titleVariants].some((variant) => variant.split(" ").length >= 3
+      && product.name.startsWith(`${variant} `));
+    return { product, score: abbreviated ? 200 : 0 };
+  }).filter(({ score }) => score > 0).sort((a, b) => b.score - a.score);
+
+  if (!ranked.length || ranked[0].score === ranked[1]?.score) return "";
+  return ranked[0].product.imageUrl || "";
 }
 
 function ProductListThumbnail({ imageUrl, number }) {
   const [failed, setFailed] = useState(false);
   return (
     <span className="ai-md-product-thumbnail" aria-hidden="true">
-      {failed ? `${number}.` : (
+      {failed ? (number ? `${number}.` : <PackageSearch size={22} />) : (
         <OptimizedImage
           src={imageUrl}
           alt=""
@@ -580,10 +595,10 @@ function ProductListThumbnail({ imageUrl, number }) {
   );
 }
 
-function FormattedMessage({ text, fullText = text, suggestions = [], linkCards = [] }) {
+function FormattedMessage({ text, fullText = text, suggestions = [], linkCards = [], inlineProducts = [] }) {
   const lines = repairWrappedMarkdownLinks(text).split(/\r?\n/);
   const fullLines = fullText === text ? lines : repairWrappedMarkdownLinks(fullText).split(/\r?\n/);
-  const products = productListThumbnails(suggestions, linkCards);
+  const products = productListThumbnails(suggestions, linkCards, inlineProducts);
 
   return (
     <div className="ai-formatted-text">
@@ -595,6 +610,21 @@ function FormattedMessage({ text, fullText = text, suggestions = [], linkCards =
         const numbered = trimmed.match(/^(\d+)[.)]\s+(.+)$/);
 
         if (!trimmed) return <div className="ai-md-break" key={key} aria-hidden="true" />;
+        const fullItem = fullLines[index]?.trim() || trimmed;
+        const titleText = fullItem.replace(/^(?:#{1,3}|[-*•]|\d+[.)])\s+/, "");
+        const imageUrl = thumbnailForProductLine(titleText, products);
+        if (imageUrl && (heading || bullet || numbered || titleText === fullItem)) {
+          const headingLevel = heading ? heading[1].length : null;
+          return (
+            <div className={`ai-md-list-item${numbered ? " numbered" : ""} has-product-thumbnail`} key={key}>
+              <ProductListThumbnail key={imageUrl} imageUrl={imageUrl} number={numbered?.[1]} />
+              <p className={headingLevel ? `ai-md-heading level-${headingLevel}` : undefined}
+                role={headingLevel ? "heading" : undefined} aria-level={headingLevel ? headingLevel + 1 : undefined}>
+                {renderInlineMarkdown(heading?.[2] || bullet?.[1] || numbered?.[2] || trimmed, key)}
+              </p>
+            </div>
+          );
+        }
         if (heading) {
           const level = heading[1].length;
           return <p className={`ai-md-heading level-${level}`} role="heading" aria-level={level + 1} key={key}>{renderInlineMarkdown(heading[2], key)}</p>;
@@ -608,13 +638,9 @@ function FormattedMessage({ text, fullText = text, suggestions = [], linkCards =
           );
         }
         if (numbered) {
-          const fullItem = fullLines[index]?.trim().match(/^(\d+)[.)]\s+(.+)$/);
-          const imageUrl = thumbnailForProductLine(fullItem?.[2] || numbered[2], products);
           return (
-            <div className={`ai-md-list-item numbered${imageUrl ? " has-product-thumbnail" : ""}`} key={key}>
-              {imageUrl
-                ? <ProductListThumbnail key={imageUrl} imageUrl={imageUrl} number={numbered[1]} />
-                : <span>{numbered[1]}.</span>}
+            <div className="ai-md-list-item numbered" key={key}>
+              <span>{numbered[1]}.</span>
               <p>{renderInlineMarkdown(numbered[2], key)}</p>
             </div>
           );
@@ -876,9 +902,9 @@ export function ScienceAIPage() {
     setReplyReveal(null);
   }, []);
 
-  const addAssistantMessage = useCallback(({ text, suggestions = [], linkCards = [], warning, memory, isError = false, targetSessionId }) => {
+  const addAssistantMessage = useCallback(({ text, suggestions = [], linkCards = [], inlineProducts = [], warning, memory, isError = false, targetSessionId }) => {
     const replyText = repairWrappedMarkdownLinks(text);
-    const message = { id: createMessageId("ai"), role: "ai", text: replyText, suggestions, linkCards, warning, isError };
+    const message = { id: createMessageId("ai"), role: "ai", text: replyText, suggestions, linkCards, inlineProducts, warning, isError };
     updateSessionById(targetSessionId, (targetSession) => ({
       ...targetSession,
       memory: memory ? normalizeConversationMemory(memory) : targetSession.memory,
@@ -995,6 +1021,7 @@ export function ScienceAIPage() {
       const answer = response.data?.response || "I could not generate a response. Please try again.";
       const suggestions = response.data?.suggestions || [];
       const linkCards = normalizeLinkCards(response.data?.linkCards);
+      const inlineProducts = Array.isArray(response.data?.inlineProducts) ? response.data.inlineProducts : [];
       const warning = response.data?.warning || "";
       const memory = response.data?.memory || null;
       const generatedChatTitle = String(response.data?.chatTitle || "").trim();
@@ -1005,7 +1032,7 @@ export function ScienceAIPage() {
           titleGenerated: true,
         }));
       }
-      addAssistantMessage({ text: answer, suggestions, linkCards, warning, memory, targetSessionId });
+      addAssistantMessage({ text: answer, suggestions, linkCards, inlineProducts, warning, memory, targetSessionId });
     } catch (err) {
       if (activeReply.current !== reply) return;
       setReplyStatus(null);
@@ -1212,6 +1239,7 @@ export function ScienceAIPage() {
                     fullText={message.text}
                     suggestions={message.role === "ai" ? message.suggestions : undefined}
                     linkCards={message.role === "ai" ? message.linkCards : undefined}
+                    inlineProducts={message.role === "ai" ? message.inlineProducts : undefined}
                   />
                   {message.id === replyReveal?.id && <span className="ai-stream-cursor" aria-hidden="true" />}
                 </div>
