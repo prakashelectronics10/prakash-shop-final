@@ -26,6 +26,8 @@ test("captionless images reach vision, voice transcripts reach chat/history, and
     return null;
   });
   const sends = [];
+  const textSends = [];
+  let rejectQuote = false;
   const cloud = require("../services/whatsappCloudApiService");
   const carouselDiagnostics = [];
   t.mock.method(require("../utils/logger").logger, "info", (event, details) => {
@@ -61,7 +63,10 @@ test("captionless images reach vision, voice transcripts reach chat/history, and
     carouselSends.push(args);
     return { messages: [{ id: `carousel-${carouselSends.length}` }] };
   });
-  t.mock.method(require("../services/whatsappCloudApiService"), "sendTextMessage", async (args) => { sends.push(args.text); return { messages: [{ id: "outbound" }] }; });
+  t.mock.method(require("../services/whatsappCloudApiService"), "sendTextMessage", async (args) => {
+    if (args.replyToMessageId && rejectQuote) throw Object.assign(new Error("Invalid context"), { status: 400, payload: { error: { code: 131009 } } });
+    textSends.push(args); sends.push(args.text); return { messages: [{ id: "outbound" }] };
+  });
   let acceptInteractive = false;
   const interactive = t.mock.method(require("../services/whatsappCloudApiService"), "sendInteractiveMessage", async () => {
     if (acceptInteractive) return { messages: [{ id: "product-card" }] };
@@ -208,6 +213,109 @@ test("captionless images reach vision, voice transcripts reach chat/history, and
   assert.equal(carouselSends.length, 3);
   assert.ok(carouselDiagnostics.some(({ event, details }) =>
     event === "whatsapp.ai.carousel_template_rejected" && details.reason === "card_body_variables"));
+
+  // Previously delivered results must be quoted, not sent as a duplicate carousel.
+  const { formatINR } = require("../utils/productPricing");
+  const oldCarousel = (count) => ({
+    account: account._id, conversation: conversation._id, customerWaId: conversation.customerWaId,
+    direction: "outbound", sender: "ai", type: "interactive", status: "delivered", waMessageId: "wamid.old-carousel-" + count,
+    text: speakers.slice(0, count).map(({ name, price }) => `${name} · ${formatINR(price)}`).join("\n"),
+    buttons: speakers.slice(0, count).map(({ slug }) => ({ type: "url", url: `${catalogSite}/product/${slug}` })),
+    meta: { kind: "product_carousel", productIds: speakers.slice(0, count).map(({ _id }) => _id) },
+  });
+  let prior = [oldCarousel(3)];
+  t.mock.method(Messages, "find", () => query([...prior]));
+  activeSpeakerCount = 3;
+  const beforeQuotes = textSends.length;
+  const beforeCards = interactive.mock.callCount();
+  const beforeCarousels = carouselSends.length;
+  const waAccount = { ...account, businessAccountId: "test-waba" };
+  await maybeReplyWithAI({ account: waAccount, conversation, customerMessage: "Bluetooth speaker dobara dikhao" });
+  assert.equal(carouselSends.length, beforeCarousels);
+  assert.equal(interactive.mock.callCount(), beforeCards);
+  assert.equal(textSends.length, beforeQuotes + 1);
+  assert.equal(textSends.at(-1).replyToMessageId, "wamid.old-carousel-3");
+
+  // Partial match: reuse the old 2-card carousel and send the third as a new card.
+  prior = [oldCarousel(2)];
+  const quoteCount = () => textSends.filter((send) => send.replyToMessageId).length;
+  const beforePartial = quoteCount();
+  await maybeReplyWithAI({ account: waAccount, conversation, customerMessage: "Bluetooth speaker dikhao" });
+  assert.equal(quoteCount(), beforePartial + 1);
+  assert.equal(carouselSends.length, beforeCarousels);
+  assert.equal(interactive.mock.callCount(), beforeCards + 1);
+  assert.equal(interactive.mock.calls.at(-1).arguments[0].interactive.action.parameters.url, `${catalogSite}/product/speaker-3`);
+
+  // A changed carousel price must cause a fresh result, not a stale quote.
+  prior = [oldCarousel(3)];
+  prior[0].text = prior[0].text.replace(formatINR(speakers[0].price), "₹1");
+  const beforeStale = quoteCount();
+  await maybeReplyWithAI({ account: waAccount, conversation, customerMessage: "Bluetooth speaker dikhao" });
+  assert.equal(quoteCount(), beforeStale);
+  assert.equal(carouselSends.length, beforeCarousels + 1);
+
+  // Explicitly asking for more options never resends the three old products.
+  prior = [oldCarousel(3)];
+  const beforeMore = quoteCount();
+  await maybeReplyWithAI({ account: waAccount, conversation, customerMessage: "More speakers please" });
+  assert.equal(quoteCount(), beforeMore);
+  assert.equal(carouselSends.length, beforeCarousels + 1);
+  assert.match(sends.at(-1), /matching options/);
+
+  // If Meta cannot attach the original context, fall back to the fresh result.
+  rejectQuote = true;
+  await maybeReplyWithAI({ account: waAccount, conversation, customerMessage: "Bluetooth speaker dobara dikhao" });
+  rejectQuote = false;
+  assert.equal(carouselSends.length, beforeCarousels + 2);
+
+  // An identical specific request resolves to the old current result even
+  // if Gemini now suggests an additional product.
+  prior = [oldCarousel(3)];
+  prior[0].meta.productRequestKey = require("../services/whatsappReplyReuseService").productRequestKey("Show Bluetooth speaker");
+  activeSpeakerCount = 4;
+  const priorKeyCards = interactive.mock.callCount();
+  await maybeReplyWithAI({ account: waAccount, conversation, customerMessage: "Bluetooth speaker dobara dikhao" });
+  assert.equal(textSends.at(-1).replyToMessageId, "wamid.old-carousel-3");
+  assert.equal(interactive.mock.callCount(), priorKeyCards);
+  assert.equal(carouselSends.length, beforeCarousels + 2);
+
+  // A model-selected opaque reference to stable information is a real quote,
+  // and a duplicate URL button is not sent again.
+  const addressUrl = `${catalogSite}/contact`;
+  prior = [{ ...oldCarousel(2), waMessageId: "wamid.address", type: "interactive",
+    text: "Find our store address and contact details on the contact page.",
+    buttons: [{ type: "url", url: addressUrl }], meta: {} }];
+  t.mock.method(global, "fetch", async (_url, options) => {
+    const request = JSON.parse(options.body);
+    assert.match(request.systemInstruction.parts[0].text, /"ref":"H1"/);
+    return Response.json({ candidates: [{ content: { parts: [{
+      text: `Yeh raha.\nWHATSAPP_QUOTES: ["H1"]\nWHATSAPP_BUTTONS: [{"type":"url","label":"Contact","url":"${addressUrl}"}]`,
+    }] } }] });
+  });
+  await maybeReplyWithAI({ account: waAccount, conversation, customerMessage: "Address dobara bhejo" });
+  assert.equal(textSends.at(-1).replyToMessageId, "wamid.address");
+  assert.equal(interactive.mock.callCount(), priorKeyCards);
+  assert.doesNotMatch(textSends.at(-1).text, /WHATSAPP_QUOTES/);
+
+  // Payment requests are checked and quoted before invoking Gemini.
+  const orderId = "PEABCDEFGHJK";
+  prior = [{ ...oldCarousel(2), waMessageId: "wamid.payment", sender: "system",
+    text: "Payment request", meta: { kind: "payment_request", orderId } }];
+  const payable = { _id: "order-1", orderId, source: "whatsapp", whatsappAccount: account._id, whatsappConversation: conversation._id,
+    paymentMethod: "online", paymentStatus: "pending", orderStatus: "awaiting_payment", total: 500,
+    razorpayPaymentLinkId: "plink_test", paymentRequestMessageId: "wamid.payment", paymentLinkUrl: "https://rzp.io/i/test" };
+  t.mock.method(require("../models/Order"), "find", () => query([payable]));
+  t.mock.method(require("../models/Order"), "exists", async () => true);
+  t.mock.method(require("../services/razorpayService"), "getPaymentLink", async () => ({
+    id: payable.razorpayPaymentLinkId, reference_id: orderId, short_url: payable.paymentLinkUrl,
+    currency: "INR", status: "created", amount: 50000, amount_paid: 0,
+  }));
+  const paymentReply = await maybeReplyWithAI({ account: waAccount, conversation, customerMessage: "Payment link do" });
+  assert.equal(paymentReply.reply.model, "payment_reference");
+  assert.equal(textSends.at(-1).replyToMessageId, "wamid.payment");
+  assert.doesNotMatch(textSends.at(-1).text, /https:\/\/rzp\.io/);
+  prior = [];
+  activeSpeakerCount = 2;
 
   t.mock.method(global, "fetch", async (_url, options) => {
     const request = JSON.parse(options.body);

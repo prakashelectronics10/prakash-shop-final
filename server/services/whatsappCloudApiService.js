@@ -72,24 +72,26 @@ async function graphRequest({ phoneNumberId, businessAccountId, accessToken, pat
   }
 }
 
-async function sendWhatsAppPayload({ phoneNumberId, accessToken, to, type, payload }) {
+async function sendWhatsAppPayload({ phoneNumberId, accessToken, to, type, payload, replyToMessageId }) {
   const body = {
     messaging_product: "whatsapp",
     recipient_type: "individual",
     to: String(to).replace(/\D/g, ""),
     type,
+    ...(replyToMessageId && { context: { message_id: replyToMessageId } }),
     [type]: payload,
   };
   logger.info("whatsapp.send", { phoneNumberId, type });
   return graphRequest({ phoneNumberId, accessToken, body });
 }
 
-async function sendTextMessage({ phoneNumberId, accessToken, to, text }) {
+async function sendTextMessage({ phoneNumberId, accessToken, to, text, replyToMessageId }) {
   return sendWhatsAppPayload({
     phoneNumberId,
     accessToken,
     to,
     type: "text",
+    replyToMessageId,
     payload: { preview_url: true, body: String(text || "").slice(0, 4096) },
   });
 }

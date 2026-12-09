@@ -273,6 +273,7 @@ function serializeMessage(doc) {
     buttons: item.buttons || [],
     reactions: Array.isArray(item.reactions) ? item.reactions : [],
     waMessageId: item.waMessageId || "",
+    replyToMessageId: item.meta?.replyToMessageId || "",
     status: item.status,
     createdAt: item.createdAt,
   };

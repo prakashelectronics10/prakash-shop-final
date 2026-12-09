@@ -23,6 +23,7 @@ const permission = require("../services/whatsappVoicePermissionService");
 const { sendGreetingForAccount } = require("../services/whatsappGreetingService");
 const { shouldIgnoreInbound } = require("../services/whatsappCustomerService");
 const { preferenceCommand, saveMarketingPreference } = require("../services/whatsappMarketingAudienceService");
+const { priorMessages, sendQuotedText, contextRejected } = require("../services/whatsappReplyReuseService");
 
 function requestsOrderHistory(text = "") {
   const message = text.toLowerCase().trim().replace(/[.!?]+$/, "");
@@ -35,6 +36,14 @@ function requestsOrderHistory(text = "") {
 }
 
 async function sendOrderHistoryButton({ account, conversation, customerWaId }) {
+  const previous = await priorMessages(account, conversation, { "meta.kind": "order_history_link" }, 1).catch(() => []);
+  if (previous[0]?.meta?.kind === "order_history_link") {
+    try {
+      await sendQuotedText({ account, conversation, target: previous[0],
+        text: "Apne orders dekhne ke liye quoted View orders message par tap karein." });
+      return;
+    } catch (error) { if (!contextRejected(error)) throw error; }
+  }
   const url = new URL("/orders", env.productionUrl).href;
   const text = "Apne orders track karne ke liye View orders tap karein.";
   const result = await sendInteractiveMessage({
