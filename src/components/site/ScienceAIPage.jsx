@@ -495,8 +495,95 @@ function repairWrappedMarkdownLinks(text) {
   );
 }
 
-function FormattedMessage({ text }) {
+function normalizedProductTitle(value) {
+  return String(value || "").normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+function productListThumbnails(suggestions = [], linkCards = []) {
+  const products = new Map();
+  for (const item of suggestions) {
+    const identifier = item.slug || item.productId;
+    const path = identifier ? `/product/${encodeURIComponent(identifier)}` : "";
+    const name = normalizedProductTitle(item.name);
+    if (!name) continue;
+    const key = path || `name:${name}`;
+    products.set(key, { name, path, imageUrl: item.imageUrl });
+  }
+  for (const card of linkCards) {
+    if (card.kind !== "product") continue;
+    const existing = products.get(card.url);
+    if (existing) {
+      if (!existing.imageUrl) existing.imageUrl = card.imageUrl;
+    } else if (card.title) {
+      products.set(card.url, { name: normalizedProductTitle(card.title), path: card.url, imageUrl: card.imageUrl });
+    }
+  }
+  return [...products.values()];
+}
+
+function plainMarkdownText(parts) {
+  return parts.map((part) => {
+    if (part.type === "link") return part.label || part.url;
+    if (part.type === "strong" || part.type === "em") return plainMarkdownText(inlineMarkdownParts(part.content));
+    return part.content;
+  }).join("");
+}
+
+function thumbnailForProductLine(line, products) {
+  if (!products.length) return "";
+  const parts = inlineMarkdownParts(line);
+  const first = parts[0];
+  const firstTitle = first?.type === "strong" || first?.type === "em"
+    ? inlineMarkdownParts(first.content)[0]
+    : first;
+
+  // An explicit catalog link identifies a product even when its display name is abbreviated.
+  if (firstTitle?.type === "link" && firstTitle.url.startsWith("/product/")) {
+    return products.find((product) => product.path === firstTitle.url)?.imageUrl || "";
+  }
+
+  const title = normalizedProductTitle(plainMarkdownText(parts));
+  const emphasizedTitle = (first?.type === "strong" || first?.type === "em")
+    ? normalizedProductTitle(plainMarkdownText(inlineMarkdownParts(first.content)))
+    : "";
+  const matches = products.filter((product) => {
+    if (!product.name) return false;
+    if (product.name === emphasizedTitle) return true;
+    if (emphasizedTitle && emphasizedTitle.startsWith(product.name)
+      && !/^\s*(?:[:–—|]|-(?:\s|$)|₹|(?:rs\.?|inr)\s*\d)/iu.test(emphasizedTitle.slice(product.name.length))) return false;
+    return title.startsWith(product.name)
+      && /^\s*(?:$|[:–—|,(]|-(?:\s|$)|\.(?:\s|$)|₹|(?:rs\.?|inr)\s*\d)/iu.test(title.slice(product.name.length));
+  }).sort((a, b) => b.name.length - a.name.length);
+
+  // A number is safer than a wrong thumbnail when catalog names are ambiguous.
+  if (!matches.length || matches[0].name === matches[1]?.name) return "";
+  return matches[0].imageUrl || "";
+}
+
+function ProductListThumbnail({ imageUrl, number }) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <span className="ai-md-product-thumbnail" aria-hidden="true">
+      {failed ? `${number}.` : (
+        <OptimizedImage
+          src={imageUrl}
+          alt=""
+          width={72}
+          height={54}
+          maxWidth={216}
+          sizes="72px"
+          fallbackSrc={null}
+          onError={() => setFailed(true)}
+        />
+      )}
+    </span>
+  );
+}
+
+function FormattedMessage({ text, fullText = text, suggestions = [], linkCards = [] }) {
   const lines = repairWrappedMarkdownLinks(text).split(/\r?\n/);
+  const fullLines = fullText === text ? lines : repairWrappedMarkdownLinks(fullText).split(/\r?\n/);
+  const products = productListThumbnails(suggestions, linkCards);
 
   return (
     <div className="ai-formatted-text">
@@ -521,9 +608,13 @@ function FormattedMessage({ text }) {
           );
         }
         if (numbered) {
+          const fullItem = fullLines[index]?.trim().match(/^(\d+)[.)]\s+(.+)$/);
+          const imageUrl = thumbnailForProductLine(fullItem?.[2] || numbered[2], products);
           return (
-            <div className="ai-md-list-item numbered" key={key}>
-              <span>{numbered[1]}.</span>
+            <div className={`ai-md-list-item numbered${imageUrl ? " has-product-thumbnail" : ""}`} key={key}>
+              {imageUrl
+                ? <ProductListThumbnail key={imageUrl} imageUrl={imageUrl} number={numbered[1]} />
+                : <span>{numbered[1]}.</span>}
               <p>{renderInlineMarkdown(numbered[2], key)}</p>
             </div>
           );
@@ -1116,7 +1207,12 @@ export function ScienceAIPage() {
                   </div>
                 )}
                 <div className="ai-message-body">
-                  <FormattedMessage text={message.id === replyReveal?.id ? message.text.slice(0, replyReveal.end) : message.text} />
+                  <FormattedMessage
+                    text={message.id === replyReveal?.id ? message.text.slice(0, replyReveal.end) : message.text}
+                    fullText={message.text}
+                    suggestions={message.role === "ai" ? message.suggestions : undefined}
+                    linkCards={message.role === "ai" ? message.linkCards : undefined}
+                  />
                   {message.id === replyReveal?.id && <span className="ai-stream-cursor" aria-hidden="true" />}
                 </div>
                 {message.id !== replyReveal?.id && message.warning && (

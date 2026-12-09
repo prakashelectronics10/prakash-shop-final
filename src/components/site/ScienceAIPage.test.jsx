@@ -215,3 +215,75 @@ test("the suggestion link sends its greeting once in a new chat", async () => {
     HTMLElement.prototype.scrollIntoView = oldScrollIntoView;
   }
 });
+
+test("numbered product results use their own main image without changing other numbered text", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const storageKey = "prakash:pulse-ai-sessions:v2";
+  const oldActEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  const oldScrollIntoView = HTMLElement.prototype.scrollIntoView;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  HTMLElement.prototype.scrollIntoView = jest.fn();
+  sessionStorage.setItem(storageKey, JSON.stringify({
+    activeSessionId: "product-thumbnails",
+    sessions: [{
+      id: "product-thumbnails",
+      messages: [
+        { role: "user", text: "1. Speaker" },
+        {
+          role: "ai",
+          text: [
+            "1. **Speaker** – ₹849",
+            "2. Polar Ceiling Fan: ₹1,500",
+            "3. [Compact speaker](/product/mz-mini) – ₹700",
+            "4. Check your budget first.",
+            "5. Speaker Stand – ₹200",
+            "6. **No Photo**",
+            "7. **Shared Name**",
+            "8. **USB Cable**",
+            "- Keep this as a regular bullet.",
+          ].join("\n"),
+          suggestions: [
+            { name: "Polar Ceiling Fan", slug: "polar-fan", imageUrl: "/fan.webp", available: true },
+            { name: "MZ Mini Speaker", slug: "mz-mini", imageUrl: "/mini.webp", available: true },
+            { name: "Speaker", slug: "speaker", imageUrl: "/speaker.webp", available: true },
+            { name: "No Photo", slug: "no-photo", available: true },
+            { name: "Shared Name", slug: "shared-one", component: "First", imageUrl: "/one.webp", available: true },
+            { name: "Shared Name", slug: "shared-two", component: "Second", imageUrl: "/two.webp", available: true },
+          ],
+          linkCards: [
+            { title: "Speaker", url: "/product/speaker", kind: "product", imageUrl: "/speaker.webp" },
+            { title: "USB Cable", url: "/product/usb-cable", kind: "product", imageUrl: "/cable.webp" },
+          ],
+        },
+      ],
+    }],
+  }));
+
+  try {
+    await act(async () => root.render(<CartProvider><ScienceAIPage /></CartProvider>));
+    const reply = container.querySelector('[aria-label="Pulse AI response"]');
+    const rows = [...reply.querySelectorAll(".ai-formatted-text .numbered")];
+    expect(rows.map((row) => row.querySelector(".ai-md-product-thumbnail img")?.getAttribute("src") || row.firstElementChild.textContent)).toEqual([
+      "/speaker.webp", "/fan.webp", "/mini.webp", "4.", "5.", "6.", "7.", "/cable.webp",
+    ]);
+    expect(rows[0].querySelector("strong").textContent).toBe("Speaker");
+    expect(rows[0].querySelector(".ai-md-price").textContent).toBe("₹849");
+    expect(rows[2].querySelector("a").getAttribute("href")).toBe("/product/mz-mini");
+    expect(container.querySelector(".ai-message.user .numbered").firstElementChild.textContent).toBe("1.");
+    expect(reply.querySelector(".ai-md-list-item:not(.numbered)").firstElementChild.textContent).toBe("•");
+    expect(reply.querySelectorAll(".ai-suggestion-card")).toHaveLength(6);
+    expect(reply.querySelectorAll(".ai-website-link-chip")).toHaveLength(2);
+    const image = rows[0].querySelector("img");
+    expect(image.getAttribute("width")).toBe("72");
+    expect(image.getAttribute("height")).toBe("54");
+    act(() => image.dispatchEvent(new Event("error")));
+    expect(rows[0].querySelector(".ai-md-product-thumbnail").textContent).toBe("1.");
+    expect(rows[0].querySelector("img")).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    sessionStorage.removeItem(storageKey);
+    globalThis.IS_REACT_ACT_ENVIRONMENT = oldActEnvironment;
+    HTMLElement.prototype.scrollIntoView = oldScrollIntoView;
+  }
+});
