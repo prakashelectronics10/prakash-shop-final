@@ -8,7 +8,7 @@ export function PulseVoiceWave({ recording, sample }) {
     const ctx = canvas?.getContext("2d");
     if (!ctx) return undefined;
     const spacing = 6;
-    const interval = 65;
+    const interval = 145; // slower, calm waveform travel; sample real peaks between shifts
     let frame = 0;
     let width = 0;
     let height = 0;
@@ -36,10 +36,11 @@ export function PulseVoiceWave({ recording, sample }) {
       if (document.visibilityState === "hidden" || (recording && now - lastPaint < 32) || !width || !height) return;
       lastPaint = now;
       const level = recording ? sample() : 0;
-      peak = Math.max(level, peak * 0.88);
+      peak = Math.max(level, peak);
       if (!lastSample || now - lastSample >= interval) {
         history.shift();
         history.push(peak);
+        peak = 0;
         lastSample = now;
       }
       ctx.clearRect(0, 0, width, height);

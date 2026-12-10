@@ -6,7 +6,8 @@ const { transcribePulseVoice } = require("../controllers/pulseVoiceTranscription
 const router = express.Router();
 const voiceLimiter = rateLimit({
   windowMs: 60 * 1000,
-  limit: 6,
+  // Allow repeated on-demand checkpoints, with a bounded per-IP request budget.
+  limit: 12,
   standardHeaders: "draft-7",
   legacyHeaders: false,
 });

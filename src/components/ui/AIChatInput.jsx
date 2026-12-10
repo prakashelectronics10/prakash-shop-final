@@ -300,9 +300,18 @@ export function AIChatInput({
             ) : null}
           </div>
 
-          {voiceActive && <div className="pulse-voice-rail">
+          {voiceActive && <button
+            className={`pulse-voice-rail${voice.checkpointing && recording ? " is-checkpointing" : ""}`}
+            type="button"
+            title={voice.checkpointing ? "Transcribing while recording" : "Tap to transcribe and keep recording"}
+            aria-label="Transcribe recorded audio and continue recording"
+            aria-busy={voice.checkpointing && recording}
+            disabled={!recording || disabled || busy || voice.checkpointing}
+            onClick={(event) => { event.stopPropagation(); voice.checkpoint(); }}
+          >
             <PulseVoiceWave recording={recording} sample={voice.sample} />
-          </div>}
+            {voice.checkpointing && recording && <LoaderCircle className="pulse-voice-checkpoint-spinner pulse-voice-spinner" size={16} aria-hidden="true" />}
+          </button>}
           <button
             className={`pulse-ai-icon-btn mic ${voiceActive ? "pulse-voice-stop" : ""}`}
             title={transcribing ? "Transcribing audio" : voiceActive ? "Stop voice typing" : "Start voice typing"}
@@ -320,7 +329,7 @@ export function AIChatInput({
               recording ? <Square size={16} fill="currentColor" strokeWidth={1.8} /> : <Mic size={20} />}
           </button>
           {voiceActive && <span className="pulse-voice-status" role="status">
-            {transcribing ? "Transcribing audio..." : recording ? "Recording audio" : "Starting microphone"}
+            {transcribing ? "Transcribing audio..." : recording ? (voice.checkpointing ? "Transcribing while recording continues" : "Recording audio. Tap waveform to transcribe.") : "Starting microphone"}
           </span>}
 
           <button

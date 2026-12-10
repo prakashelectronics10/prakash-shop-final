@@ -3,7 +3,22 @@ const AppError = require("../utils/AppError");
 const { transcribeAudio } = require("../services/whatsappMediaService");
 
 const MAX_BYTES = 4 * 1024 * 1024;
+// Browser checkpoints are 16-bit mono PCM WAV, each with its own complete
+// RIFF header. Validate the container and lengths before sending to Gemini.
+function validPcmWav(buffer) {
+  if (buffer.length <= 44 || buffer.subarray(0, 4).toString() !== "RIFF"
+    || buffer.subarray(8, 16).toString() !== "WAVEfmt "
+    || buffer.subarray(36, 40).toString() !== "data") return false;
+  const rate = buffer.readUInt32LE(24);
+  return buffer.readUInt32LE(4) === buffer.length - 8 && buffer.readUInt32LE(16) === 16
+    && buffer.readUInt16LE(20) === 1 && buffer.readUInt16LE(22) === 1
+    && rate >= 8000 && rate <= 48000 && buffer.readUInt32LE(28) === rate * 2
+    && buffer.readUInt16LE(32) === 2 && buffer.readUInt16LE(34) === 16
+    && buffer.readUInt32LE(40) === buffer.length - 44 && (buffer.length - 44) % 2 === 0;
+}
+
 const formats = new Map([
+  ["audio/wav", { mime: "audio/wav", valid: validPcmWav }],
   ["audio/webm", { mime: "audio/webm", valid: (buffer) => buffer.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])) }],
   ["audio/ogg", { mime: "audio/ogg", valid: (buffer) => buffer.subarray(0, 4).toString() === "OggS" }],
   ["audio/mp4", { mime: "audio/m4a", valid: (buffer) => buffer.subarray(4, 8).toString() === "ftyp" }],

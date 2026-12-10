@@ -191,7 +191,7 @@ test("real audio amplitude responds to silence, quiet speech and louder speech",
   expect(loud).toBeLessThanOrEqual(1);
 });
 
-function mockRecorder() {
+function mockRecorder({ pcm = false } = {}) {
   const originals = {
     recorder: window.MediaRecorder,
     reader: window.FileReader,
@@ -205,6 +205,7 @@ function mockRecorder() {
   const audioClose = jest.fn().mockResolvedValue();
   const getUserMedia = jest.fn().mockResolvedValue({ getTracks: () => [{ stop: trackStop }] });
   let recorder;
+  const processor = { connect: jest.fn(), disconnect: jest.fn() };
   window.MediaRecorder = class {
     static isTypeSupported() { return true; }
     constructor(_stream, opts) { recorder = this; this.mimeType = opts.mimeType; this.state = "inactive"; }
@@ -216,6 +217,13 @@ function mockRecorder() {
     }
   };
   window.AudioContext = class {
+    constructor() {
+      if (pcm) {
+        this.sampleRate = 48000;
+        this.createGain = () => ({ gain: { value: 1 }, connect: jest.fn(), disconnect: jest.fn() });
+        this.createScriptProcessor = () => processor;
+      }
+    }
     createAnalyser() { return { fftSize: 256, getByteTimeDomainData: (data) => data.fill(128) }; }
     createMediaStreamSource() { return { connect: jest.fn() }; }
     close() { return audioClose(); }
@@ -223,7 +231,7 @@ function mockRecorder() {
   };
   Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia } });
   return {
-    getUserMedia, trackStop, audioClose,
+    getUserMedia, trackStop, audioClose, processor,
     get recorder() { return recorder; },
     restore() {
       window.MediaRecorder = originals.recorder;
@@ -448,4 +456,155 @@ test("composer markup has working pen, shapes, eraser, undo and saves the select
     expect(viewer.querySelector(".pulse-markup")).toBeNull();
     expect(ctx.drawImage).toHaveBeenCalledTimes(2);
   } finally { fixture.dispose(); contextSpy.mockRestore(); exportSpy.mockRestore(); }
+});
+
+test("repeat waveform taps append new transcript checkpoints without stopping the microphone", async () => {
+  const audio = mockRecorder();
+  let finishFirst;
+  apiRequest.mockImplementationOnce(() => new Promise((resolve) => { finishFirst = resolve; }))
+    .mockResolvedValueOnce({ data: { transcript: "do speakers" } })
+    .mockResolvedValueOnce({ data: { transcript: "dikhaiye" } });
+  const onSubmit = jest.fn();
+  const fixture = mountComposer(<ControlledComposer initialValue="Hi" onSubmit={onSubmit} />);
+  try {
+    await fixture.render();
+    const composer = fixture.container.querySelector(".pulse-ai-input");
+    const textarea = composer.querySelector("textarea");
+    await act(async () => composer.querySelector(".mic").click());
+    const wave = composer.querySelector(".pulse-voice-rail");
+    await act(async () => wave.click());
+    await flushRecording();
+    expect(wave.disabled).toBe(true);
+    expect(composer.classList.contains("listening")).toBe(true);
+    expect(composer.classList.contains("transcribing")).toBe(false);
+    expect(audio.trackStop).not.toHaveBeenCalled();
+    expect(audio.recorder.state).toBe("recording");
+    await act(async () => finishFirst({ data: { transcript: "mujhe" } }));
+    expect(textarea.value).toBe("Hi mujhe");
+    expect(wave.disabled).toBe(false);
+    await act(async () => wave.click());
+    await flushRecording();
+    expect(textarea.value).toBe("Hi mujhe do speakers");
+    expect(audio.getUserMedia).toHaveBeenCalledTimes(1);
+    expect(audio.trackStop).not.toHaveBeenCalled();
+    await act(async () => composer.querySelector(".pulse-ai-send").click());
+    await flushRecording();
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit).toHaveBeenCalledWith("Hi mujhe do speakers dikhaiye");
+    expect(apiRequest).toHaveBeenCalledTimes(3);
+    expect(audio.trackStop).toHaveBeenCalledTimes(1);
+  } finally { fixture.dispose(); audio.restore(); apiRequest.mockReset(); }
+});
+
+test("send during an outstanding waveform transcript captures the tail and waits in audio order", async () => {
+  const audio = mockRecorder();
+  let first;
+  let second;
+  apiRequest.mockImplementationOnce(() => new Promise((resolve) => { first = resolve; }))
+    .mockImplementationOnce(() => new Promise((resolve) => { second = resolve; }));
+  const onSubmit = jest.fn();
+  const fixture = mountComposer(<ControlledComposer onSubmit={onSubmit} />);
+  try {
+    await fixture.render();
+    const composer = fixture.container.querySelector(".pulse-ai-input");
+    await act(async () => composer.querySelector(".mic").click());
+    await act(async () => composer.querySelector(".pulse-voice-rail").click());
+    await flushRecording();
+    await act(async () => composer.querySelector(".pulse-ai-send").click());
+    await flushRecording();
+    expect(audio.trackStop).toHaveBeenCalledTimes(1);
+    expect(apiRequest).toHaveBeenCalledTimes(1);
+    expect(onSubmit).not.toHaveBeenCalled();
+    await act(async () => first({ data: { transcript: "पहला" } }));
+    await flushRecording();
+    expect(composer.querySelector("textarea").value).toBe("पहला");
+    expect(apiRequest).toHaveBeenCalledTimes(2);
+    expect(onSubmit).not.toHaveBeenCalled();
+    await act(async () => second({ data: { transcript: "दूसरा" } }));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit).toHaveBeenCalledWith("पहला दूसरा");
+  } finally { fixture.dispose(); audio.restore(); apiRequest.mockReset(); }
+});
+
+test("checkpoint failure retains uncommitted audio for retry and does not stop recording", async () => {
+  const audio = mockRecorder();
+  apiRequest.mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({ data: { transcript: "first segment" } })
+    .mockResolvedValueOnce({ data: { transcript: "next segment" } });
+  const fixture = mountComposer(<ControlledComposer initialValue="Draft" />);
+  try {
+    await fixture.render();
+    const composer = fixture.container.querySelector(".pulse-ai-input");
+    await act(async () => composer.querySelector(".mic").click());
+    await act(async () => composer.querySelector(".pulse-voice-rail").click());
+    await flushRecording();
+    expect(composer.querySelector("textarea").value).toBe("Draft");
+    expect(composer.querySelector('[role="alert"]').textContent).toContain("Could not transcribe");
+    expect(audio.trackStop).not.toHaveBeenCalled();
+    await act(async () => composer.querySelector(".pulse-voice-rail").click());
+    await flushRecording();
+    await flushRecording();
+    expect(composer.querySelector("textarea").value).toBe("Draft first segment next segment");
+    expect(composer.querySelector('[role="alert"]')).toBeNull();
+    expect(apiRequest).toHaveBeenCalledTimes(3);
+    expect(audio.trackStop).not.toHaveBeenCalled();
+    await act(async () => composer.querySelector(".pulse-voice-cancel").click());
+    expect(composer.querySelector("textarea").value).toBe("Draft first segment next segment");
+  } finally { fixture.dispose(); audio.restore(); apiRequest.mockReset(); }
+});
+
+test("native recognition checkpoint never restarts recognition or duplicates revised results", async () => {
+  const old = window.SpeechRecognition;
+  let recognition;
+  const start = jest.fn();
+  window.SpeechRecognition = class {
+    constructor() { recognition = this; }
+    start() { start(); }
+    stop() { this.onend?.(); }
+    abort() {}
+  };
+  const fixture = mountComposer(<ControlledComposer initialValue="Hi" />);
+  const result = (text, final = false) => Object.assign([{ transcript: text }], { isFinal: final });
+  try {
+    await fixture.render();
+    const composer = fixture.container.querySelector(".pulse-ai-input");
+    await act(async () => composer.querySelector(".mic").click());
+    await act(async () => recognition.onresult({ results: [result("light")] }));
+    await act(async () => composer.querySelector(".pulse-voice-rail").click());
+    await act(async () => recognition.onresult({ results: [result("lights", true), result("please")] }));
+    await act(async () => composer.querySelector(".pulse-voice-rail").click());
+    expect(composer.querySelector("textarea").value).toBe("Hi lights please");
+    expect(start).toHaveBeenCalledTimes(1);
+    await act(async () => composer.querySelector(".mic").click());
+    expect(composer.querySelector("textarea").value).toBe("Hi lights please");
+  } finally { fixture.dispose(); window.SpeechRecognition = old; }
+});
+
+test("PCM checkpoint and stop use separate WAV payloads without reinitializing or stopping capture", async () => {
+  const audio = mockRecorder({ pcm: true });
+  apiRequest.mockResolvedValueOnce({ data: { transcript: "पंखा" } })
+    .mockResolvedValueOnce({ data: { transcript: "दिखाइए" } });
+  const onSubmit = jest.fn();
+  const fixture = mountComposer(<ControlledComposer onSubmit={onSubmit} />);
+  const speak = () => audio.processor.onaudioprocess({ inputBuffer: { getChannelData: () => new Float32Array(4800).fill(.2) } });
+  try {
+    await fixture.render();
+    const composer = fixture.container.querySelector(".pulse-ai-input");
+    await act(async () => composer.querySelector(".mic").click());
+    expect(audio.recorder).toBeUndefined();
+    speak();
+    await act(async () => composer.querySelector(".pulse-voice-rail").click());
+    await flushRecording();
+    expect(composer.querySelector("textarea").value).toBe("पंखा");
+    expect(audio.processor.disconnect).not.toHaveBeenCalled();
+    expect(audio.trackStop).not.toHaveBeenCalled();
+    speak();
+    await act(async () => composer.querySelector(".pulse-ai-send").click());
+    await flushRecording();
+    expect(apiRequest.mock.calls.map(([, options]) => JSON.parse(options.body).mimeType)).toEqual(["audio/wav", "audio/wav"]);
+    expect(onSubmit).toHaveBeenCalledWith("पंखा दिखाइए");
+    expect(audio.getUserMedia).toHaveBeenCalledTimes(1);
+    expect(audio.processor.disconnect).toHaveBeenCalledTimes(1);
+    expect(audio.trackStop).toHaveBeenCalledTimes(1);
+  } finally { fixture.dispose(); audio.restore(); apiRequest.mockReset(); }
 });

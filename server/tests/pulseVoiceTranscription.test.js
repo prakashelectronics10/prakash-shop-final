@@ -38,3 +38,23 @@ test("transcription handler returns only transcript and avoids cache; maps upstr
   await assert.rejects(createTranscribeHandler(async () => { throw Object.assign(new Error("internal"), { code: "voice_unclear" }); })(req, res), { statusCode: 422 });
   await assert.rejects(createTranscribeHandler(async () => { throw new Error("secret provider error"); })(req, res), { statusCode: 503 });
 });
+
+test("validates independent PCM WAV checkpoints and rejects malformed WAV data", () => {
+  const bytes = Buffer.alloc(44 + 320);
+  bytes.write("RIFF", 0);
+  bytes.writeUInt32LE(bytes.length - 8, 4);
+  bytes.write("WAVEfmt ", 8);
+  bytes.writeUInt32LE(16, 16);
+  bytes.writeUInt16LE(1, 20);
+  bytes.writeUInt16LE(1, 22);
+  bytes.writeUInt32LE(16000, 24);
+  bytes.writeUInt32LE(32000, 28);
+  bytes.writeUInt16LE(2, 32);
+  bytes.writeUInt16LE(16, 34);
+  bytes.write("data", 36);
+  bytes.writeUInt32LE(320, 40);
+  const base64 = bytes.toString("base64");
+  assert.deepEqual(validateRecording({ base64, mimeType: "audio/wav" }), { inlineData: { mimeType: "audio/wav", data: base64 } });
+  bytes.writeUInt32LE(321, 40);
+  assert.throws(() => validateRecording({ base64: bytes.toString("base64"), mimeType: "audio/wav" }), { statusCode: 400 });
+});

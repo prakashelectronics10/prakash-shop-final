@@ -296,9 +296,23 @@
   height: var(--pulse-control-size);
   display: flex;
   align-items: center;
-  pointer-events: none;
   min-width: 0;
+  border: 0;
+  padding: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--pulse-wave);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
+
+.pulse-voice-rail:disabled { cursor: default; }
+.pulse-voice-rail:focus-visible { outline: 2px solid var(--pulse-chip-on-outline); outline-offset: 2px; }
+@media (hover: hover) {
+  .pulse-voice-rail:hover:not(:disabled) { background: var(--pulse-hover); }
+}
+.pulse-voice-checkpoint-spinner { position: absolute; right: 0; padding: 2px; box-sizing: content-box; background: var(--pulse-surface); border-radius: 50%; }
 
 .pulse-voice-wave {
   display: block;
