@@ -51,6 +51,7 @@ export function AIChatInput({
   hasAttachments = false,
   attachments = [],
   onRemoveAttachment,
+  onEditAttachment,
   viewportHeight,
   disabled = false,
   busy = false,
@@ -224,7 +225,7 @@ export function AIChatInput({
     >
       <div className="pulse-ai-input-inner">
         {attachments.length > 0 && (
-          <PulseAttachmentStrip attachments={attachments} onRemove={onRemoveAttachment} disabled={disabled || busy || voiceActive} />
+          <PulseAttachmentStrip attachments={attachments} onRemove={onRemoveAttachment} onEdit={onEditAttachment} disabled={disabled || busy || voiceActive} />
         )}
         <div className="pulse-ai-input-row">
           {voiceActive ? (

@@ -1,7 +1,8 @@
 import { useEffect, useState, useCallback, useRef, useId } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { X } from "lucide-react";
+import { PencilLine, X } from "lucide-react";
+import { PulseImageMarkup } from "./PulseImageMarkup";
 import { OptimizedImage } from "./OptimizedImage";
 
 const MIN_ZOOM = 1;
@@ -19,8 +20,12 @@ function pointerMidpoint(first, second) {
   return { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 };
 }
 
-export function Lightbox({ items, index, onClose, onIndexChange, showCounter = false }) {
+export function Lightbox({ items, index, onClose, onIndexChange, showCounter = false, onMarkup }) {
   const open = index !== null;
+  const [controlsVisible, setControlsVisible] = useState(true);
+  const [editing, setEditing] = useState(false);
+  const dirtyRef = useRef(false);
+  const dialogRef = useRef(null);
   const [zoom, setZoom] = useState(1);
   const [rotation, setRotation] = useState(0);
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -66,6 +71,7 @@ export function Lightbox({ items, index, onClose, onIndexChange, showCounter = f
     setPan({ x: 0, y: 0 });
     setSwipeOffset(0);
     setInteracting(false);
+    setControlsVisible(true);
   }, []);
 
   const zoomAtPoint = useCallback((requestedZoom, clientX, clientY) => {
@@ -119,10 +125,21 @@ export function Lightbox({ items, index, onClose, onIndexChange, showCounter = f
   useEffect(() => {
     if (!open) return undefined;
     const onKey = (event) => {
-      // The minimal inspector has one visible control. Keep focus within it.
       if (event.key === "Tab") {
+        const controls = [...(dialogRef.current?.querySelectorAll("button:not([disabled]), input:not([disabled])") || [])]
+          .filter((element) => element.tabIndex >= 0);
         event.preventDefault();
-        closeRef.current?.focus({ preventScroll: true });
+        if (!controls.length) { setControlsVisible(true); stageRef.current?.focus(); return; }
+        const position = controls.indexOf(document.activeElement);
+        const nextPosition = position < 0 ? (event.shiftKey ? controls.length - 1 : 0)
+          : (position + (event.shiftKey ? -1 : 1) + controls.length) % controls.length;
+        controls[nextPosition]?.focus({ preventScroll: true });
+        return;
+      }
+      if (editing) {
+        if (event.key === "Escape" && (!dirtyRef.current || window.confirm("Discard unsaved markup?"))) {
+          setEditing(false); dirtyRef.current = false;
+        }
         return;
       }
       if (event.key === "Escape") onClose();
@@ -143,11 +160,11 @@ export function Lightbox({ items, index, onClose, onIndexChange, showCounter = f
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [items.length, next, onClose, open, prev, reset, zoomAtPoint]);
+  }, [editing, items.length, next, onClose, open, prev, reset, zoomAtPoint]);
 
   useEffect(() => {
     const stage = stageRef.current;
-    if (!stage || !open) return undefined;
+    if (!stage || !open || editing) return undefined;
     const onWheel = (event) => {
       if (!event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
@@ -156,9 +173,17 @@ export function Lightbox({ items, index, onClose, onIndexChange, showCounter = f
     };
     stage.addEventListener("wheel", onWheel, { passive: false });
     return () => stage.removeEventListener("wheel", onWheel);
-  }, [open, zoomAtPoint]);
+  }, [open, editing, zoomAtPoint]);
 
-  useEffect(() => reset(), [index, reset]);
+  useEffect(() => {
+    reset();
+    setEditing(false);
+    dirtyRef.current = false;
+  }, [index, reset]);
+
+  useEffect(() => {
+    if (open && !editing && controlsVisible) closeRef.current?.focus({ preventScroll: true });
+  }, [open, editing, controlsVisible]);
 
   const beginPinch = () => {
     const [first, second] = [...pointersRef.current.values()];
@@ -225,6 +250,8 @@ export function Lightbox({ items, index, onClose, onIndexChange, showCounter = f
     const gesture = gestureRef.current;
     if (!gesture) return;
     if (gesture.type === "pan") {
+      if (!suppressClickRef.current && gesture.startX !== undefined
+        && Math.hypot(event.clientX - gesture.startX, event.clientY - gesture.startY) < 5) return;
       const nextPan = {
         x: panRef.current.x + (event.clientX - gesture.lastX),
         y: panRef.current.y + (event.clientY - gesture.lastY),
@@ -288,6 +315,12 @@ export function Lightbox({ items, index, onClose, onIndexChange, showCounter = f
       suppressClickRef.current = false;
       return;
     }
+    setControlsVisible((visible) => !visible);
+    stageRef.current?.focus({ preventScroll: true });
+  };
+
+  const onStageDoubleClick = (event) => {
+    event.stopPropagation();
     if (zoomRef.current > 1) setTransform(1, { x: 0, y: 0 });
     else zoomAtPoint(2, event.clientX, event.clientY);
   };
@@ -308,18 +341,38 @@ export function Lightbox({ items, index, onClose, onIndexChange, showCounter = f
           exit={{ opacity: 0 }}
           transition={{ duration: 0.2 }}
           className="lightbox-dialog fixed inset-0 z-[100] flex items-center justify-center"
-          onClick={onClose}
+          onClick={(event) => { if (event.target === event.currentTarget && !editing) onClose(); }}
           role="dialog"
           aria-modal="true"
           aria-label={current.label}
           aria-describedby={instructionsId}
         >
+          <div ref={dialogRef} className="lightbox-content">
           <p className="lightbox-instructions sr-only" id={instructionsId}>
             {items.length > 1 ? "Swipe, drag or use the left and right arrow keys to browse images. " : ""}
-            Tap the image or pinch to zoom. Use plus and minus keys to change zoom, and Escape to close.
+            Tap to hide or show controls. Double tap or pinch to zoom. Use plus and minus keys to change zoom, and Escape to close.
           </p>
-          <div className="lightbox-toolbar" onClick={(event) => event.stopPropagation()}>
-            <button ref={closeRef} type="button" aria-label="Close" onClick={onClose} className="lightbox-control lightbox-close">
+          {editing && onMarkup ? (
+            <PulseImageMarkup key={current.id || current.src} item={current}
+              onDirtyChange={(dirty) => { dirtyRef.current = dirty; }}
+              onBack={() => {
+                if (dirtyRef.current && !window.confirm("Discard unsaved markup?")) return;
+                dirtyRef.current = false;
+                setEditing(false);
+              }}
+              onSave={(result) => {
+                onMarkup(current.id, result);
+                dirtyRef.current = false;
+                setEditing(false);
+                reset();
+              }} />
+          ) : <>
+          <div className={`lightbox-toolbar${controlsVisible ? "" : " is-hidden"}`} aria-hidden={!controlsVisible}>
+            {onMarkup && <button type="button" aria-label="Markup" tabIndex={controlsVisible ? 0 : -1}
+              onClick={() => { dirtyRef.current = false; setEditing(true); }} className="lightbox-control lightbox-markup">
+              <PencilLine size={19} strokeWidth={1.9} aria-hidden="true" /><span>Markup</span>
+            </button>}
+            <button ref={closeRef} type="button" aria-label="Close" tabIndex={controlsVisible ? 0 : -1} onClick={onClose} className="lightbox-control lightbox-close">
               <X size={21} strokeWidth={1.9} aria-hidden="true" />
             </button>
           </div>
@@ -327,7 +380,9 @@ export function Lightbox({ items, index, onClose, onIndexChange, showCounter = f
           <div
             ref={stageRef}
             className={`lightbox-image-stage relative h-full w-full overflow-hidden ${zoom > 1 ? "is-zoomed" : ""}`}
+            tabIndex={-1}
             onClick={onStageClick}
+            onDoubleClick={onStageDoubleClick}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={(event) => finishPointer(event)}
@@ -367,10 +422,12 @@ export function Lightbox({ items, index, onClose, onIndexChange, showCounter = f
             </div>
           </div>
           {showCounter && (
-            <div className="lightbox-counter" role="status" aria-live="polite" aria-atomic="true">
+            <div className={`lightbox-counter${controlsVisible ? "" : " is-hidden"}`} role="status" aria-live="polite" aria-atomic="true">
               <span className="sr-only">Image </span>{safeIndex + 1} / {items.length}
             </div>
           )}
+          </>}
+          </div>
         </motion.div>
       )}
     </AnimatePresence>

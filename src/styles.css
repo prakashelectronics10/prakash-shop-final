@@ -12755,3 +12755,80 @@ img[data-optimized-image].optimized-image--loading,
     transition: none;
   }
 }
+
+/* Product result descriptions retain normal reading weight; the renderer
+   marks only the identified catalogue title as strong. */
+.ai-md-list-item.has-product-title > p {
+  font-size: inherit;
+  font-weight: 400;
+  line-height: 1.65;
+}
+.ai-md-list-item.has-product-title > .ai-md-heading {
+  color: inherit;
+}
+.ai-md-list-item.has-product-title > p strong {
+  font-weight: 750;
+}
+
+/* Floating inspector chrome: the photo is the focus, not an opaque toolbar. */
+.lightbox-dialog {
+  background: rgba(225, 237, 249, .91);
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+}
+.lightbox-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lightbox-toolbar, .lightbox-counter {
+  transition: opacity 170ms ease, visibility 170ms ease;
+}
+.lightbox-toolbar.is-hidden, .lightbox-counter.is-hidden {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.lightbox-control.lightbox-close, .lightbox-control.lightbox-markup {
+  color: #f5faff;
+  background: rgba(25, 48, 73, .68);
+  border: 1px solid rgba(255, 255, 255, .29);
+  box-shadow: 0 3px 15px rgba(16, 36, 62, .14);
+  -webkit-backdrop-filter: blur(16px) saturate(130%);
+  backdrop-filter: blur(16px) saturate(130%);
+}
+.lightbox-control.lightbox-close:hover, .lightbox-control.lightbox-markup:hover {
+  color: white;
+  background: rgba(22, 62, 108, .82);
+  border-color: rgba(255,255,255,.42);
+}
+.lightbox-control.lightbox-markup {
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 14px;
+  font-size: 14px;
+  font-weight: 650;
+  cursor: pointer;
+  border-radius: 16px;
+}
+.lightbox-counter {
+  color: #f6faff;
+  background: rgba(25, 48, 73, .68);
+  border-color: rgba(255, 255, 255, .24);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+}
+.lightbox-image-stage:focus { outline: none; }
+@media (max-width: 768px) {
+  /* Controls overlay the photo so portrait images can use all of the screen,
+     without sacrificing aspect ratio or cropping content. */
+  .lightbox-dialog .lightbox-image-stage { padding: 0; }
+  .lightbox-dialog .lightbox-slide > picture { padding: 0; }
+  .lightbox-dialog .lightbox-image { width: 100%; height: 100%; max-width: 100%; max-height: 100%; object-fit: contain; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lightbox-toolbar, .lightbox-counter { transition: none; }
+}
+.lightbox-content { position: relative; width: 100%; height: 100%; overflow: hidden; }

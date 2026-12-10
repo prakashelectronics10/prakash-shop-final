@@ -7,6 +7,7 @@ import { useSnapTrack } from "../../hooks/useSnapTrack";
 import { usePulseChatScroll } from "../../hooks/usePulseChatScroll";
 import { notifyCartResult } from "../../utils/cartToast";
 import { couponOrderItems, getAppliedCouponCode } from "../../utils/coupons";
+import { cacheSentImages, restoreSentImages, removeCachedImages } from "../../utils/pulseImageHistory";
 import { formatINR } from "../../utils/productPricing";
 import { consumePulseAIStartupPrompt, readPulseAIStartupPrompt } from "../../utils/pulseAISearchPrompt";
 import { getSiteOgImage } from "../../utils/routes";
@@ -247,7 +248,7 @@ function createSession(priorChatsSummary = "") {
 }
 
 function normalizeStoredMessage(message = {}) {
-  // Never persist base64 / preview blobs — text + metadata only.
+  // Persist opaque cache keys, never large image data in sessionStorage.
   return {
     id: message.id || createMessageId(message.role === "user" ? "user" : "ai"),
     role: message.role === "user" ? "user" : "ai",
@@ -256,6 +257,7 @@ function normalizeStoredMessage(message = {}) {
       id: image.id || image.name || "image",
       name: image.name || "Uploaded image",
       mimeType: image.mimeType || "image/jpeg",
+      ...(image.cacheKey ? { cacheKey: String(image.cacheKey) } : {}),
     })),
     suggestions: Array.isArray(message.suggestions) ? message.suggestions : [],
     inlineProducts: Array.isArray(message.inlineProducts) ? message.inlineProducts : [],
@@ -452,13 +454,17 @@ function renderInlineChips(text, key, visibleLength = text.length) {
   return parts.length ? [...parts, text.slice(cursor, shown)] : text.slice(0, shown);
 }
 
-function renderInlineMarkdown(text, keyPrefix, visibleLength = text.length) {
+function renderInlineMarkdown(text, keyPrefix, visibleLength = text.length, titleEnd = null) {
   return inlineMarkdownParts(text).map((part, index) => {
     if (visibleLength <= part.start) return null;
     const key = `${keyPrefix}-${index}`;
     const available = Math.max(0, visibleLength - (part.contentStart ?? part.start));
-    if (part.type === "strong") return <strong key={key}>{renderInlineMarkdown(part.content, key, available)}</strong>;
-    if (part.type === "em") return <em key={key}>{renderInlineMarkdown(part.content, key, available)}</em>;
+    const childEnd = titleEnd === null ? null : titleEnd - (part.contentStart ?? part.start);
+    if (part.type === "strong") {
+      const children = renderInlineMarkdown(part.content, key, available, childEnd);
+      return titleEnd === null ? <strong key={key}>{children}</strong> : <span key={key}>{children}</span>;
+    }
+    if (part.type === "em") return <em key={key}>{renderInlineMarkdown(part.content, key, available, childEnd)}</em>;
     if (part.type === "code") {
       if (visibleLength < part.end) return null;
       const value = part.content.trim();
@@ -467,8 +473,15 @@ function renderInlineMarkdown(text, keyPrefix, visibleLength = text.length) {
       return <code key={key}>{part.content}</code>;
     }
     // Keep link targets and markdown delimiters out of the unfinished text.
-    if (part.type === "link") return visibleLength >= part.end ? renderMessageLink(part, key) : null;
-    return renderInlineChips(part.content, key, available);
+    if (part.type === "link") {
+      if (visibleLength < part.end) return null;
+      const link = renderMessageLink(part, key);
+      return titleEnd !== null && part.start < titleEnd ? <strong key={key}>{link}</strong> : link;
+    }
+    if (titleEnd === null || childEnd <= 0) return renderInlineChips(part.content, key, available);
+    const boundary = Math.min(part.content.length, childEnd);
+    return <span key={key}><strong>{renderInlineChips(part.content.slice(0, boundary), `${key}-title`, available)}</strong>
+      {available > boundary ? renderInlineChips(part.content.slice(boundary), `${key}-description`, available - boundary) : null}</span>;
   });
 }
 
@@ -546,8 +559,8 @@ function plainMarkdownText(parts) {
   }).join("");
 }
 
-function thumbnailForProductLine(line, products) {
-  if (!products.length) return "";
+function productForLine(line, products) {
+  if (!products.length) return null;
   const parts = inlineMarkdownParts(line);
   const first = parts[0];
   const emphasized = first?.type === "strong" || first?.type === "em";
@@ -558,7 +571,7 @@ function thumbnailForProductLine(line, products) {
   // "Product Detail"/"View Product" links are actions, not product headings.
   if (firstTitle?.type === "link" && firstTitle.url.startsWith("/product/")
       && !/^(?:product details?|view (?:product|details?)|buy now|open link|see details?)$/i.test(firstTitle.label || "")) {
-    return products.find((product) => product.path === firstTitle.url)?.imageUrl || "";
+    return products.find((product) => product.path === firstTitle.url) || null;
   }
 
   const rawTitle = plainMarkdownText(titleParts)
@@ -570,7 +583,10 @@ function thumbnailForProductLine(line, products) {
   const beforePrice = normalizedProductTitle(rawTitle.split(/(?:₹|Rs\.?\s*\d|INR\s*\d)/i)[0]);
   const titleVariants = new Set([title, coreTitle, beforePrice].filter(Boolean));
   const descriptionPrefixes = rawTitle.split(/\s+[–—-]\s+|:\s+|\s+\|\s+/)
-    .slice(0, -1).map((_, index, pieces) => normalizedProductTitle(pieces.slice(0, index + 1).join(" ")));
+    .slice(0, -1).flatMap((_, index, pieces) => {
+      const prefix = pieces.slice(0, index + 1).join(" ");
+      return [normalizedProductTitle(prefix), normalizedProductTitle(prefix.replace(/\s*\([^()]*\)\s*$/, ""))];
+    });
 
   const ranked = products.map((product) => {
     if (!product.name) return { product, score: 0 };
@@ -584,8 +600,43 @@ function thumbnailForProductLine(line, products) {
     return { product, score: abbreviated ? 200 : 0 };
   }).filter(({ score }) => score > 0).sort((a, b) => b.score - a.score);
 
-  if (!ranked.length || ranked[0].score === ranked[1]?.score) return "";
-  return ranked[0].product.imageUrl || "";
+  if (!ranked.length || ranked[0].score === ranked[1]?.score) return null;
+  return ranked[0].product;
+}
+
+// Locate the title in the original markdown, preserving raw offsets for the
+// progressive reveal. A separator inside the actual catalogue title (e.g.
+// "Ceiling Fan – 400 RPM") is not a description separator.
+function productTitleBoundary(line, product) {
+  if (!product) return null;
+  const parts = inlineMarkdownParts(line);
+  const first = parts[0];
+  const emphasized = first?.type === "strong" || first?.type === "em";
+  const source = emphasized ? first.content : line;
+  const start = emphasized ? first.contentStart : 0;
+  const directLink = inlineMarkdownParts(source)[0];
+  if (directLink?.type === "link" && directLink.url === product.path) return start + directLink.end;
+  const normalize = (value) => normalizedProductTitle(plainMarkdownText(inlineMarkdownParts(value)).replace(/[*_]/g, ""));
+  const candidates = [];
+  for (const match of source.matchAll(/\s+[–—-]\s+|:\s+|\s+\|\s+|\s*[,;]?\s+(?:priced at|price(?:\s*:)?|MRP)\s*|\s*(?=₹|Rs\.?\s*\d|INR\s*\d)/gi)) {
+    if (!match.index) continue;
+    const prefix = source.slice(0, match.index).trimEnd();
+    // Parenthetical model identifiers are part of the product title.
+    if ((prefix.match(/\(/g) || []).length !== (prefix.match(/\)/g) || []).length) continue;
+    const name = normalize(prefix);
+    const core = normalize(prefix.replace(/\s*\([^()]*\)\s*$/, ""));
+    if (name === product.name || core === product.name) {
+      candidates.push({ end: prefix.length, score: 3 });
+    } else if (name.startsWith(`${product.name} `) && /\([^()]+\)\s*$/.test(prefix)) {
+      candidates.push({ end: prefix.length, score: 2 });
+    } else if (name.split(" ").length >= 3 && product.name.startsWith(`${core} `)) {
+      const rest = normalize(source.slice(match.index + match[0].length));
+      const catalogTail = product.name.slice(core.length).trim();
+      if (!rest || !catalogTail || !rest.startsWith(catalogTail.split(" ")[0])) candidates.push({ end: prefix.length, score: 1 });
+    }
+  }
+  candidates.sort((a, b) => b.score - a.score || a.end - b.end);
+  return start + (candidates[0]?.end ?? source.length);
 }
 
 function ProductListThumbnail({ imageUrl, number }) {
@@ -611,12 +662,12 @@ function ProductListThumbnail({ imageUrl, number }) {
 const EMPTY_REVEAL_PRODUCTS = [];
 
 const FormattedMessageRow = memo(function FormattedMessageRow({ row, visibleLength }) {
-  const { key, content, headingLevel, bullet, number, imageUrl, blank } = row;
+  const { key, content, headingLevel, bullet, number, imageUrl, productTitleEnd, blank } = row;
   if (blank) return <div className="ai-md-break" aria-hidden="true" />;
-  const rendered = renderInlineMarkdown(content, key, visibleLength);
+  const rendered = renderInlineMarkdown(content, key, visibleLength, productTitleEnd);
   if (imageUrl || bullet || number) {
     return (
-      <div className={`ai-md-list-item${number ? " numbered" : ""}${imageUrl ? " has-product-thumbnail" : ""}`}>
+      <div className={`ai-md-list-item${number ? " numbered" : ""}${imageUrl ? " has-product-thumbnail" : ""}${productTitleEnd !== null ? " has-product-title" : ""}`}>
         {imageUrl ? <ProductListThumbnail key={imageUrl} imageUrl={imageUrl} number={number} />
           : number ? <span>{number}.</span> : <span aria-hidden="true">•</span>}
         <p className={headingLevel ? `ai-md-heading level-${headingLevel}` : undefined}
@@ -643,7 +694,8 @@ const FormattedMessage = memo(function FormattedMessage({
       const bullet = trimmed.match(/^[-*•]\s+(.+)$/);
       const numbered = trimmed.match(/^(\d+)[.)]\s+(.+)$/);
       const titleText = heading?.[2] || bullet?.[1] || numbered?.[2] || trimmed;
-      const imageUrl = trimmed ? thumbnailForProductLine(titleText, products) : "";
+      const product = trimmed ? productForLine(titleText, products) : null;
+      const imageUrl = product?.imageUrl || "";
       const content = heading?.[2] || bullet?.[1] || numbered?.[2] || (imageUrl ? trimmed : line);
       const contentOffset = heading || bullet || numbered || imageUrl
         ? line.length - line.trimStart().length + trimmed.length - content.length : 0;
@@ -656,6 +708,7 @@ const FormattedMessage = memo(function FormattedMessage({
         bullet: Boolean(bullet),
         number: numbered?.[1],
         imageUrl,
+        productTitleEnd: product ? productTitleBoundary(content, product) : null,
         blank: !trimmed,
       };
     });
@@ -681,7 +734,8 @@ const SentUserMessage = memo(function SentUserMessage({ message }) {
     .filter((image) => image.preview)
     .map((image) => ({ id: image.id, src: image.preview, label: image.name || "Uploaded image" })),
   [attachments]);
-  const unavailable = attachments.length - photos.length;
+  const loading = attachments.filter((image) => image.cacheKey && !image.preview && !image.cacheMissing).length;
+  const unavailable = attachments.length - photos.length - loading;
   const closePreview = useCallback(() => setPreviewIndex(null), []);
   const hasText = Boolean(String(message.text || "").trim());
 
@@ -713,10 +767,22 @@ const SentUserMessage = memo(function SentUserMessage({ message }) {
           ))}
         </div>
       )}
+      {loading > 0 && (
+        <div className="ai-sent-image-unavailable" role="status">
+          <Images size={14} aria-hidden="true" />
+          <span>Restoring {loading === 1 ? "image" : `${loading} images`}…</span>
+        </div>
+      )}
       {unavailable > 0 && (
         <div className="ai-sent-image-unavailable">
           <Images size={14} aria-hidden="true" />
           <span>{unavailable === 1 ? "1 image" : `${unavailable} images`} · preview unavailable after reload</span>
+        </div>
+      )}
+      {message.imageCacheFailed && (
+        <div className="ai-sent-image-unavailable" role="status">
+          <Images size={14} aria-hidden="true" />
+          <span>Image storage unavailable; previews may not survive reload.</span>
         </div>
       )}
       {hasText && (
@@ -866,10 +932,51 @@ export function ScienceAIPage() {
 
   useEffect(() => () => window.cancelAnimationFrame(revealTimer.current), []);
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => saveScienceAIState(chatState), 500);
-    return () => window.clearTimeout(timer);
+  // Flush metadata with the committed render, including immediately after Send.
+  // Large image bytes are written separately to IndexedDB.
+  useLayoutEffect(() => {
+    saveScienceAIState(chatState);
   }, [chatState]);
+
+  useEffect(() => {
+    const keys = messages.flatMap((message) => (message.images || [])
+      .filter((image) => image.cacheKey && !image.preview && !image.cacheMissing)
+      .map((image) => image.cacheKey));
+    if (!keys.length) return undefined;
+    let active = true;
+    restoreSentImages(keys).catch(() => new Map()).then((found) => {
+      if (!active) return;
+      const requested = new Set(keys);
+      setChatState((current) => ({
+        ...current,
+        sessions: current.sessions.map((item) => item.id !== session.id ? item : {
+          ...item,
+          messages: item.messages.map((message) => ({
+            ...message,
+            images: (message.images || []).map((image) => {
+              if (image.preview || !requested.has(image.cacheKey)) return image;
+              const preview = found.get(image.cacheKey);
+              return preview ? { ...image, preview, base64: preview.split(",")[1] }
+                : { ...image, cacheMissing: true };
+            }),
+          })),
+        }),
+      }));
+    });
+    return () => { active = false; };
+  }, [messages, session.id]);
+
+  // Explicit deletion and session eviction release their cached attachments.
+  const previousCacheKeys = useRef(null);
+  useEffect(() => {
+    const keys = new Set(sessions.flatMap((item) => item.messages.flatMap((message) =>
+      (message.images || []).map((image) => image.cacheKey).filter(Boolean))));
+    if (previousCacheKeys.current) {
+      const removed = [...previousCacheKeys.current].filter((key) => !keys.has(key));
+      void removeCachedImages(removed).catch(() => {});
+    }
+    previousCacheKeys.current = keys;
+  }, [sessions]);
 
   useEffect(() => {
     localStorage.setItem("pulse-ai-theme", theme);
@@ -1111,7 +1218,18 @@ export function ScienceAIPage() {
     const reply = { sessionId: targetSessionId };
     activeReply.current = reply;
     setReplyStatus({ ...reply, text: REPLY_STATUS.thinking });
-    const userMessage = { id: createMessageId("user"), role: "user", text, images };
+    const messageId = createMessageId("user");
+    const sentImages = images.map((image) => ({ ...image, cacheKey: `${messageId}:${image.id}` }));
+    const userMessage = { id: messageId, role: "user", text, images: sentImages };
+    // Storage is independent of the AI request; a disabled/full browser cache
+    // must not stop a customer from sending an image.
+    void cacheSentImages(sentImages).catch(() => {
+      updateSessionById(targetSessionId, (targetSession) => ({
+        ...targetSession,
+        messages: targetSession.messages.map((message) => message.id === messageId
+          ? { ...message, imageCacheFailed: true } : message),
+      }));
+    });
     const shouldTitle = session.titleGenerated !== true;
     updateSessionById(targetSessionId, (targetSession) => ({
       ...targetSession,
@@ -1286,7 +1404,7 @@ export function ScienceAIPage() {
         </a>
         <button type="button" onClick={newChat}><Plus size={16} /> New Chat</button>
         <button type="button" onClick={deleteChat} className="ai-delete-chat"><Trash2 size={16} /> Delete Current Chat</button>
-        <p className="ai-session-storage-note">Temporary chats stay in this tab and clear when the tab is closed.</p>
+        <p className="ai-session-storage-note">Temporary chats stay in this tab. Sent images are cached on this device for reloads.</p>
         <div className="ai-session-list" aria-label="Temporary chats">
           {sessions.map((item) => {
             const isActive = item.id === session.id;
@@ -1428,6 +1546,8 @@ export function ScienceAIPage() {
             attachments={images}
             viewportHeight={visualViewport.height}
             onRemoveAttachment={(id) => setImages((current) => current.filter((item) => item.id !== id))}
+            onEditAttachment={(id, edited) => setImages((current) => current.map((item) =>
+              item.id === id ? { ...item, ...edited } : item))}
             disabled={busy || uploading}
             busy={busy || uploading}
             className="pulse-ai-composer-shell"

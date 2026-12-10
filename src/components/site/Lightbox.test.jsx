@@ -118,3 +118,18 @@ test("horizontal swipe changes selected image without toggling zoom; vertical ge
     expect(fixture.dialog().querySelector(".lightbox-image-stage").classList.contains("is-zoomed")).toBe(false);
   } finally { fixture.dispose(); }
 });
+
+test("single tap hides and restores the lightweight controls without zooming", async () => {
+  const fixture = await mount({ showCounter: true });
+  try {
+    const dialog = fixture.dialog();
+    const stage = dialog.querySelector(".lightbox-image-stage");
+    expect(dialog.querySelector('[aria-label="Markup"]')).toBeNull();
+    await act(async () => stage.click());
+    expect(dialog.querySelector(".lightbox-toolbar").classList.contains("is-hidden")).toBe(true);
+    expect(dialog.querySelector(".lightbox-counter").classList.contains("is-hidden")).toBe(true);
+    expect(stage.classList.contains("is-zoomed")).toBe(false);
+    await act(async () => stage.click());
+    expect(dialog.querySelector(".lightbox-toolbar").classList.contains("is-hidden")).toBe(false);
+  } finally { fixture.dispose(); }
+});

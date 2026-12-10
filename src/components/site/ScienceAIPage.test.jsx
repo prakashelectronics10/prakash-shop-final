@@ -1,14 +1,26 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { apiRequest } from "../../api/client";
+import { cacheSentImages, restoreSentImages, removeCachedImages } from "../../utils/pulseImageHistory";
 import { CartProvider } from "../../context/CartContext";
 import { ScienceAIPage } from "./ScienceAIPage";
 
+jest.mock("../../utils/pulseImageHistory", () => ({
+  cacheSentImages: jest.fn().mockResolvedValue(undefined),
+  restoreSentImages: jest.fn().mockResolvedValue(new Map()),
+  removeCachedImages: jest.fn().mockResolvedValue(undefined),
+}));
 jest.mock("./PulseOrbAnimation", () => ({ PulseOrbAnimation: () => null }));
 jest.mock("../../api/client", () => ({
   ...jest.requireActual("../../api/client"),
   apiRequest: jest.fn(),
 }));
+
+beforeEach(() => {
+  cacheSentImages.mockResolvedValue(undefined);
+  restoreSentImages.mockResolvedValue(new Map());
+  removeCachedImages.mockResolvedValue(undefined);
+});
 
 test("renders shop, product and service link chips without a SiteDataProvider", async () => {
   const container = document.createElement("div");
@@ -673,5 +685,96 @@ test("restored image-only messages display attachment metadata instead of an emp
     act(() => root.unmount());
     sessionStorage.removeItem(storageKey);
     globalThis.IS_REACT_ACT_ENVIRONMENT = oldActEnvironment;
+  }
+});
+
+test("product descriptions outside the title are not bold even in a wholly emphasized model response", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const storageKey = "prakash:pulse-ai-sessions:v2";
+  const oldActEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  sessionStorage.setItem(storageKey, JSON.stringify({ activeSessionId: "product-weight", sessions: [{
+    id: "product-weight", messages: [{ role: "user", text: "Speakers" }, {
+      role: "ai",
+      text: [
+        "1. **Bluetooth speaker with Mic (Party Mic 124) – Black cylindrical speaker, priced at ₹799 (MRP ₹999).**",
+        "2. **Bluetooth sound box (MZ A005)** – **Rugged portable speaker**, priced at ₹274.",
+        "3. **Polar Megamite Ceiling Fan – 400 RPM (Brown)** – High speed motor.",
+        "- **Warranty:** 2 years.",
+      ].join("\n"),
+      inlineProducts: [
+        { name: "Bluetooth speaker with Mic", slug: "mic", imageUrl: "/mic.webp" },
+        { name: "Bluetooth sound box", slug: "box", imageUrl: "/box.webp" },
+        { name: "Polar Megamite Ceiling Fan – 400 RPM with 2 years of warranty.", slug: "fan", imageUrl: "/fan.webp" },
+      ],
+    }],
+  }] }));
+  try {
+    await act(async () => root.render(<CartProvider><ScienceAIPage /></CartProvider>));
+    const [mic, box, fan, warranty] = container.querySelectorAll(".ai-message.ai .ai-md-list-item");
+    expect(mic.querySelector("img").src).toContain("/mic.webp");
+    expect([...mic.querySelectorAll("strong")].map((el) => el.textContent).join("")).toBe("Bluetooth speaker with Mic (Party Mic 124)");
+    expect(mic.querySelector(".ai-md-price").closest("strong")).toBeNull();
+    expect(mic.textContent).toContain("Black cylindrical speaker");
+    expect(box.querySelector("strong").textContent).toBe("Bluetooth sound box (MZ A005)");
+    expect([...box.querySelectorAll("strong")].map((el) => el.textContent).join("")).not.toContain("Rugged");
+    expect(fan.querySelector("strong").textContent).toBe("Polar Megamite Ceiling Fan – 400 RPM (Brown)");
+    expect(warranty.querySelector("strong").textContent).toBe("Warranty:");
+  } finally {
+    act(() => root.unmount());
+    sessionStorage.removeItem(storageKey);
+    globalThis.IS_REACT_ACT_ENVIRONMENT = oldActEnvironment;
+  }
+});
+
+test("sent image bytes restore after remount, remain read-only, and are removed with the chat", async () => {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  let root = createRoot(container);
+  const oldAct = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  const key = "prakash:pulse-ai-sessions:v2";
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const cache = new Map();
+  cacheSentImages.mockImplementation(async (images) => images.forEach((image) => cache.set(image.cacheKey, image.preview)));
+  restoreSentImages.mockImplementation(async (keys) => new Map(keys.filter((id) => cache.has(id)).map((id) => [id, cache.get(id)])));
+  removeCachedImages.mockImplementation(async (keys) => keys.forEach((id) => cache.delete(id)));
+  sessionStorage.removeItem(key);
+  apiRequest.mockResolvedValue({ data: { response: "Photo checked." } });
+  try {
+    await act(async () => root.render(<CartProvider><ScienceAIPage /></CartProvider>));
+    const picker = container.querySelector('input[type="file"][multiple]');
+    Object.defineProperty(picker, "files", { configurable: true, value: [new File(["test-photo"], "test.png", { type: "image/png" })] });
+    await act(async () => {
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    await act(async () => container.querySelector(".pulse-ai-send").click());
+    expect(cache.size).toBe(1);
+    const saved = JSON.parse(sessionStorage.getItem(key)).sessions[0].messages.find((message) => message.role === "user");
+    expect(saved.images[0].cacheKey).toBe([...cache.keys()][0]);
+    expect(saved.images[0].base64).toBeUndefined();
+    expect(saved.images[0].preview).toBeUndefined();
+    act(() => root.unmount());
+    root = createRoot(container);
+    await act(async () => root.render(<CartProvider><ScienceAIPage /></CartProvider>));
+    const sent = container.querySelector(".ai-sent-image");
+    expect(sent.getAttribute("src")).toBe("data:image/png;base64,dGVzdC1waG90bw==");
+    expect(container.querySelector(".ai-sent-image-unavailable")).toBeNull();
+    await act(async () => container.querySelector(".ai-sent-image-tile").click());
+    const viewer = document.body.querySelector(".lightbox-dialog");
+    expect(viewer.querySelector('[aria-label="Markup"]')).toBeNull();
+    await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+    await act(async () => container.querySelector(".ai-delete-chat").click());
+    expect(cache.size).toBe(0);
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    sessionStorage.removeItem(key);
+    apiRequest.mockReset();
+    cacheSentImages.mockReset().mockResolvedValue(undefined);
+    restoreSentImages.mockReset().mockResolvedValue(new Map());
+    removeCachedImages.mockReset().mockResolvedValue(undefined);
+    globalThis.IS_REACT_ACT_ENVIRONMENT = oldAct;
   }
 });

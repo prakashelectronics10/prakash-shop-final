@@ -381,3 +381,71 @@ test("single uploaded image preview hides the image counter", async () => {
     expect(dialog.querySelectorAll("button")).toHaveLength(1);
   } finally { fixture.dispose(); }
 });
+
+test("composer markup has working pen, shapes, eraser, undo and saves the selected image", async () => {
+  const original = { id: "edit", name: "part.png", preview: "data:image/png;base64,YQ==", base64: "YQ==", mimeType: "image/png" };
+  const editedPreview = "data:image/png;base64,YmFy";
+  const onEdit = jest.fn();
+  function Editable() {
+    const [attachments, setAttachments] = useState([original]);
+    return <ControlledComposer hasAttachments attachments={attachments} onEditAttachment={(id, edited) => {
+      onEdit(id, edited);
+      setAttachments((current) => current.map((item) => item.id === id ? { ...item, ...edited } : item));
+    }} />;
+  }
+  const fixture = mountComposer(<Editable />);
+  const ctx = Object.fromEntries(["clearRect", "save", "restore", "beginPath", "arc", "fill", "stroke", "moveTo", "lineTo", "rect", "ellipse", "closePath", "bezierCurveTo", "drawImage"].map((name) => [name, jest.fn()]));
+  const contextSpy = jest.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(ctx);
+  const exportSpy = jest.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue(editedPreview);
+  try {
+    await fixture.render();
+    await act(async () => fixture.container.querySelector('[aria-label="Preview part.png"]').click());
+    const viewer = document.body.querySelector(".lightbox-dialog");
+    const stage = viewer.querySelector(".lightbox-image-stage");
+    expect(viewer.querySelector('[aria-label="Markup"]')).not.toBeNull();
+    await act(async () => stage.click());
+    expect(viewer.querySelector(".lightbox-toolbar").classList.contains("is-hidden")).toBe(true);
+    await act(async () => stage.click());
+    await act(async () => viewer.querySelector('[aria-label="Markup"]').click());
+    const editor = viewer.querySelector(".pulse-markup");
+    const img = editor.querySelector("img");
+    const canvas = editor.querySelector("canvas");
+    const rect = { x: 0, y: 0, left: 0, top: 0, right: 320, bottom: 240, width: 320, height: 240 };
+    editor.querySelector(".pulse-markup-stage").getBoundingClientRect = () => rect;
+    canvas.getBoundingClientRect = () => rect;
+    Object.defineProperties(img, { naturalWidth: { value: 640 }, naturalHeight: { value: 480 } });
+    await act(async () => img.dispatchEvent(new Event("load")));
+    const save = [...editor.querySelectorAll("button")].find((button) => button.textContent === "Save");
+    expect(save.disabled).toBe(true);
+    const gesture = async (from, to) => {
+      const dispatch = (type, point) => {
+        const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: point[0], clientY: point[1], button: 0 });
+        Object.defineProperties(event, { pointerId: { value: 1 }, pointerType: { value: "touch" } });
+        canvas.dispatchEvent(event);
+      };
+      await act(async () => {
+        dispatch("pointerdown", from);
+        dispatch("pointermove", to);
+        dispatch("pointerup", to);
+        jest.advanceTimersByTime(20);
+      });
+    };
+    await gesture([80, 70], [200, 160]);
+    expect(save.disabled).toBe(false);
+    expect(ctx.lineTo).toHaveBeenCalled();
+    await act(async () => editor.querySelector('[aria-label="Shapes"]').click());
+    expect(editor.querySelectorAll(".pulse-markup-shapes button")).toHaveLength(8);
+    await act(async () => editor.querySelector('[aria-label="Rectangle"]').click());
+    await gesture([100, 100], [230, 180]);
+    expect(ctx.rect).toHaveBeenCalled();
+    await act(async () => editor.querySelector('[aria-label="Eraser"]').click());
+    await gesture([110, 110], [220, 170]);
+    await act(async () => editor.querySelector('[aria-label="Undo"]').click());
+    await act(async () => { save.click(); jest.advanceTimersByTime(40); });
+    await act(async () => { jest.advanceTimersByTime(40); });
+    expect(onEdit).toHaveBeenCalledWith("edit", { preview: editedPreview, base64: "YmFy", mimeType: "image/png" });
+    expect(fixture.container.querySelector(".pulse-attachment-open img").src).toBe(editedPreview);
+    expect(viewer.querySelector(".pulse-markup")).toBeNull();
+    expect(ctx.drawImage).toHaveBeenCalledTimes(2);
+  } finally { fixture.dispose(); contextSpy.mockRestore(); exportSpy.mockRestore(); }
+});

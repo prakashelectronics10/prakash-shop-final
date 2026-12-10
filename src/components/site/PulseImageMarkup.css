@@ -1,0 +1,198 @@
+/* Pulse's own blue-accented, frosted toolkit floats above an unclipped photo. */
+.pulse-markup {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  isolation: isolate;
+  overflow: hidden;
+  color: #f4f8ff;
+  --markup-glass: rgba(24, 42, 62, .64);
+  --markup-border: rgba(255, 255, 255, .24);
+}
+.pulse-markup-glass {
+  color: inherit;
+  background: var(--markup-glass);
+  border: 1px solid var(--markup-border);
+  -webkit-backdrop-filter: blur(18px) saturate(135%);
+  backdrop-filter: blur(18px) saturate(135%);
+  box-shadow: 0 4px 16px rgba(10, 24, 45, .14);
+}
+.pulse-markup button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  min-width: 42px;
+  min-height: 42px;
+  padding: 0;
+  border-radius: 14px;
+  background: transparent;
+  transition: background-color .15s, opacity .15s;
+}
+.pulse-markup button.pulse-markup-glass { background: var(--markup-glass); border: 1px solid var(--markup-border); }
+.pulse-markup button:disabled { opacity: .45; cursor: default; }
+.pulse-markup button:focus-visible, .pulse-markup input:focus-visible { outline: 2px solid #9dccff; outline-offset: 2px; }
+.pulse-markup button[aria-pressed="true"] { background: rgba(148, 202, 255, .25); color: #d1e8ff; }
+.pulse-markup-toolbar {
+  position: absolute;
+  z-index: 5;
+  top: max(12px, env(safe-area-inset-top));
+  left: max(12px, env(safe-area-inset-left));
+  right: max(12px, env(safe-area-inset-right));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 9px;
+}
+.pulse-markup .pulse-markup-control { width: 46px; height: 46px; border-radius: 16px; }
+.pulse-markup-tools { display: flex; align-items: center; gap: 3px; padding: 4px; border-radius: 18px; }
+.pulse-markup .pulse-markup-save { min-width: 66px; padding: 0 14px; min-height: 44px; font-size: 15px; font-weight: 700; border-radius: 15px; background: rgba(24, 112, 188, .82); }
+.pulse-markup-shapes {
+  z-index: 6;
+  position: absolute;
+  top: calc(max(12px, env(safe-area-inset-top)) + 64px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(calc(100% - 24px), 330px);
+  border-radius: 20px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 8px;
+  gap: 5px;
+}
+.pulse-markup-shapes button { width: 100%; height: 45px; }
+.pulse-markup-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0; /* measured stage is the same viewport used to fit the photo */
+  touch-action: none;
+}
+.pulse-markup-photo { position: relative; flex: none; transform-origin: center; }
+.pulse-markup-photo img { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; user-select: none; }
+.pulse-markup-photo canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+.pulse-markup-thickness {
+  position: absolute;
+  z-index: 4;
+  left: max(8px, env(safe-area-inset-left));
+  top: 50%;
+  transform: translateY(-50%);
+  border-radius: 14px;
+  padding: 8px 5px;
+  display: grid;
+  place-items: center;
+}
+.pulse-markup-thickness input {
+  writing-mode: vertical-lr;
+  direction: rtl;
+  width: 25px;
+  height: clamp(82px, 24dvh, 180px);
+  accent-color: #9dccff;
+  cursor: pointer;
+  margin: 0;
+}
+.pulse-markup-zoom {
+  position: absolute;
+  z-index: 4;
+  right: max(8px, env(safe-area-inset-right));
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 15px;
+}
+.pulse-markup-zoom button { min-width: 32px; min-height: 34px; border-radius: 10px; }
+.pulse-markup-bottom {
+  position: absolute;
+  z-index: 5;
+  left: max(12px, env(safe-area-inset-left));
+  right: max(12px, env(safe-area-inset-right));
+  bottom: max(12px, env(safe-area-inset-bottom));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.pulse-markup-palette {
+  display: flex;
+  align-items: center;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 8px;
+  padding: 7px;
+  border-radius: 18px;
+  min-width: 0;
+  touch-action: pan-x;
+}
+.pulse-markup-palette::-webkit-scrollbar { display: none; }
+.pulse-markup-palette button {
+  width: 32px; height: 32px; min-width: 32px; min-height: 32px; border-radius: 50%;
+  background: var(--ink); border: 1px solid rgba(255, 255, 255, .45);
+}
+.pulse-markup-palette button[aria-pressed="true"] {
+  background: var(--ink);
+  border: 3px solid #9dccff;
+  box-shadow: 0 0 0 1px rgba(21, 72, 128, .6);
+}
+.pulse-markup-custom {
+  flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%;
+  background: conic-gradient(#a855f7, #ef4444, #facc15, #16a34a, #38bdf8, #a855f7);
+  padding: 3px;
+}
+.pulse-markup-custom input {
+  width: 100%; height: 100%; min-width: 0; border: none; padding: 0; border-radius: 50%; overflow: hidden; background: transparent; cursor: pointer;
+}
+.pulse-markup-custom input::-webkit-color-swatch-wrapper { padding: 0; }
+.pulse-markup-custom input::-webkit-color-swatch { border: none; border-radius: 50%; }
+.pulse-markup-custom input::-moz-color-swatch { border: none; border-radius: 50%; }
+.pulse-markup-error { position: absolute; z-index: 8; bottom: 76px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 24px); padding: 10px 16px; border-radius: 12px; background: #7f1d1d; color: white; font-size: 13px; }
+.pulse-markup-spinner { animation: pulse-markup-spin .8s linear infinite; }
+@keyframes pulse-markup-spin { to { transform: rotate(360deg); } }
+@media (min-width: 769px) {
+  .pulse-markup-stage { inset: 0 clamp(32px, 8vw, 120px); }
+  .pulse-markup-toolbar { left: 24px; right: 24px; }
+  .pulse-markup-thickness { left: 20px; }
+  .pulse-markup-zoom { right: 20px; }
+}
+@media (max-width: 360px) {
+  .pulse-markup-toolbar { gap: 5px; left: 8px; right: 8px; }
+  .pulse-markup-tools { gap: 1px; padding: 3px; }
+  .pulse-markup-tools button { min-width: 38px; }
+  .pulse-markup .pulse-markup-save { min-width: 58px; padding: 0 9px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pulse-markup button { transition: none; }
+}
+@supports not (writing-mode: vertical-lr) {
+  .pulse-markup-thickness { width: 33px; height: 150px; }
+  .pulse-markup-thickness input { width: 134px; height: 24px; transform: rotate(-90deg); direction: ltr; }
+}
+@media (max-height: 430px) and (orientation: landscape) {
+  .pulse-markup-thickness input { height: 92px; }
+  .pulse-markup-toolbar { top: 6px; }
+  .pulse-markup-bottom { bottom: 6px; }
+}
+.pulse-markup-thickness {
+  width: 36px;
+  height: clamp(100px, 26vh, 192px);
+  padding: 0;
+}
+.pulse-markup-thickness input {
+  writing-mode: horizontal-tb;
+  direction: ltr;
+  width: clamp(84px, 23vh, 172px);
+  height: 25px;
+  max-width: none;
+  transform: rotate(-90deg);
+  position: absolute;
+}
+@media (max-height: 430px) and (orientation: landscape) {
+  .pulse-markup-thickness { height: 110px; }
+  .pulse-markup-thickness input { width: 94px; height: 25px; }
+}

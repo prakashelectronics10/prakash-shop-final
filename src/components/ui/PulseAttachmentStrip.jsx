@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { Lightbox } from "../site/Lightbox";
 
-export function PulseAttachmentStrip({ attachments, onRemove, disabled }) {
+export function PulseAttachmentStrip({ attachments, onRemove, onEdit, disabled }) {
   const [selectedId, setSelectedId] = useState(null);
   const returnFocus = useRef(null);
   const items = useMemo(() => attachments.map((image) => ({
@@ -36,7 +36,7 @@ export function PulseAttachmentStrip({ attachments, onRemove, disabled }) {
           </div>
         ))}
       </div>
-      <Lightbox items={items} showCounter={items.length > 1} index={selectedIndex < 0 ? null : selectedIndex} onClose={close} onIndexChange={selectIndex} />
+      <Lightbox items={items} showCounter={items.length > 1} index={selectedIndex < 0 ? null : selectedIndex} onClose={close} onIndexChange={selectIndex} onMarkup={disabled ? undefined : onEdit} />
     </div>
   );
 }
