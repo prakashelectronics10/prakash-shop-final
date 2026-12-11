@@ -31,7 +31,7 @@ export function readStartupProduct() {
 export function readPulseAIStartupPrompt() {
   if (typeof window === "undefined") return "";
   const product = readStartupProduct();
-  if (product) return `Tell me about ${product.name}. What are its key features, price and availability?`;
+  if (product) return `Tell me about ${product.name.replace(/[.!?]+$/u, "").trim() || "this product"}. What are its key features, price and availability?`;
   if (window.location.hash === GREETING_HASH) return "Hi Pulse AI! What can you help me with?";
   if (window.location.hash !== PROMPT_HASH) return "";
   try {

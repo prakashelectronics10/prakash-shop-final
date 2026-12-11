@@ -14,6 +14,8 @@ test("Ask AI links preserve the precise listing ID, catalogue and escaped name",
     expect(readStartupProduct()).toEqual({ id, collection: "project-parts", name: "Fan & Light #1" });
     expect(consumePulseAIStartupPrompt()).toContain("Fan & Light #1");
     expect(consumePulseAIStartupPrompt()).toBe("");
+    window.history.replaceState({}, "", productAskAIPath({ ...product, name: "Polar Fan." }, "shop-products"));
+    expect(consumePulseAIStartupPrompt()).toBe("Tell me about Polar Fan. What are its key features, price and availability?");
     expect(productAskAIPath(product, "bad-catalog")).toBe("");
     expect(renderToStaticMarkup(<ProductAskAI product={{ name: "Fan" }} collection="shop-products" />)).toBe("");
   } finally {
