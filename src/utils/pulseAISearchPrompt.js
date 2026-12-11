@@ -11,8 +11,19 @@ export function openPulseAIWithSearchPrompt(value) {
   window.location.assign(`/pulse-ai${PROMPT_HASH}`);
 }
 
+export function readStartupProduct() {
+  if (typeof window === "undefined" || !window.location.hash.startsWith("#product?")) return null;
+  const params = new URLSearchParams(window.location.hash.slice("#product?".length));
+  const id = params.get("id");
+  const collection = params.get("collection");
+  if (!/^[0-9a-f]{24}$/i.test(id) || !["shop-products", "project-parts"].includes(collection)) return null;
+  return { id, collection, name: (params.get("name") || "this product").trim().slice(0, 200) };
+}
+
 export function readPulseAIStartupPrompt() {
   if (typeof window === "undefined") return "";
+  const product = readStartupProduct();
+  if (product) return `Tell me about ${product.name}. What are its key features, price and availability?`;
   if (window.location.hash === GREETING_HASH) return "Hi Pulse AI! What can you help me with?";
   if (window.location.hash !== PROMPT_HASH) return "";
   try {

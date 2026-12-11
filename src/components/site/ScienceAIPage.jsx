@@ -9,7 +9,7 @@ import { notifyCartResult } from "../../utils/cartToast";
 import { couponOrderItems, getAppliedCouponCode } from "../../utils/coupons";
 import { cacheSentImages, restoreSentImages, removeCachedImages } from "../../utils/pulseImageHistory";
 import { formatINR } from "../../utils/productPricing";
-import { consumePulseAIStartupPrompt, readPulseAIStartupPrompt } from "../../utils/pulseAISearchPrompt";
+import { consumePulseAIStartupPrompt, readPulseAIStartupPrompt, readStartupProduct } from "../../utils/pulseAISearchPrompt";
 import { getSiteOgImage } from "../../utils/routes";
 import { AIChatInput } from "../ui/AIChatInput";
 import AITextLoading from "../ui/ai-text-loading";
@@ -289,6 +289,7 @@ function normalizeStoredSession(session = {}) {
   );
   const titleGenerated = session.titleGenerated === true || inferredGeneratedTitle;
   return {
+    productContext: session.productContext || undefined,
     id: session.id || `chat-${Date.now()}`,
     title: isLegacyCopiedTitle
       ? "Pulse AI Chat"
@@ -828,10 +829,11 @@ export function ScienceAIPage() {
     const state = loadScienceAIState();
     if (!readPulseAIStartupPrompt()) return state;
 
+    const productContext = readStartupProduct();
     const activeSession = state.sessions.find((item) => item.id === state.activeSessionId);
-    if (!activeSession?.messages.some((message) => message.role === "user")) return state;
+    if (!productContext && !activeSession?.messages.some((message) => message.role === "user")) return state;
 
-    const nextSession = createSession();
+    const nextSession = { ...createSession(), productContext };
     return {
       activeSessionId: nextSession.id,
       sessions: [nextSession, ...state.sessions].slice(0, MAX_TEMPORARY_CHAT_SESSIONS),
@@ -1252,6 +1254,7 @@ export function ScienceAIPage() {
         },
         body: JSON.stringify({
           message: text,
+          productContext: session.productContext && { id: session.productContext.id, collection: session.productContext.collection },
           images: images.map((image) => ({
             base64: image.base64,
             mimeType: image.mimeType,
@@ -1311,7 +1314,7 @@ export function ScienceAIPage() {
         setBusy(false);
       }
     }
-  }, [addAssistantMessage, cartItems, conversationHistory, conversationMemory, finishReplyReveal, followLatest, images, input, session.id, session.titleGenerated, updateSessionById]);
+  }, [addAssistantMessage, cartItems, conversationHistory, conversationMemory, finishReplyReveal, followLatest, images, input, session.id, session.titleGenerated, session.productContext, updateSessionById]);
 
   useEffect(() => {
     const prompt = consumePulseAIStartupPrompt();

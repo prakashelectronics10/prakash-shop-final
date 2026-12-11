@@ -3924,6 +3924,14 @@ function ShopProductsManager({ products, metaCatalog, runAction, busy }) {
   const [openId, setOpenId] = useState("");
   const [imageUploading, setImageUploading] = useState(false);
   const batch = useBatchSelection(products);
+  const categorySuggestions = useMemo(() => {
+    const names = new Map();
+    for (const product of products) {
+      const name = product.category?.trim();
+      if (name && !names.has(name.toLowerCase())) names.set(name.toLowerCase(), name);
+    }
+    return [...names.values()].sort((a, b) => a.localeCompare(b));
+  }, [products]);
 
   const reset = () => {
     setEditingId("");
@@ -4118,7 +4126,7 @@ function ShopProductsManager({ products, metaCatalog, runAction, busy }) {
           <Input aiField="slug" label="Slug (optional)" value={form.slug} onChange={(slug) => setForm({ ...form, slug })} />
         </div>
         <div className="three-col">
-          <Input aiField="category" label="Category" value={form.category} onChange={(category) => setForm({ ...form, category })} />
+          <SuggestField aiField="category" label="Category" suggestions={categorySuggestions} placeholder="Type a category" stacked value={form.category} onChange={(category) => setForm({ ...form, category })} />
           <QuantityControl label="Quantity" value={form.quantity} onChange={(quantity) => setForm({ ...form, quantity })} />
           <Input label="Display Order" type="number" value={form.displayOrder} onChange={(displayOrder) => setForm({ ...form, displayOrder })} />
         </div>
@@ -5749,7 +5757,7 @@ function Input({ label, value, onChange, type = "text", placeholder = "", aiFiel
   );
 }
 
-function SuggestField({ label, value, onChange, suggestions = [], placeholder = "Type or select", aiField }) {
+function SuggestField({ label, value, onChange, suggestions = [], placeholder = "Type or select", aiField, stacked = false }) {
   const id = useId();
   const listId = `suggest-${label.replace(/\s+/g, "-").toLowerCase()}`;
   const options = suggestions.filter(Boolean);
@@ -5757,7 +5765,7 @@ function SuggestField({ label, value, onChange, suggestions = [], placeholder = 
   return (
     <div className="field suggest-field">
       <DraftLabel field={aiField} htmlFor={id}>{label}</DraftLabel>
-      <div className="suggest-field-controls">
+      <div className={stacked ? "suggest-field-controls suggest-field-stacked" : "suggest-field-controls"}>
         <input id={id}
           list={listId}
           value={value ?? ""}
@@ -5771,7 +5779,7 @@ function SuggestField({ label, value, onChange, suggestions = [], placeholder = 
             if (event.target.value) onChange(event.target.value);
           }}
         >
-          <option value="">Existing...</option>
+          <option value="">{stacked ? "Choose an existing category" : "Existing..."}</option>
           {options.map((option) => (
             <option key={option} value={option}>{option}</option>
           ))}

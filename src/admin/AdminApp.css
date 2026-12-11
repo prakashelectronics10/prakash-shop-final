@@ -3738,3 +3738,5 @@ button.stat-card:focus-visible {
 }
 .listing-draft-label .listing-draft-button:disabled { opacity: .55; cursor: default; }
 .listing-draft-error { grid-column: 1 / -1; font-size: 12px; color: var(--text); }
+
+.suggest-field-controls.suggest-field-stacked { grid-template-columns: 1fr; }

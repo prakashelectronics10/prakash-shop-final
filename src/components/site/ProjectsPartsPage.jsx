@@ -8,6 +8,7 @@ import { useSwipeNavigation } from "../../hooks/useSwipeNavigation";
 import { Navbar } from "./Navbar";
 import { Footer } from "./Footer";
 import { OptimizedImage } from "./OptimizedImage";
+import { ProductAskAI } from "./ProductAskAI";
 import { ProductShareButton } from "./ProductShareButton";
 import { ProductPriceDisplay } from "./ProductPriceDisplay";
 import { ProductTagStrip } from "./ProductTagStrip";
@@ -726,6 +727,7 @@ export function ProjectPartDetailPage() {
             <div className="part-detail-content">
               <p className="parts-kicker"><Zap size={16} /> Wiring accessory</p>
               <h1>{part.name}</h1>
+              <ProductAskAI product={part} collection={"project-parts"} />
               <div className="detail-meta-row">
                 <span className="detail-meta-chip">
                   <Tag size={14} aria-hidden="true" />

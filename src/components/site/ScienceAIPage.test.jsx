@@ -778,3 +778,37 @@ test("sent image bytes restore after remount, remain read-only, and are removed 
     globalThis.IS_REACT_ACT_ENVIRONMENT = oldAct;
   }
 });
+
+test("a product detail link sends one grounded question and keeps its product in the chat after refresh", async () => {
+  const id = "64ac00000000000000000001";
+  const container = document.createElement("div");
+  let root = createRoot(container);
+  const originalUrl = window.location.href;
+  const key = "prakash:pulse-ai-sessions:v2";
+  const originalAct = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  sessionStorage.removeItem(key);
+  apiRequest.mockReset();
+  apiRequest.mockResolvedValue({ data: { response: "The product is a ceiling fan." } });
+  window.history.replaceState({}, "", `/pulse-ai#product?id=${id}&collection=shop-products&name=Polar+Fan`);
+  const questions = () => apiRequest.mock.calls.filter(([path]) => path === "/science-ai/chat")
+    .map(([, options]) => JSON.parse(options.body));
+  try {
+    await act(async () => root.render(<CartProvider><ScienceAIPage /></CartProvider>));
+    expect(questions()).toHaveLength(1);
+    expect(questions()[0]).toMatchObject({ message: expect.stringContaining("Polar Fan"), productContext: { id, collection: "shop-products" } });
+    expect(window.location.hash).toBe("");
+    act(() => root.unmount());
+    root = createRoot(container);
+    await act(async () => root.render(<CartProvider><ScienceAIPage /></CartProvider>));
+    expect(questions()).toHaveLength(1);
+    const saved = JSON.parse(sessionStorage.getItem(key));
+    expect(saved.sessions.find(item => item.id === saved.activeSessionId).productContext.id).toBe(id);
+  } finally {
+    act(() => root.unmount());
+    sessionStorage.removeItem(key);
+    window.history.replaceState({}, "", originalUrl);
+    globalThis.IS_REACT_ACT_ENVIRONMENT = originalAct;
+    apiRequest.mockReset();
+  }
+});

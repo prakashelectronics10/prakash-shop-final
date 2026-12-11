@@ -112,7 +112,23 @@
 }
 .spaces-dialog-content, .spaces-editor, .spaces-editor label, .spaces-preview { display: grid; gap: 12px; }
 .spaces-dialog-content { padding: 16px; }
-.spaces-picker { padding: 0; }
+.spaces-browser-body { display: grid; gap: 16px; min-width: 0; }
+.spaces-dialog-wide[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  max-height: min(86dvh, 800px);
+}
+.spaces-dialog-wide > .spaces-dialog-head { flex: none; }
+.spaces-dialog-wide > .spaces-dialog-content { display: flex; min-height: 0; padding: 0; }
+.spaces-picker { display: flex; flex-direction: column; gap: 0; width: 100%; min-height: 0; padding: 0; }
+.spaces-picker > .spaces-browser-body { overflow-y: auto; overscroll-behavior: contain; padding: 16px; }
+.spaces-picker > .spaces-actions {
+  flex: none;
+  border-top: 1px solid var(--border, #d4dae4);
+  background: var(--surface-strong, #fff);
+  padding: 10px 16px max(10px, env(safe-area-inset-bottom));
+}
 .spaces-editor label { gap: 5px; font-size: .86rem; font-weight: 650; }
 .spaces-editor input:not([type="checkbox"]):not([type="file"]) {
   padding: 9px;

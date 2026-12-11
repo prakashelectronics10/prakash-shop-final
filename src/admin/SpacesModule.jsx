@@ -232,44 +232,46 @@ function ImageLibrary({ apiFetch, onSelect, multiple, canSelect }) {
     <section className={`spaces-library ${picker ? "spaces-picker" : "glass-panel"}`} aria-label="Cloudinary image library">
       {!picker && <header className="spaces-heading"><div><h2>Spaces</h2><p>Browse and manage your Cloudinary images.</p></div>
         <button type="button" className="spaces-button spaces-primary" onClick={() => setModal({ mode: "upload" })}><Plus size={17} /> Add image</button></header>}
-      <div className="spaces-toolbar">
-        <form className="spaces-search" onSubmit={(event) => { event.preventDefault(); event.stopPropagation(); void loadImages(query.trim()); }}>
-          <Search size={17} aria-hidden="true" /><input aria-label="Search images" placeholder="Search image names or IDs" value={query} maxLength={100} onChange={(event) => setQuery(event.target.value)} />
-          <button type="submit" className="spaces-button">Search</button>
-        </form>
-        <div className="spaces-views" aria-label="View options">
-          <button type="button" className="spaces-icon-button" aria-label="Card view" title="Card view" aria-pressed={view === "grid"} onClick={() => { setView("grid"); try { localStorage.setItem("admin-spaces-view", "grid"); } catch {} }}><Grid2X2 size={17} /></button>
-          <button type="button" className="spaces-icon-button" aria-label="List view" title="List view" aria-pressed={view === "list"} onClick={() => { setView("list"); try { localStorage.setItem("admin-spaces-view", "list"); } catch {} }}><List size={17} /></button>
-          <button type="button" className="spaces-icon-button" aria-label="Refresh images" title="Refresh images" disabled={loading} onClick={() => void loadImages(loadedQuery.current)}><RefreshCw size={16} /></button>
+      <div className="spaces-browser-body">
+        <div className="spaces-toolbar">
+          <form className="spaces-search" onSubmit={(event) => { event.preventDefault(); event.stopPropagation(); void loadImages(query.trim()); }}>
+            <Search size={17} aria-hidden="true" /><input aria-label="Search images" placeholder="Search image names or IDs" value={query} maxLength={100} onChange={(event) => setQuery(event.target.value)} />
+            <button type="submit" className="spaces-button">Search</button>
+          </form>
+          <div className="spaces-views" aria-label="View options">
+            <button type="button" className="spaces-icon-button" aria-label="Card view" title="Card view" aria-pressed={view === "grid"} onClick={() => { setView("grid"); try { localStorage.setItem("admin-spaces-view", "grid"); } catch {} }}><Grid2X2 size={17} /></button>
+            <button type="button" className="spaces-icon-button" aria-label="List view" title="List view" aria-pressed={view === "list"} onClick={() => { setView("list"); try { localStorage.setItem("admin-spaces-view", "list"); } catch {} }}><List size={17} /></button>
+            <button type="button" className="spaces-icon-button" aria-label="Refresh images" title="Refresh images" disabled={loading} onClick={() => void loadImages(loadedQuery.current)}><RefreshCw size={16} /></button>
+          </div>
         </div>
+        <div className="spaces-status" aria-live="polite">
+          {loading ? "Loading images…" : total === null ? "" : `${total.toLocaleString()} ${total === 1 ? "image" : "images"}`}
+          {notice && <span>{notice}</span>}
+        </div>
+        {error && <p className="spaces-error" role="alert">{error}</p>}
+        {!loading && !items.length && !error && <p className="spaces-empty">{loadedQuery.current ? "No images match your search." : "No images found."}</p>}
+        <ul className={`spaces-assets spaces-${view}`}>
+          {items.map((image) => (
+            <li key={image.id} className={`spaces-asset ${selected.has(image.id) ? "spaces-selected" : ""}`}>
+              <button type="button" className="spaces-thumb" aria-label={`Preview ${image.name}`} onClick={() => setModal({ mode: "preview", image })}>
+                <ImageThumbnail key={image.thumbnailUrl} image={image} />
+              </button>
+              <div className="spaces-meta"><strong title={image.name}>{image.name}</strong>
+                <small>{imageInfo(image) || "Image"}{!image.selectable && " · Restricted"}</small>
+                {image.folder && <small className="spaces-folder" title={image.folder}>{image.folder}</small>}
+              </div>
+              <div className="spaces-asset-actions">
+                {picker ? <button type="button" className="spaces-button" aria-pressed={selected.has(image.id)}
+                  disabled={pending || !image.selectable || (canSelect && !canSelect(image))}
+                  onClick={() => toggleSelection(image.id)}>{selected.has(image.id) ? <><Check size={15} /> Selected</> : "Select"}</button> : <>
+                  <button type="button" className="spaces-icon-button" title="Edit details" aria-label={`Edit ${image.name}`} disabled={!image.canEdit} onClick={() => setModal({ mode: "edit", image })}><Pencil size={16} /></button>
+                  <button type="button" className="spaces-button" disabled={!image.canReplace} onClick={() => setModal({ mode: "replace", image })}>Replace</button>
+                </>}
+              </div>
+            </li>
+          ))}
+        </ul>
       </div>
-      <div className="spaces-status" aria-live="polite">
-        {loading ? "Loading images…" : total === null ? "" : `${total.toLocaleString()} ${total === 1 ? "image" : "images"}`}
-        {notice && <span>{notice}</span>}
-      </div>
-      {error && <p className="spaces-error" role="alert">{error}</p>}
-      {!loading && !items.length && !error && <p className="spaces-empty">{loadedQuery.current ? "No images match your search." : "No images found."}</p>}
-      <ul className={`spaces-assets spaces-${view}`}>
-        {items.map((image) => (
-          <li key={image.id} className={`spaces-asset ${selected.has(image.id) ? "spaces-selected" : ""}`}>
-            <button type="button" className="spaces-thumb" aria-label={`Preview ${image.name}`} onClick={() => setModal({ mode: "preview", image })}>
-              <ImageThumbnail key={image.thumbnailUrl} image={image} />
-            </button>
-            <div className="spaces-meta"><strong title={image.name}>{image.name}</strong>
-              <small>{imageInfo(image) || "Image"}{!image.selectable && " · Restricted"}</small>
-              {image.folder && <small className="spaces-folder" title={image.folder}>{image.folder}</small>}
-            </div>
-            <div className="spaces-asset-actions">
-              {picker ? <button type="button" className="spaces-button" aria-pressed={selected.has(image.id)}
-                disabled={pending || !image.selectable || (canSelect && !canSelect(image))}
-                onClick={() => toggleSelection(image.id)}>{selected.has(image.id) ? <><Check size={15} /> Selected</> : "Select"}</button> : <>
-                <button type="button" className="spaces-icon-button" title="Edit details" aria-label={`Edit ${image.name}`} disabled={!image.canEdit} onClick={() => setModal({ mode: "edit", image })}><Pencil size={16} /></button>
-                <button type="button" className="spaces-button" disabled={!image.canReplace} onClick={() => setModal({ mode: "replace", image })}>Replace</button>
-              </>}
-            </div>
-          </li>
-        ))}
-      </ul>
       <footer className="spaces-actions">
         {nextCursor && <button type="button" className="spaces-button" disabled={loading} onClick={() => void loadImages(loadedQuery.current, nextCursor)}>Load more</button>}
         {picker && <button type="button" className="spaces-button spaces-primary" disabled={pending || !selected.size} onClick={useImages}>

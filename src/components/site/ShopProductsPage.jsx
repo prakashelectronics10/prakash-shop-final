@@ -10,6 +10,7 @@ import { Navbar } from "./Navbar";
 import { CANONICAL_WIRING_PARTS_PATH } from "../../utils/routes";
 import { Footer } from "./Footer";
 import { OptimizedImage } from "./OptimizedImage";
+import { ProductAskAI } from "./ProductAskAI";
 import { ProductShareButton } from "./ProductShareButton";
 import { ProductPriceDisplay } from "./ProductPriceDisplay";
 import { ProductRatingBadge } from "./ProductRatingBadge";
@@ -1174,6 +1175,7 @@ export function ProductDetailPage() {
             <div className="part-detail-content">
               <p className="parts-kicker"><ShoppingBag size={16} /> {source === "shop" ? "Shop product" : "Wiring accessory"}</p>
               <h1>{product.name}</h1>
+              <ProductAskAI product={product} collection={source === "project-part" ? "project-parts" : "shop-products"} />
               <div className="detail-meta-row">
                 <span className="detail-meta-chip">
                   <Tag size={14} aria-hidden="true" />
