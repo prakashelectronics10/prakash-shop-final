@@ -58,3 +58,32 @@ test("validates independent PCM WAV checkpoints and rejects malformed WAV data",
   bytes.writeUInt32LE(321, 40);
   assert.throws(() => validateRecording({ base64: bytes.toString("base64"), mimeType: "audio/wav" }), { statusCode: 400 });
 });
+
+test("quiet PCM gains volume without changing the WAV duration; flat silence avoids provider requests", async () => {
+  const { preparePulseRecording } = require("../controllers/pulseVoiceTranscriptionController");
+  const length = 1600;
+  const bytes = Buffer.alloc(44 + length * 2);
+  bytes.write("RIFF", 0); bytes.writeUInt32LE(bytes.length - 8, 4);
+  bytes.write("WAVEfmt ", 8); bytes.writeUInt32LE(16, 16); bytes.writeUInt16LE(1, 20);
+  bytes.writeUInt16LE(1, 22); bytes.writeUInt32LE(16000, 24); bytes.writeUInt32LE(32000, 28);
+  bytes.writeUInt16LE(2, 32); bytes.writeUInt16LE(16, 34);
+  bytes.write("data", 36); bytes.writeUInt32LE(length * 2, 40);
+  const body = () => ({ base64: bytes.toString("base64"), mimeType: "audio/wav" });
+  let calls = 0;
+  const handler = createTranscribeHandler(async (_part, options) => {
+    calls++;
+    assert.deepEqual(options, { retryUnclear: true });
+    return "pankha";
+  });
+  const res = { set() {}, json() {} };
+  await assert.rejects(handler({ body: body() }, res), { statusCode: 422, message: "Microphone captured no audio. Check your mic and try again." });
+  assert.equal(calls, 0);
+  for (let i = 0; i < length; i++) bytes.writeInt16LE(Math.round(120 * Math.sin(i / 8)), 44 + i * 2);
+  const original = validateRecording(body());
+  const normalized = preparePulseRecording(original);
+  const adjusted = Buffer.from(normalized.inlineData.data, "base64");
+  assert.deepEqual(adjusted.subarray(0, 44), bytes.subarray(0, 44));
+  assert.ok(Math.abs(adjusted.readInt16LE(44 + 12 * 2)) > Math.abs(bytes.readInt16LE(44 + 12 * 2)));
+  await handler({ body: body() }, res);
+  assert.equal(calls, 1);
+});

@@ -37,11 +37,37 @@ function validateRecording(body) {
   return { inlineData: { mimeType: format.mime, data: base64 } };
 }
 
+// Normalize only browser PCM recordings. A small bounded gain can make
+// quiet but genuine speech clearer without inventing or clipping samples.
+function preparePulseRecording(part) {
+  if (part.inlineData.mimeType !== "audio/wav") return part;
+  const bytes = Buffer.from(part.inlineData.data, "base64");
+  const count = (bytes.length - 44) / 2;
+  let min = 32767, max = -32768, sum = 0;
+  for (let i = 44; i < bytes.length; i += 2) {
+    const sample = bytes.readInt16LE(i);
+    min = Math.min(min, sample);
+    max = Math.max(max, sample);
+    sum += sample;
+  }
+  // A flat PCM stream is not speech; avoid a paid provider request.
+  if (max - min <= 4) throw new AppError("Microphone captured no audio. Check your mic and try again.", 422);
+  const mean = sum / count;
+  const peak = Math.max(Math.abs(max - mean), Math.abs(min - mean));
+  if (peak >= 8192) return part;
+  const gain = Math.min(8, 12000 / peak);
+  for (let i = 44; i < bytes.length; i += 2) {
+    const sample = Math.round((bytes.readInt16LE(i) - mean) * gain);
+    bytes.writeInt16LE(Math.max(-32768, Math.min(32767, sample)), i);
+  }
+  return { inlineData: { mimeType: "audio/wav", data: bytes.toString("base64") } };
+}
+
 function createTranscribeHandler(transcribe = transcribeAudio) {
   return async (req, res) => {
-    const part = validateRecording(req.body);
+    const part = preparePulseRecording(validateRecording(req.body));
     try {
-      const transcript = await transcribe(part);
+      const transcript = await transcribe(part, { retryUnclear: true });
       res.set("Cache-Control", "no-store");
       res.json({ success: true, data: { transcript } });
     } catch (error) {
@@ -51,4 +77,4 @@ function createTranscribeHandler(transcribe = transcribeAudio) {
   };
 }
 
-module.exports = { transcribePulseVoice: catchAsync(createTranscribeHandler()), validateRecording, createTranscribeHandler };
+module.exports = { transcribePulseVoice: catchAsync(createTranscribeHandler()), validateRecording, preparePulseRecording, createTranscribeHandler };

@@ -12,6 +12,7 @@ const { enqueueProductDelete, enqueueProductSync } = require("../services/metaCa
 const { searchCatalog } = require("../services/catalogSearch");
 const { attachPublicProductRatings } = require("../services/productRatingService");
 const { logger } = require("../utils/logger");
+const { recordProductView } = require("../services/productAnalyticsService");
 const {
   productHasVariants,
   resolveSelectedCombination,
@@ -503,14 +504,15 @@ exports.trackProductView = catchAsync(async (req, res) => {
     ? { _id: identifier, isActive: true }
     : { slug: identifier, isActive: true };
 
-  let updated = await ShopProduct.findOneAndUpdate(
+  const requestedSource = req.body?.sourceType;
+  let updated = requestedSource === "project-part" ? null : await ShopProduct.findOneAndUpdate(
     query,
     { $inc: { viewCount: 1 } },
     { new: true, projection: { _id: 1, slug: 1, viewCount: 1 } },
   ).lean();
 
   let sourceType = "shop-product";
-  if (!updated) {
+  if (!updated && requestedSource !== "shop-product") {
     updated = await ProjectPart.findOneAndUpdate(
       query,
       { $inc: { viewCount: 1 } },
@@ -520,6 +522,11 @@ exports.trackProductView = catchAsync(async (req, res) => {
   }
 
   if (!updated) throw new AppError("Product not found", 404);
+
+  // Preserve the existing lifetime counter even if period tracking is temporarily unavailable.
+  void recordProductView({ sourceType, productId: updated._id }).catch((error) => {
+    logger.warn("product_analytics.view_tracking_failed", { code: error.code });
+  });
 
   res.set("Cache-Control", "no-store");
   res.json({

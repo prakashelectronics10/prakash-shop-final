@@ -18,6 +18,7 @@ import { getServiceWhatsAppDraft } from "../../utils/serviceWhatsAppDraft";
 import { Footer } from "./Footer";
 import { Navbar } from "./Navbar";
 import { OptimizedImage } from "./OptimizedImage";
+import { ServiceAskAI } from "./ProductAskAI";
 import { getIcon } from "./iconMap";
 import { WhatsAppSuggestionButton } from "./WhatsAppSuggestionButton";
 import "./LearnMore.css";
@@ -149,10 +150,13 @@ function ServiceDetails({ product, related }) {
 
         <section className="mt-8 grid gap-8 lg:grid-cols-[1.05fr_0.95fr] lg:items-center">
           <div>
-            <span className="inline-flex items-center gap-2 rounded-full glass px-4 py-1.5 text-xs font-medium text-accent">
-              <Sparkles className="h-3.5 w-3.5" />
-              {detail.eyebrow || product?.badge || "Professional electronics service"}
-            </span>
+            <div className="service-ask-ai-row">
+              <span className="service-ask-ai-label inline-flex items-center gap-2 rounded-full glass px-4 py-1.5 text-xs font-medium text-accent">
+                <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                {detail.eyebrow || product?.badge || "Professional electronics service"}
+              </span>
+              <ServiceAskAI service={product} />
+            </div>
             <h1 className="mt-5 font-display text-4xl font-bold leading-tight sm:text-5xl md:text-6xl">
               {title} <span className="text-gradient">by Prakash Electronics</span>
             </h1>

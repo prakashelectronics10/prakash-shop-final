@@ -812,3 +812,41 @@ test("a product detail link sends one grounded question and keeps its product in
     apiRequest.mockReset();
   }
 });
+
+test("a service Ask AI link autosends once, saves its exact slug and keeps it through refresh", async () => {
+  const slug = "ac repair";
+  const container = document.createElement("div");
+  let root = createRoot(container);
+  const old = window.location.href;
+  const key = "prakash:pulse-ai-sessions:v2";
+  const originalAct = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  sessionStorage.removeItem(key);
+  apiRequest.mockReset();
+  apiRequest.mockResolvedValue({ data: { response: "AC repair includes a diagnosis." } });
+  window.history.replaceState({}, "", "/pulse-ai#service?slug=ac+repair&name=AC+Repair");
+  const questions = () => apiRequest.mock.calls.filter(([path]) => path === "/science-ai/chat")
+    .map(([, options]) => JSON.parse(options.body));
+  try {
+    await act(async () => root.render(<CartProvider><ScienceAIPage /></CartProvider>));
+    expect(questions()).toHaveLength(1);
+    expect(questions()[0]).toMatchObject({
+      message: "Tell me about AC Repair. What does this service cover and how can I book it?",
+      serviceContext: { slug },
+    });
+    expect(questions()[0].productContext).toBeFalsy();
+    expect(window.location.hash).toBe("");
+    act(() => root.unmount());
+    root = createRoot(container);
+    await act(async () => root.render(<CartProvider><ScienceAIPage /></CartProvider>));
+    expect(questions()).toHaveLength(1);
+    const saved = JSON.parse(sessionStorage.getItem(key));
+    expect(saved.sessions.find(item => item.id === saved.activeSessionId).serviceContext.slug).toBe(slug);
+  } finally {
+    act(() => root.unmount());
+    sessionStorage.removeItem(key);
+    window.history.replaceState({}, "", old);
+    globalThis.IS_REACT_ACT_ENVIRONMENT = originalAct;
+    apiRequest.mockReset();
+  }
+});

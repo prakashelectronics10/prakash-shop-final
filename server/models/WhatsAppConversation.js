@@ -20,6 +20,11 @@ const whatsAppConversationSchema = new mongoose.Schema(
     awaitingCustomerMessage: Boolean,
     resetBeforeFirstInbound: Boolean,
     conversationMemory: { type: mongoose.Schema.Types.Mixed, default: {} },
+    voicePreferences: {
+      language: { type: String, enum: ["hi", "hinglish", "en"] },
+      style: { type: String, enum: ["brief", "detailed", "simple", "formal", "friendly"] },
+      updatedAt: Date,
+    },
     greetingSentAt: { type: Date, default: null },
     voicePermission: {
       status: String,

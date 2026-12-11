@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { ProductAskAI } from "./ProductAskAI";
-import { productAskAIPath, readStartupProduct, consumePulseAIStartupPrompt } from "../../utils/pulseAISearchPrompt";
+import { ProductAskAI, ServiceAskAI } from "./ProductAskAI";
+import { productAskAIPath, serviceAskAIPath, readStartupProduct, readStartupService, consumePulseAIStartupPrompt } from "../../utils/pulseAISearchPrompt";
 
 test("Ask AI links preserve the precise listing ID, catalogue and escaped name", () => {
   const id = "64ac00000000000000000001";
@@ -18,6 +18,27 @@ test("Ask AI links preserve the precise listing ID, catalogue and escaped name",
     expect(consumePulseAIStartupPrompt()).toBe("Tell me about Polar Fan. What are its key features, price and availability?");
     expect(productAskAIPath(product, "bad-catalog")).toBe("");
     expect(renderToStaticMarkup(<ProductAskAI product={{ name: "Fan" }} collection="shop-products" />)).toBe("");
+  } finally {
+    window.history.replaceState({}, "", old);
+  }
+});
+
+
+test("service chip shares the product styling and uses the exact service slug in the startup prompt", () => {
+  const old = window.location.href;
+  const service = { slug: "ac repair & cooling", title: "AC Repair." };
+  try {
+    const url = serviceAskAIPath(service);
+    const result = renderToStaticMarkup(<ServiceAskAI service={service} />);
+    expect(result).toContain("ask-ai-chip service-ask-ai");
+    expect(result).toContain("Ask AI");
+    window.history.replaceState({}, "", url);
+    expect(readStartupService()).toEqual({ slug: service.slug, name: service.title });
+    expect(readStartupProduct()).toBeNull();
+    expect(consumePulseAIStartupPrompt()).toBe("Tell me about AC Repair. What does this service cover and how can I book it?");
+    expect(consumePulseAIStartupPrompt()).toBe("");
+    expect(serviceAskAIPath({ ...service, isActive: false })).toBe("");
+    expect(serviceAskAIPath({ title: "No slug" })).toBe("");
   } finally {
     window.history.replaceState({}, "", old);
   }

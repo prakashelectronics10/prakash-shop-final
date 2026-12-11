@@ -1,5 +1,7 @@
 const { z } = require("zod4");
 const intent = require("./whatsappIntentService");
+const voiceChat = require("./whatsappVoiceChatService");
+const { explicitVoicePreference } = require("./whatsappVoicePreferences");
 const { Types } = require("mongoose");
 const Call = require("../models/WhatsAppVoiceCall");
 const Booking = require("../models/Booking");
@@ -80,6 +82,8 @@ function createConfirmation() {
   let activeItem;
   let beganAt = 0;
   let speechSequence = 0;
+  let chatPending, chatGrant, preference;
+  const validChat = () => chatGrant?.expires >= Date.now() ? chatGrant : null;
   function clear() {
     pending = undefined;
     grant = undefined;
@@ -87,11 +91,31 @@ function createConfirmation() {
   }
   return {
     clear,
+    armChat() { chatPending = { issuedAt: Date.now(), readyAt: null }; chatGrant = undefined; },
+    async waitForChat() {
+      const sequence = speechSequence;
+      for (let attempts = 0; !validChat() && activeItem && sequence === speechSequence && attempts < 18; attempts++) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      return sequence === speechSequence ? validChat() : null;
+    },
+    consumeChat(granted) {
+      if (!granted || validChat() !== granted) return false;
+      chatGrant = undefined; chatPending = undefined;
+      return true;
+    },
+    peekPreference() { return preference?.expires >= Date.now() ? preference : null; },
+    consumePreference(granted) {
+      if (!granted || this.peekPreference() !== granted) return false;
+      preference = undefined;
+      return true;
+    },
     arm(kind, { requireReview = false } = {}) {
       clear();
       pending = { kind, issuedAt: Date.now(), readyAt: null, requireReview, spokenReview: "" };
     },
     assistantSpoken(text, { interrupted = false, at = Date.now() } = {}) {
+      if (chatPending) chatPending.readyAt = !interrupted && confirmationQuestion("reference", text) ? at : null;
       if (!pending) return;
       // A partial review, unrelated follow-up question, or interruption cannot authorize anything.
       grant = undefined;
@@ -115,6 +139,8 @@ function createConfirmation() {
       activeItem = itemId;
       grant = undefined;
       endGrant = undefined;
+      chatGrant = undefined;
+      preference = undefined;
     },
     transcript({ isFinal, transcript, itemId }) {
       if (!isFinal || !itemId || itemId !== activeItem) return;
@@ -125,6 +151,14 @@ function createConfirmation() {
         .replace(/व्हाट्सएप|व्हाट्सएप्प|वॉट्सऐप|वॉट्सएप/gu, "व्हाट्सऐप")
         .trim().replace(/\s+/g, " ");
       if (endCallPhrase.test(words)) endGrant = { expires: Date.now() + 15_000 };
+      const direct = voiceChat.directChatRequest(words);
+      const acceptedOffer = chatPending?.readyAt && beganAt > chatPending.readyAt &&
+        beganAt > chatPending.issuedAt && beganAt - chatPending.readyAt <= 120_000 &&
+        (intent.shortAffirmation(words) || Boolean(direct === "general" && /^(?:yes|haan|han|ha|ji|हाँ|हां|जी) (?:please )?(?:send (?:it|that|this)(?: to (?:my )?whatsapp)?|bhej (?:do|dijiye|dena)|भेज (?:दो|दीजिए|देना))$/iu.test(words)));
+      if (direct || acceptedOffer) chatGrant = { kind: acceptedOffer ? "offered" : direct, expires: Date.now() + 25_000 };
+      else if (chatPending) chatPending.readyAt = null;
+      const requestedPreference = explicitVoicePreference(words);
+      if (requestedPreference) preference = { value: requestedPreference, expires: Date.now() + 25_000 };
       if (!pending || !pending.readyAt || beganAt <= pending.readyAt || beganAt <= pending.issuedAt || beganAt - pending.readyAt > 120_000) return;
       const message = messageSuffix.test(words);
       const response = words.replace(messageSuffix, "");
@@ -195,7 +229,8 @@ function createVoiceTools({ call, account, consent, stopped = () => false, endCa
   const deps = {
     searchPublicProducts, createRepairBooking, previewCheckout, handleCheckoutButton,
     sendPaymentRequest, getConversation, getCheckoutOptions, loadVoiceChatContext, getWebsiteSection, getWebsiteArtwork, getVoiceProductDetail,
-    Booking, Order, Call, hasVoiceCustomerServiceWindow, ...services,
+    Booking, Order, Call, Conversation, hasVoiceCustomerServiceWindow,
+    prepareVoiceChatContent: voiceChat.prepareVoiceChatContent, resolveVoiceChat: voiceChat.resolveVoiceChat, deliverVoiceChat: voiceChat.deliverVoiceChat, ...services,
   };
   const phones = callerPhones(call.phone);
   const callerOrderFilter = { "customer.whatsappNumber": { $in: phones } };
@@ -210,6 +245,8 @@ function createVoiceTools({ call, account, consent, stopped = () => false, endCa
   let summaryTopic;
   let summarySaved = false;
   let referenceOffer;
+  let chatOffer;
+  let sentChatBatches = 0;
   let tail = Promise.resolve();
   const conversation = {
     customerWaId: phones[1],
@@ -252,6 +289,35 @@ function createVoiceTools({ call, account, consent, stopped = () => false, endCa
   }
 
   const empty = z.strictObject({});
+  const chatPlan = z.strictObject({
+    kind: z.enum(["products", "website", "order", "information"]),
+    products: z.array(z.strictObject({ sourceType: z.enum(["shop-product", "project-part"]), sourceId: objectId })).min(1).max(4).optional(),
+    includeDetails: z.boolean().optional(),
+    section: z.enum(SECTIONS).optional(), query: text(100).optional(), page: pageNumber, url: text(500).optional(),
+    reference: z.string().regex(/^PE[A-Z2-9]{10}$/i).optional(), text: text(1000).optional(),
+  }).refine((plan) => plan.kind === "products" ? Boolean(plan.products) :
+    plan.kind === "website" ? Boolean(plan.section) : plan.kind === "order" ? Boolean(plan.reference) : Boolean(plan.text));
+  const chatConversation = () => deps.resolveVoiceChat({ account, call, customerWaId: phones[1],
+    getConversation: deps.getConversation, Model: deps.Conversation, serviceWindow: deps.hasVoiceCustomerServiceWindow });
+  const planKey = (plan) => JSON.stringify(plan);
+  async function sendChat(plan) {
+    const grant = await consent.waitForChat();
+    if (!grant) return { status: "confirmation_required", instruction: "Offer the exact content and ask if you should send it to their WhatsApp." };
+    if (grant.kind === "payment") return { status: "payment_flow_required", instruction: "Use the exact previous payment reference flow, or verify the existing order. Never send a new payment link from this tool." };
+    if (grant.kind === "general" && plan.kind === "order") return { status: "confirmation_required", instruction: "Confirm that the caller wants this specific order sent to their WhatsApp." };
+    if (grant.kind === "order" && plan.kind !== "order") return { status: "wrong_content", instruction: "The caller requested their order, not product suggestions." };
+    if (grant.kind === "offered" && (!chatOffer || planKey(chatOffer) !== planKey(plan))) return { status: "confirmation_required" };
+    if (sentChatBatches >= 8) return { status: "send_limit_reached" };
+    const scoped = await chatConversation();
+    if (!scoped) return { status: "chat_unavailable" };
+    const content = await deps.prepareVoiceChatContent(plan, { ownership: callerOrderFilter, Order: deps.Order });
+    if (!content || !await callIsActive()) return { status: "content_unavailable" };
+    // Consume before the external request. Repeated model tool calls, timeouts,
+    // and speech beginning while data is fetched never send duplicate batches.
+    if (!consent.consumeChat(grant)) return { status: "confirmation_required" };
+    sentChatBatches++; chatOffer = undefined;
+    return deps.deliverVoiceChat({ account, conversation: scoped, callId: call._id, content });
+  }
   const withPhone = { requiresPhone: true };
   const forCallerOrders = { requiresPhone: true, requiresActiveCall: true };
   const retryOrderConfirmation = { status: "awaiting_confirmation",
@@ -284,6 +350,22 @@ function createVoiceTools({ call, account, consent, stopped = () => false, endCa
   }
 
   return {
+    send_chat_content: tool("Send requested content to the verified caller's WhatsApp now during this call. Use after a clear request to send/show/share, or an accepted offer. Products: select exact IDs from current search; website links: exact section/item URL from current tool; order: exact verified reference; information: concise public support text only, no URLs or payment/booking/private data. Never send unsolicited or unrelated content; never report sent unless the tool says sent. If confirmation_required, use offer_chat_content.", chatPlan, sendChat, forCallerOrders),
+    offer_chat_content: tool("If sending something would help but the caller has not clearly asked to receive it, select the exact content first, describe it, then ask 'Should I send this to your WhatsApp?' and listen for a clear yes. Call send_chat_content with the SAME selection only after agreement.", chatPlan, async (plan) => {
+      chatOffer = plan;
+      consent.armChat();
+      return { status: "awaiting_confirmation", instruction: "Ask: Should I send this to your WhatsApp? Then listen." };
+    }, forCallerOrders),
+    save_voice_preferences: tool("When the caller explicitly asks to remember their future language or communication style, save the preference from their actual spoken words. Never infer a persistent preference or store a transcript. Adapt temporarily to any other requested style without this tool.", empty, async () => {
+      const preference = consent.peekPreference();
+      if (!preference) return { status: "no_explicit_preference" };
+      const scoped = await chatConversation();
+      if (!scoped || !await callIsActive() || !consent.consumePreference(preference)) return unavailable;
+      const fields = Object.fromEntries(Object.entries(preference.value).map(([key, value]) => [`voicePreferences.${key}`, value]));
+      const result = await deps.Conversation.updateOne({ _id: scoped._id, account: account._id, customerWaId: phones[1], blockedAt: null },
+        { $set: { ...fields, "voicePreferences.updatedAt": new Date() } });
+      return result.matchedCount ? { status: "saved", preferences: preference.value } : unavailable;
+    }, forCallerOrders),
     recall_whatsapp_chat: tool("Read saved WhatsApp chat for this verified caller only. Use page 1 for recent discussion and draft details, or the next page when more history is needed. Saved chat never authorizes an order or proves payment.", z.strictObject({ page: pageNumber }), async ({ page = 1 }) => {
       if (!account) return { status: "chat_unavailable" };
       const chat = await deps.loadVoiceChatContext({ accountId: account._id, customerWaId: phones[1], page });
@@ -300,11 +382,17 @@ function createVoiceTools({ call, account, consent, stopped = () => false, endCa
       if (!resolved.message || !reuse.validPriorMessage(resolved.message, account, scopedConversation) ||
         !reuse.isPaymentMessage(resolved.message) && !reuse.productIdsOf(resolved.message).length) return { status: "reference_unavailable" };
       referenceOffer = { referenceId, conversation: scopedConversation };
+      const direct = await consent.waitForChat();
+      const isPayment = reuse.isPaymentMessage(resolved.message);
+      if (direct && (direct.kind === "payment" && isPayment || direct.kind === "general" && !isPayment)) {
+        referenceOffer.direct = direct;
+        return { status: "ready_to_send", instruction: "The caller explicitly requested this result. Use send_previous_whatsapp_result now." };
+      }
       consent.arm("reference");
       return { status: "awaiting_confirmation", instruction: "Identify this selected result and ask: Should I send the selected result to your WhatsApp? Then listen for consent." };
     }, forCallerOrders),
     send_previous_whatsapp_result: tool("Send only the selected, currently verified prior product/payment result to this caller after their spoken WhatsApp consent. Do not create a new payment request.", empty, async () => {
-      if (!referenceOffer || !await consent.waitFor("reference") || !await callIsActive()) return { status: "confirmation_required" };
+      if (!referenceOffer || (!referenceOffer.direct && !await consent.waitFor("reference")) || !await callIsActive()) return { status: "confirmation_required" };
       const { referenceId, conversation: scopedConversation } = referenceOffer;
       if (!await deps.hasVoiceCustomerServiceWindow({ callId: call._id, account, conversationId: scopedConversation._id, customerWaId: phones[1] })) return unavailable;
       const selected = await reuse.resolveInboundQuote({ account, conversation: scopedConversation, replyToMessageId: referenceId });
@@ -320,8 +408,11 @@ function createVoiceTools({ call, account, consent, stopped = () => false, endCa
         if (!candidate || candidate.kind !== "product") return { status: "result_changed", message: "The previous product result is no longer current. Check the live catalog." };
         response = { target, text: "Yeh raha pehle bheja gaya product result. Original result kholne ke liye quoted message par tap karein." };
       }
-      if (!response?.text || !consent.get("reference") || !await callIsActive()) return unavailable;
+      if (!response?.text || !await callIsActive()) return unavailable;
+      if (referenceOffer.direct && !await chatConversation()) return unavailable;
+      if (referenceOffer.direct ? !consent.consumeChat(referenceOffer.direct) : !consent.get("reference")) return { status: "confirmation_required" };
       // Exact selected target only, with no raw payment link or creation fallback.
+      if (!referenceOffer.direct) { const chat = await consent.waitForChat(); if (chat) consent.consumeChat(chat); }
       await reuse.sendQuotedText({ account, conversation: scopedConversation, target: response.target || target, text: response.text });
       consent.clear(); referenceOffer = undefined;
       return { status: "sent", message: response.text };

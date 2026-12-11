@@ -20,6 +20,8 @@ const {
 const { upload, uploadImage } = require("../controllers/uploadController");
 const { requireAdmin, requirePermission } = require("../middleware/auth");
 
+const { createProductAnalyticsHandler } = require("../controllers/productAnalyticsController");
+
 const router = express.Router();
 
 // Public routes for project parts
@@ -34,6 +36,7 @@ router.get("/public/taxonomy", getProjectPartTaxonomy);
 
 // Admin routes for project parts management
 router.use("/admin", requireAdmin);
+router.get("/admin/project-parts/:id/analytics", requirePermission("projectParts", "featuredRepairs"), requirePermission("orders"), createProductAnalyticsHandler("project-part"));
 router.get("/admin/project-parts", requirePermission("projectParts", "featuredRepairs"), listProjectParts);
 router.post("/admin/project-parts", requirePermission("projectParts", "featuredRepairs"), createProjectPart);
 router.put("/admin/project-parts/:id", requirePermission("projectParts", "featuredRepairs"), updateProjectPart);

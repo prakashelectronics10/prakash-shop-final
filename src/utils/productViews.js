@@ -31,13 +31,16 @@ function markViewed(productId) {
  * Count one product detail view per browser session cooldown window.
  * Fire-and-forget — never blocks the detail page UI.
  */
-export function trackProductPageView(product) {
-  const productId = String(product?.slug || product?._id || product?.sourceId || product?.id || "").trim();
-  if (!productId || hasRecentView(productId)) return;
+export function trackProductPageView(product, sourceType = product?.sourceType) {
+  const productId = String(product?.sourceId || product?._id || product?.id || product?.slug || "").trim();
+  const source = ["shop-product", "project-part"].includes(sourceType) ? sourceType : "";
+  const key = source ? `${source}:${productId}` : productId;
+  if (!productId || hasRecentView(key) || (product?.slug && hasRecentView(product.slug))) return;
 
-  markViewed(productId);
+  markViewed(key);
   apiRequest(`/shop-products/public/products/${encodeURIComponent(productId)}/view`, {
     method: "POST",
+    body: JSON.stringify({ sourceType: source }),
     cache: "no-store",
     timeout: 8000,
   }).catch(() => {

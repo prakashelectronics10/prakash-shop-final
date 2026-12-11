@@ -5,6 +5,32 @@ import { createPcmCapture } from "./pulsePcmCapture";
 const MAX_RECORDING_MS = 120000;
 const MAX_BYTES = 4 * 1024 * 1024;
 const FORMATS = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4", "audio/webm"];
+const DIRECT_MIC_CONSTRAINTS = {
+  echoCancellation: { ideal: true },
+  noiseSuppression: { ideal: false },
+  autoGainControl: { ideal: true },
+  channelCount: { ideal: 1 },
+};
+
+function prefersDirectRecorder() {
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(String(navigator.userAgent || ""));
+}
+
+async function openMicrophone() {
+  try {
+    return await navigator.mediaDevices.getUserMedia({ audio: DIRECT_MIC_CONSTRAINTS });
+  } catch (error) {
+    // Older Android/browser implementations may reject optional constraints.
+    if (!["OverconstrainedError", "ConstraintNotSatisfiedError", "TypeError"].includes(error?.name)) throw error;
+    return navigator.mediaDevices.getUserMedia({ audio: true });
+  }
+}
+
+function closeAudioContext(session) {
+  try { session.context?.close()?.catch(() => {}); } catch (_) { /* unsupported/closed context */ }
+  session.analyser = null;
+  session.context = null;
+}
 const joinDraft = (base, speech) => [base, speech].filter(Boolean).join(" ").trim();
 
 function releaseAudio(session) {
@@ -14,9 +40,7 @@ function releaseAudio(session) {
   session.capture?.close();
   session.capture = null;
   session.stream?.getTracks().forEach((track) => track.stop());
-  session.context?.close()?.catch(() => {});
-  session.analyser = null;
-  session.context = null;
+  closeAudioContext(session);
   session.stream = null;
 }
 
@@ -52,7 +76,9 @@ export function audioLevel(samples) {
 
 function failureMessage(err) {
   if (err?.status === 429) return "Too many voice requests. Please wait a minute and try again.";
-  if (err?.status === 422) return "No clear speech detected. Please speak again.";
+  if (err?.status === 422) return /microphone captured no audio/i.test(err.message || "")
+    ? "Microphone captured no audio. Check your mic and try again."
+    : "No clear speech detected. Speak a little closer to the microphone and try again.";
   if (err?.status === 413) return "Recording is too large. Please record a shorter message.";
   return "Could not transcribe your recording. Please try again.";
 }
@@ -168,7 +194,14 @@ export function usePulseVoiceDraft({ value, onChange, onSubmit, hasAttachments, 
   const startRecorder = (session) => {
     const Recorder = window.MediaRecorder;
     const mimeType = FORMATS.find((format) => Recorder.isTypeSupported?.(format));
-    const recorder = new Recorder(session.stream, { ...(mimeType && { mimeType }), audioBitsPerSecond: 64000 });
+    let recorder;
+    try {
+      recorder = new Recorder(session.stream, { ...(mimeType && { mimeType }), audioBitsPerSecond: 64000 });
+    } catch (_) {
+      // A direct native recording is still possible on older Android devices
+      // that do not accept bitrate or MIME options.
+      recorder = new Recorder(session.stream);
+    }
     const chunks = [];
     let bytes = 0;
     let resolveSegment;
@@ -194,12 +227,21 @@ export function usePulseVoiceDraft({ value, onChange, onSubmit, hasAttachments, 
     recorder.onstop = () => {
       session.recorders.delete(recorder);
       if (bytes > MAX_BYTES) rejectSegment(Object.assign(new Error("Audio too large"), { status: 413 }));
-      else resolveSegment(chunks.length ? new Blob(chunks, { type: recorder.mimeType || mimeType || "audio/webm" }) : null);
+      else resolveSegment(chunks.length ? new Blob(chunks, { type: chunks.find((chunk) => chunk.type)?.type || recorder.mimeType || mimeType || "audio/webm" }) : null);
       if (isCurrent(session) && !session.stopping && session.recorder === recorder) {
         complete(session, "Recording stopped unexpectedly. Please try again.");
       }
     };
-    recorder.start(250);
+    try { recorder.start(250); }
+    catch (error) {
+      session.recorders.delete(recorder);
+      session.recorder = null;
+      recorder.ondataavailable = null;
+      recorder.onstop = null;
+      recorder.onerror = null;
+      rejectSegment(error);
+      throw error;
+    }
     return recorder;
   };
 
@@ -290,7 +332,7 @@ export function usePulseVoiceDraft({ value, onChange, onSubmit, hasAttachments, 
     } else if (session.recognition) {
       const finishNative = () => {
         commitNative(session);
-        complete(session);
+        complete(session, nativeText(session) ? "" : "No clear speech detected. Speak a little closer to the microphone and try again.");
       };
       session.timer = setTimeout(finishNative, 3000);
       if (!session.recognizing) finishNative();
@@ -330,7 +372,7 @@ export function usePulseVoiceDraft({ value, onChange, onSubmit, hasAttachments, 
       session.recognizing = false;
       if (session.stopping) {
         commitNative(session);
-        complete(session);
+        complete(session, nativeText(session) ? "" : "No clear speech detected. Speak a little closer to the microphone and try again.");
         return;
       }
       session.nativeFinal = nativeText(session);
@@ -359,31 +401,51 @@ export function usePulseVoiceDraft({ value, onChange, onSubmit, hasAttachments, 
     setCheckpointing(false);
     setPhase("starting");
     const AudioContext = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContext || !navigator.mediaDevices?.getUserMedia) {
+    if (!navigator.mediaDevices?.getUserMedia) {
       startNative(session);
       return;
     }
+    // The Web Audio graph is useful for the waveform and desktop PCM, but
+    // should never be required just to capture the microphone on mobile.
+    if (AudioContext) {
+      try {
+        session.context = new AudioContext();
+        session.context.resume?.()?.catch(() => {});
+      } catch (_) { closeAudioContext(session); }
+    }
     try {
-      // Resume in the original tap gesture, including Safari's audio activation.
-      session.context = new AudioContext();
-      session.context.resume?.()?.catch(() => {});
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: {
-        echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1,
-      } });
+      const stream = await openMicrophone();
       if (!isCurrent(session)) { stream.getTracks().forEach((track) => track.stop()); return; }
       session.stream = stream;
-      const source = session.context.createMediaStreamSource(stream);
-      const analyser = session.context.createAnalyser();
-      analyser.fftSize = 256;
-      source.connect(analyser);
-      session.analyser = analyser;
-      session.samples = new Uint8Array(analyser.fftSize);
-      const capture = await createPcmCapture(session.context, source, () => isCurrent(session));
-      if (!isCurrent(session)) { capture?.close(); return; }
-      session.capture = capture;
-      if (!capture) {
-        if (!window.MediaRecorder) throw new Error("No supported audio recorder");
-        startRecorder(session);
+      const tryRecorder = () => {
+        if (!window.MediaRecorder) return false;
+        try { startRecorder(session); return true; } catch (_) { return false; }
+      };
+      // Native MediaRecorder reads the same actual stream directly, even
+      // when Android suspends or drops Web Audio processor callbacks.
+      if (prefersDirectRecorder() || !session.context) tryRecorder();
+      let source;
+      if (session.context) {
+        try {
+          session.context.resume?.()?.catch(() => {});
+          source = session.context.createMediaStreamSource(stream);
+          const analyser = session.context.createAnalyser();
+          analyser.fftSize = 256;
+          source.connect(analyser);
+          session.analyser = analyser;
+          session.samples = new Uint8Array(analyser.fftSize);
+        } catch (_) { source = null; closeAudioContext(session); }
+      }
+      if (!session.recorder && source && session.context?.state !== "suspended") {
+        try {
+          const capture = await createPcmCapture(session.context, source, () => isCurrent(session));
+          if (!isCurrent(session)) { capture?.close(); return; }
+          session.capture = capture;
+        } catch (_) { /* direct recorder fallback below */ }
+      }
+      if (!isCurrent(session)) return;
+      if (!session.capture && !session.recorder && !tryRecorder()) {
+        throw new Error("No supported audio recorder");
       }
       setPhase("recording");
       session.timer = setTimeout(() => stop(), MAX_RECORDING_MS);
@@ -393,6 +455,8 @@ export function usePulseVoiceDraft({ value, onChange, onSubmit, hasAttachments, 
       if (!isCurrent(session)) return;
       if (["NotAllowedError", "SecurityError"].includes(err?.name)) {
         complete(session, "Microphone permission is required for voice typing.");
+      } else if (["NotFoundError", "DevicesNotFoundError"].includes(err?.name)) {
+        complete(session, "No microphone was found. Connect a microphone and try again.");
       } else startNative(session);
     }
   };

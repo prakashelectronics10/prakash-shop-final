@@ -608,3 +608,48 @@ test("PCM checkpoint and stop use separate WAV payloads without reinitializing o
     expect(audio.trackStop).toHaveBeenCalledTimes(1);
   } finally { fixture.dispose(); audio.restore(); apiRequest.mockReset(); }
 });
+
+test("Android uses direct microphone recording even if Web Audio PCM exists or the audio context is suspended", async () => {
+  const audio = mockRecorder({ pcm: true });
+  const ua = Object.getOwnPropertyDescriptor(window.navigator, "userAgent");
+  Object.defineProperty(window.navigator, "userAgent", { configurable: true, value: "Mozilla/5.0 (Linux; Android 9) Mobile Chrome" });
+  apiRequest.mockResolvedValueOnce({ data: { transcript: "Mujhe pankha chahiye" } });
+  const fixture = mountComposer(<ControlledComposer />);
+  try {
+    await fixture.render();
+    const composer = fixture.container.querySelector(".pulse-ai-input");
+    await act(async () => composer.querySelector(".mic").click());
+    expect(audio.recorder.state).toBe("recording");
+    expect(audio.processor.onaudioprocess).toBeUndefined();
+    expect(audio.getUserMedia).toHaveBeenCalledTimes(1);
+    await act(async () => composer.querySelector(".mic").click());
+    await flushRecording();
+    expect(composer.querySelector("textarea").value).toBe("Mujhe pankha chahiye");
+    expect(apiRequest).toHaveBeenCalledWith("/science-ai/transcribe", expect.objectContaining({ body: expect.stringContaining("audio/webm") }));
+    expect(audio.trackStop).toHaveBeenCalledTimes(1);
+  } finally {
+    fixture.dispose(); audio.restore(); apiRequest.mockReset();
+    if (ua) Object.defineProperty(window.navigator, "userAgent", ua);
+    else delete window.navigator.userAgent;
+  }
+});
+
+test("direct microphone recording still works when AudioContext is unavailable and optional constraints are rejected", async () => {
+  const audio = mockRecorder();
+  window.AudioContext = undefined;
+  audio.getUserMedia.mockRejectedValueOnce(Object.assign(new Error("constraints"), { name: "OverconstrainedError" }));
+  apiRequest.mockResolvedValueOnce({ data: { transcript: "cooler repairing" } });
+  const fixture = mountComposer(<ControlledComposer />);
+  try {
+    await fixture.render();
+    const composer = fixture.container.querySelector(".pulse-ai-input");
+    await act(async () => composer.querySelector(".mic").click());
+    expect(audio.getUserMedia).toHaveBeenCalledTimes(2);
+    expect(audio.getUserMedia.mock.calls[1][0]).toEqual({ audio: true });
+    expect(audio.recorder.state).toBe("recording");
+    await act(async () => composer.querySelector(".mic").click());
+    await flushRecording();
+    expect(composer.querySelector("textarea").value).toBe("cooler repairing");
+    expect(audio.trackStop).toHaveBeenCalledTimes(1);
+  } finally { fixture.dispose(); audio.restore(); apiRequest.mockReset(); }
+});

@@ -35,6 +35,7 @@ const { publishMessage, publishConversationUpsert } = require("./whatsappRealtim
 const { serializeMessage, serializeConversation } = require("./whatsappConversationService");
 
 const intent = require("./whatsappIntentService");
+const { safeVoicePreferences } = require("./whatsappVoicePreferences");
 
 const FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash"];
 const modelCooldowns = new Map();
@@ -318,6 +319,7 @@ CHANNEL AWARENESS (critical):
 - Prefer clear Hinglish when the customer writes in Hinglish/Hindi mix (jaisa customers usually likhte hain). English is fine if the customer writes in English.
 
 Reply in clear, polite WhatsApp style. Keep answers concise (usually under 900 characters) unless the customer needs steps.
+Saved caller communication preferences (only use if relevant, latest customer request wins): ${JSON.stringify(safeVoicePreferences(conversation.voicePreferences))}.
 Use shop knowledge, offers, and catalog truth. Never invent prices or stock.
 
 PUBLIC RATINGS AND REVIEWS:

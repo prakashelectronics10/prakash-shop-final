@@ -269,6 +269,7 @@ async function getPulseAIKnowledge(catalogProducts = []) {
     websiteKnowledge: buildWebsiteKnowledge(site, catalogProducts, supplementary),
     allowedLinks: buildAllowedLinks(site, catalogProducts),
     serviceCatalog: site.products || [],
+    serviceCatalogueUnavailable: Boolean(site.serviceCatalogueUnavailable),
   };
 }
 

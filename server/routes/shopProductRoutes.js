@@ -15,6 +15,8 @@ const {
 const { upload, uploadImage } = require("../controllers/uploadController");
 const { requireAdmin, requirePermission } = require("../middleware/auth");
 
+const { createProductAnalyticsHandler } = require("../controllers/productAnalyticsController");
+
 const router = express.Router();
 
 router.get("/public/products", getShopProducts);
@@ -26,6 +28,7 @@ router.get("/public/products/:id", getShopProductById);
 
 router.use("/admin", requireAdmin);
 router.get("/admin/categories", requirePermission("shopProducts"), listAdminShopProductCategories);
+router.get("/admin/products/:id/analytics", requirePermission("shopProducts"), requirePermission("orders"), createProductAnalyticsHandler("shop-product"));
 router.get("/admin/products", requirePermission("shopProducts", "coupons"), listShopProducts);
 router.post("/admin/products", requirePermission("shopProducts"), createShopProduct);
 router.put("/admin/products/:id", requirePermission("shopProducts"), updateShopProduct);

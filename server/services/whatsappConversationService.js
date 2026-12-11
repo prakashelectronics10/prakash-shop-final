@@ -1,6 +1,7 @@
 const WhatsAppConversation = require("../models/WhatsAppConversation");
 const WhatsAppMessage = require("../models/WhatsAppMessage");
 const WhatsAppVoiceCall = require("../models/WhatsAppVoiceCall");
+const { safeVoicePreferences } = require("./whatsappVoicePreferences");
 const { sanitizeConversationMemory } = require("./pulseAIConversationMemoryService");
 const {
   publishConversationUpsert,
@@ -35,7 +36,7 @@ async function loadVoiceChatContext({ accountId, customerWaId, page = 1 }) {
   if (!accountId || !/^91[6-9]\d{9}$/.test(customerWaId || "")) return null;
   const conversation = await WhatsAppConversation.findOne({
     account: accountId, customerWaId, blockedAt: null, awaitingCustomerMessage: { $ne: true },
-  }).select("conversationMemory checkout.items checkout.customer checkout.orderId checkout.updatedAt repairDraft.data lastCopyCodes")
+  }).select("voicePreferences conversationMemory checkout.items checkout.customer checkout.orderId checkout.updatedAt repairDraft.data lastCopyCodes")
     .maxTimeMS(1500).lean();
   if (!conversation) return null;
 
@@ -82,6 +83,7 @@ async function loadVoiceChatContext({ accountId, customerWaId, page = 1 }) {
   })) : [];
   return {
     page, hasMore: messages.length > pageSize,
+    voicePreferences: safeVoicePreferences(conversation.voicePreferences),
     summary: safeVoiceChatText(summary, 2000),
     importantFacts: importantFacts.slice(0, 10).map((item) => safeVoiceChatText(item, 280)),
     openTopics: openTopics.slice(0, 6).map((item) => safeVoiceChatText(item, 240)),

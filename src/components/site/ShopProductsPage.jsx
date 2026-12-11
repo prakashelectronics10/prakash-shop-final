@@ -1023,8 +1023,8 @@ export function ProductDetailPage() {
   }, [shareProductPayload, publicOffers]);
 
   useEffect(() => {
-    if (product) trackProductPageView(product);
-  }, [product]);
+    if (product) trackProductPageView(product, product.sourceType || (source === "project-part" ? "project-part" : "shop-product"));
+  }, [product, source]);
 
   const applyPublicOffer = (offer) => {
     setAppliedCoupon(offer);
@@ -1173,9 +1173,11 @@ export function ProductDetailPage() {
             </div>
 
             <div className="part-detail-content">
-              <p className="parts-kicker"><ShoppingBag size={16} /> {source === "shop" ? "Shop product" : "Wiring accessory"}</p>
+              <div className="product-ask-ai-row">
+                <p className="parts-kicker"><ShoppingBag size={16} /> {source === "shop" ? "Shop product" : "Wiring accessory"}</p>
+                <ProductAskAI product={product} collection={source === "project-part" ? "project-parts" : "shop-products"} />
+              </div>
               <h1>{product.name}</h1>
-              <ProductAskAI product={product} collection={source === "project-part" ? "project-parts" : "shop-products"} />
               <div className="detail-meta-row">
                 <span className="detail-meta-chip">
                   <Tag size={14} aria-hidden="true" />

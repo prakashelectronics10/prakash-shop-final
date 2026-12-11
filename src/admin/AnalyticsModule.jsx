@@ -38,7 +38,7 @@ const dayLabel = (key) => {
   });
 };
 
-function Info({ label, children }) {
+export function Info({ label, children }) {
   const [open, setOpen] = useState(false);
   const id = useId();
   return <span className="analytics-info" onKeyDown={(event) => { if (event.key === "Escape") setOpen(false); }}>
@@ -48,7 +48,7 @@ function Info({ label, children }) {
   </span>;
 }
 
-function PeriodSwitch({ value, onChange, label }) {
+export function PeriodSwitch({ value, onChange, label }) {
   return <div className="analytics-periods" role="group" aria-label={label}>
     {PERIODS.map(([key, text]) => <button key={key} type="button" aria-pressed={value === key}
       onClick={() => onChange(key)}>{text}</button>)}
@@ -68,7 +68,7 @@ function useReport(apiFetch, path, period, refresh) {
   return state;
 }
 
-function Metric({ label, value, fullValue, detail, icon: Icon, color = "teal", info }) {
+export function Metric({ label, value, fullValue, detail, icon: Icon, color = "teal", info }) {
   return <article className="analytics-metric analytics-card">
     <div className="analytics-metric-top">
       <span className={`analytics-icon ${color}`}><Icon size={19} aria-hidden="true" /></span>
@@ -97,7 +97,7 @@ function ReportState({ state, retry }) {
   return null;
 }
 
-function Timeline({ entries, modes, title, description }) {
+export function Timeline({ entries, modes, title, description }) {
   const [metric, setMetric] = useState(modes[0].key);
   const [active, setActive] = useState(null);
   const mode = modes.find((item) => item.key === metric) || modes[0];
@@ -114,7 +114,7 @@ function Timeline({ entries, modes, title, description }) {
     </div>
     <div className="analytics-chart-focus" aria-live="polite">
       <span>{selected ? dayLabel(selected.key) : "No data"}</span>
-      <strong>{selected && selected.reported !== false ? (mode.exact || fullNumber)(selected[metric]) : "—"}</strong>
+      <strong>{selected && selected.reported !== false && Number.isFinite(selected[metric]) ? (mode.exact || fullNumber)(selected[metric]) : "—"}</strong>
       <span>{mode.label}</span>
     </div>
     <div className="analytics-chart-body">
@@ -125,10 +125,10 @@ function Timeline({ entries, modes, title, description }) {
         <div className="analytics-bars" style={{ gridTemplateColumns: `repeat(${Math.max(entries.length, 1)}, minmax(29px, 1fr))` }}>
           {entries.map((item, index) => (
             <button type="button" className={`analytics-bar-button ${selected?.key === item.key ? "selected" : ""}`} key={item.key}
-              aria-label={`${dayLabel(item.key)}: ${item.reported === false ? "No reported data" : (mode.exact || fullNumber)(item[metric])} ${mode.label}`}
+              aria-label={`${dayLabel(item.key)}: ${item.reported === false || !Number.isFinite(item[metric]) ? "No reported data" : (mode.exact || fullNumber)(item[metric])} ${mode.label}`}
               onMouseEnter={() => setActive(item.key)} onFocus={() => setActive(item.key)} onClick={() => setActive(item.key)}>
               <span className="analytics-bar-slot">
-                <span className={`analytics-bar ${item.reported === false ? "unreported" : ""}`}
+                <span className={`analytics-bar ${item.reported === false || !Number.isFinite(item[metric]) ? "unreported" : ""}`}
                   style={{ height: `${Math.max(item[metric] > 0 ? 2 : 0, Math.max(0, item[metric] || 0) / max * 100)}%` }} />
               </span>
               <span className="analytics-tick">{index % labelStep === 0 || index === entries.length - 1 ? dayLabel(item.key) : "\u00a0"}</span>

@@ -30,6 +30,7 @@ import { buildPricingPayload, formatINR, resolveProductPricing } from "../utils/
 import { getDefaultServiceWhatsAppDraft, SERVICE_WHATSAPP_DRAFT_LIMIT } from "../utils/serviceWhatsAppDraft";
 import InvoiceModule from "./InvoiceModule";
 import AnalyticsModule from "./AnalyticsModule";
+import { ProductAnalyticsButton } from "./ProductAnalytics";
 import ManageWhatsAppModule from "./ManageWhatsAppModule";
 import WhatsAppMarketingModule from "./WhatsAppMarketingModule";
 import OrdersModule from "./OrdersModule";
@@ -823,10 +824,10 @@ function App() {
           />
         )}
         {active === "projectParts" && (
-          <ProjectPartsManager parts={data.projectParts} metaCatalog={data.metaCatalog} runAction={runAction} busy={busy} />
+          <ProjectPartsManager canViewAnalytics={canAccessSection(admin, "orders")} parts={data.projectParts} metaCatalog={data.metaCatalog} runAction={runAction} busy={busy} />
         )}
         {active === "shopProducts" && (
-          <ShopProductsManager products={data.shopProducts} categories={data.shopProductCategories} metaCatalog={data.metaCatalog} runAction={runAction} busy={busy} />
+          <ShopProductsManager canViewAnalytics={canAccessSection(admin, "orders")} products={data.shopProducts} categories={data.shopProductCategories} metaCatalog={data.metaCatalog} runAction={runAction} busy={busy} />
         )}
         {active === "coupons" && (
           <CouponManager coupons={data.coupons} products={data.shopProducts} runAction={runAction} busy={busy} />
@@ -3235,7 +3236,7 @@ function FooterManager({ content, contact, runAction, busy }) {
   );
 }
 
-function ProjectPartsManager({ parts, metaCatalog, runAction, busy }) {
+function ProjectPartsManager({ parts, metaCatalog, runAction, busy, canViewAnalytics }) {
   const empty = {
     name: "",
     slug: "",
@@ -3478,6 +3479,7 @@ function ProjectPartsManager({ parts, metaCatalog, runAction, busy }) {
                     selected={batch.selectedSet.has(part._id || part.id)}
                     selectLabel={`Select ${part.name || "product"}`}
                     onSelect={(checked) => batch.toggleOne(part._id || part.id, checked)}
+                    summaryAction={canViewAnalytics && <ProductAnalyticsButton product={part} sourceType="project-part" apiFetch={apiFetch} disabled={busy} />}
                     disabled={busy}
                   >
                     <Detail label="Category" value={part.category || "Wiring Products"} />
@@ -3878,7 +3880,7 @@ function CouponManager({ coupons = [], products = [], runAction, busy }) {
   );
 }
 
-function ShopProductsManager({ products, categories, metaCatalog, runAction, busy }) {
+function ShopProductsManager({ products, categories, metaCatalog, runAction, busy, canViewAnalytics }) {
   const empty = {
     name: "",
     slug: "",
@@ -4091,6 +4093,7 @@ function ShopProductsManager({ products, categories, metaCatalog, runAction, bus
             selected={batch.selectedSet.has(product._id || product.id)}
             selectLabel={`Select ${product.name || "shop product"}`}
             onSelect={(checked) => batch.toggleOne(product._id || product.id, checked)}
+            summaryAction={canViewAnalytics && <ProductAnalyticsButton product={product} sourceType="shop-product" apiFetch={apiFetch} disabled={busy} />}
             disabled={busy}
           >
             <Detail label="Price" value={formatAdminPriceDetail(product)} />
@@ -5498,6 +5501,7 @@ function AccordionCard({
   meta,
   status,
   children,
+  summaryAction,
   selectable = false,
   checked = false,
   selected = false,
@@ -5529,6 +5533,7 @@ function AccordionCard({
           <b>{isOpen ? "Hide" : "Open"}</b>
         </button>
       </div>
+      {summaryAction && <div className="accordion-quick-actions">{summaryAction}</div>}
       {isOpen && <div className="accordion-body">{children}</div>}
     </article>
   );

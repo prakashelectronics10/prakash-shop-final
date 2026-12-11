@@ -95,6 +95,7 @@ function isPaymentMessage(message) {
 
 function productIdsOf(message) {
   if (message.meta?.kind === "product_carousel") return ids(message.meta.productIds);
+  if (message.meta?.kind === "product" && message.meta.model === "voice_chat" && Array.isArray(message.meta.productIds)) return ids(message.meta.productIds);
   if (message.meta?.kind === "product" && message.meta.imageId) return [String(message.meta.imageId)];
   return [];
 }
@@ -113,7 +114,13 @@ function validProductResult(message, liveProducts) {
   const products = productIds.map((id) => liveProducts.get(id));
   if (products.some((product) => !product?.available || !product.productUrl || !product.imageUrl)) return null;
   const urls = (message.buttons || []).filter((button) => button.type === "url").map((button) => button.url);
-  if (message.meta.kind === "product_carousel") {
+  if (message.meta.model === "voice_chat" && message.meta.kind === "product") {
+    const snapshot = message.meta.voiceProductSnapshot;
+    if (!Array.isArray(snapshot) || snapshot.length !== products.length || products.some((p, i) => {
+      const old = snapshot[i];
+      return old.id !== p.id || old.name !== p.name || old.price !== p.price || !sameProductUrl(old.productUrl, p.productUrl);
+    })) return null;
+  } else if (message.meta.kind === "product_carousel") {
     // Existing carousel records predate snapshots; their recorded text contains
     // the exact product names and prices, and all cards must still be current.
     if (message.text !== products.map(({ name, price }) => `${name} · ${formatINR(price)}`).join("\n")) return null;

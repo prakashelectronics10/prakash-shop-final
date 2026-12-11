@@ -649,7 +649,7 @@ export function ProjectPartDetailPage() {
   useEffect(() => {
     if (part) {
       applyProductPageMeta(part);
-      trackProductPageView(part);
+      trackProductPageView(part, "project-part");
     }
   }, [part]);
 
@@ -725,9 +725,11 @@ export function ProjectPartDetailPage() {
             </div>
 
             <div className="part-detail-content">
-              <p className="parts-kicker"><Zap size={16} /> Wiring accessory</p>
+              <div className="product-ask-ai-row">
+                <p className="parts-kicker"><Zap size={16} /> Wiring accessory</p>
+                <ProductAskAI product={part} collection="project-parts" />
+              </div>
               <h1>{part.name}</h1>
-              <ProductAskAI product={part} collection={"project-parts"} />
               <div className="detail-meta-row">
                 <span className="detail-meta-chip">
                   <Tag size={14} aria-hidden="true" />
