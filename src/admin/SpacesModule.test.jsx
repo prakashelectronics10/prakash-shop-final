@@ -67,3 +67,26 @@ test("picker reuses the selected Cloudinary ID and URL without submitting the pa
   expect(onSubmit).not.toHaveBeenCalled();
   expect(container.querySelector("dialog")).toBeNull();
 });
+
+test("picker keeps its action footer outside the scrollable image body during pagination", async () => {
+  const images = Array.from({ length: 24 }, (_, i) => ({ ...image, id: `image-${i}`, name: `Image ${i}` }));
+  const apiFetch = jest.fn().mockResolvedValueOnce({ data: { items: images, nextCursor: "more", total: 25 } })
+    .mockResolvedValueOnce({ data: { items: [{ ...image, id: "extra" }], nextCursor: "", total: 25 } })
+    .mockResolvedValueOnce({ data: images[0] });
+  const onSelect = jest.fn();
+  await act(async () => root.render(<SpacesProvider apiFetch={apiFetch} enabled><ChooseSpaceImage multiple onSelect={onSelect} /></SpacesProvider>));
+  await click(".spaces-picker-field button");
+  const dialog = container.querySelector(".spaces-dialog-wide[open]");
+  const body = dialog.querySelector(".spaces-browser-body");
+  const footer = dialog.querySelector(".spaces-picker > .spaces-actions");
+  expect(body.nextElementSibling).toBe(footer);
+  expect(body.contains(footer)).toBe(false);
+  expect(footer.querySelector(".spaces-primary").disabled).toBe(true);
+  await click(".spaces-asset-actions button");
+  expect(footer.querySelector(".spaces-primary").textContent).toBe("Use selected (1)");
+  await click(".spaces-picker > .spaces-actions button");
+  expect(body.querySelectorAll(".spaces-asset")).toHaveLength(25);
+  expect(footer.querySelector(".spaces-primary").textContent).toBe("Use selected (1)");
+  await click(".spaces-picker > .spaces-actions .spaces-primary");
+  expect(onSelect).toHaveBeenCalledWith([images[0]]);
+});

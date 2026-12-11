@@ -181,3 +181,50 @@ test("online and fallback suggestions include the catalog's public rating summar
     assert.deepEqual(data.conversationHistory.at(-1).suggestions[0].ratingSummary, ratingSummary);
   }
 });
+
+test("product Ask AI uses exact catalogue IDs, retains verified context for follow-ups, and never substitutes a removed listing", async (t) => {
+  const originalKey = env.geminiApiKey;
+  const originalDb = ShopProduct.db;
+  env.geminiApiKey = "";
+  ShopProduct.db = { readyState: 1 };
+  t.after(() => { env.geminiApiKey = originalKey; ShopProduct.db = originalDb; });
+  const shopId = "64ac00000000000000000001";
+  const partId = "64ac00000000000000000002";
+  const shop = { _id: shopId, slug: "polar-fan", name: "Polar Fan", price: 1499, quantity: 2, availability: "In Stock", warranty: "2 years", imageUrl: "/fan-shop.webp", specifications: [{ label: "RPM", value: "400" }] };
+  const part = { _id: partId, slug: "polar-fan", name: "Polar Fan", price: 349, stock: 0, availability: "Out of Stock", imageUrl: "/fan-part.webp" };
+  const query = (entries) => ({ sort() { return this; }, limit() { return this; }, lean: async () => entries });
+  t.mock.method(ShopProduct, "find", () => query([shop]));
+  t.mock.method(ProjectPart, "find", () => query([part]));
+  t.mock.method(Coupon, "find", () => query([]));
+  t.mock.method(ProductReview, "aggregate", () => ({ option: async () => [] }));
+  const message = "Tell me about Polar Fan. What are its key features, price and availability?";
+  const context = { id: partId, collection: "project-parts" };
+  const first = (await runChat({ message, productContext: context })).at(-1).payload.data;
+  assert.match(first.response, /₹349/);
+  assert.match(first.response, /Out of Stock/);
+  assert.doesNotMatch(first.response, /1,499|2 years/);
+  assert.deepEqual(first.linkCards.map((card) => [card.url, card.imageUrl]), [[`/product/${partId}`, part.imageUrl]]);
+  assert.deepEqual(first.suggestions, []);
+  const follow = (await runChat({ message: "Iska price kya hai?", productContext: context, conversationHistory: first.conversationHistory })).at(-1).payload.data;
+  assert.match(follow.response, /₹349/);
+  assert.deepEqual(follow.linkCards.map((card) => card.url), [`/product/${partId}`]);
+  const changedTopic = (await runChat({ message: "Show me Bluetooth speakers", productContext: context, conversationHistory: first.conversationHistory })).at(-1).payload.data;
+  assert.doesNotMatch(changedTopic.response, /₹349|Polar Fan/);
+  env.geminiApiKey = "test-key";
+  const fetch = t.mock.method(globalThis, "fetch", async (_url, options) => {
+    const body = JSON.parse(options.body);
+    assert.match(body.systemInstruction.parts[0].text, /EXACT LISTING REQUEST/);
+    const focusedPart = body.contents.at(-1).parts.find((p) => p.text?.includes("The customer opened this exact public listing"));
+    assert.ok(focusedPart.text.includes(shopId));
+    assert.ok(focusedPart.text.includes('"price":1499'));
+    return Response.json({ candidates: [{ content: { parts: [{ text: "Polar Fan: 400 RPM with 2 years warranty." }] } }] });
+  });
+  const online = (await runChat({ message, productContext: { id: shopId, collection: "shop-products" } })).at(-1).payload.data;
+  assert.match(online.response, /400 RPM/);
+  assert.deepEqual(online.linkCards.map((card) => card.url), [`/product/${shopId}`]);
+  const before = fetch.mock.callCount();
+  const removed = (await runChat({ message, productContext: { id: "64ac00000000000000000003", collection: "shop-products" } })).at(-1).payload.data;
+  assert.match(removed.response, /couldn't verify this exact product/);
+  assert.deepEqual(removed.linkCards, []);
+  assert.equal(fetch.mock.callCount(), before);
+});

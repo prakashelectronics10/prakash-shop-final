@@ -1,12 +1,16 @@
-import { Sparkles } from "lucide-react";
+import { ArrowUpRight, Sparkles } from "lucide-react";
+import { productAskAIPath } from "../../utils/pulseAISearchPrompt";
 import "./ProductAskAI.css";
 
 export function ProductAskAI({ product, collection }) {
-  const params = new URLSearchParams({ id: product.sourceId || product._id, collection, name: product.name });
+  const href = productAskAIPath(product, collection);
+  if (!href) return null;
   return (
-    <a className="product-ask-ai" href={`/pulse-ai#product?${params}`}
+    <a className="product-ask-ai" href={href}
       aria-label={`Ask Pulse AI about ${product.name}`}>
-      <Sparkles size={16} aria-hidden="true" /> Ask AI
+      <Sparkles className="product-ask-ai-sparkle" size={17} aria-hidden="true" />
+      <span>Ask AI</span>
+      <ArrowUpRight size={14} className="product-ask-ai-arrow" aria-hidden="true" />
     </a>
   );
 }

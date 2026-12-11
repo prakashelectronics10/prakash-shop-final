@@ -42,6 +42,7 @@ const {
   stripCatalogMatchLine,
 } = require("./scienceAIProductMatch");
 const { productDetailPath } = require("../services/productMetadataService");
+const { normalizeProductReference, isFocusedDetailsFollowUp, focusedProductFacts, formatFocusedProductReply } = require("../services/pulseAIProductContext");
 const { inlineProductImages } = require("../services/pulseAIInlineProductImages");
 const { servicePath } = require("../services/storefrontSeoService");
 const { buildOrderQuote } = require("./orderController");
@@ -686,14 +687,23 @@ async function runScienceAIChat(req, sendProgress, sendResult) {
     fetchCatalogProducts().catch(() => []),
     buildPulseCartContext(cart),
   ]);
-  const reference = req.body.productContext;
+  const reference = normalizeProductReference(req.body.productContext);
   const focusedProduct = reference && catalogProducts.find((product) =>
     product.sourceCollection === reference.collection && String(product._id) === reference.id);
-  const firstProductQuestion = reference && !conversationHistory.some((entry) => entry?.role === "user");
+  const firstProductQuestion = Boolean(reference && !conversationHistory.some((entry) => entry?.role === "user"));
   const availableCatalogProducts = catalogProducts.filter(isProductAvailable);
   sendProgress("working");
   const safeConversationMemory = sanitizeConversationMemory(conversationMemory);
   const knowledgeContext = await getPulseAIKnowledge(catalogProducts);
+  const focusedDetails = firstProductQuestion || Boolean(reference && !imageInputs.length
+    && isFocusedDetailsFollowUp(message, conversationHistory, safeConversationMemory.firstUserQuestion));
+  // Use the verified database ID rather than a name/slug match. Two catalogues
+  // can contain identically named listings.
+  const exactProductCards = focusedProduct ? [genericLinkCard({
+    title: focusedProduct.name, kind: "product", description: "View this exact product",
+    url: productDetailPath({ _id: focusedProduct._id }),
+    imageUrl: focusedProduct.imageUrl || focusedProduct.images?.find((image) => image.url)?.url,
+  })] : [];
 
   if (asksForFirstQuestionRecall(message) && safeConversationMemory.firstUserQuestion) {
     const aiResponse = `Your first question in this chat was: “${safeConversationMemory.firstUserQuestion}”`;
@@ -718,19 +728,14 @@ async function runScienceAIChat(req, sendProgress, sendResult) {
 
   const sendLocalReply = async (warning) => {
     sendProgress("products");
-    let localResponse;
-    if (firstProductQuestion && focusedProduct) {
-      const { name, shortDescription, description, price, availability } = focusedProduct;
-      localResponse = [name, shortDescription || description, price != null && `Price: ₹${price}.`, availability]
-        .filter(Boolean).join("\n\n");
-    } else if (firstProductQuestion) {
-      localResponse = "I couldn't verify this product in the current catalogue. Please reopen its product page to check its latest details.";
-    } else localResponse = buildLocalResponse(message, imageInputs.length, "", availableCatalogProducts, cartContext, safeConversationMemory);
-    const suggestions = firstProductQuestion ? [] : await buildProductSuggestions(message, localResponse, availableCatalogProducts, Boolean(deepSearch), {
+    const localResponse = focusedDetails
+      ? formatFocusedProductReply(focusedProduct)
+      : buildLocalResponse(message, imageInputs.length, "", availableCatalogProducts, cartContext, safeConversationMemory);
+    const suggestions = focusedDetails ? [] : await buildProductSuggestions(message, localResponse, availableCatalogProducts, Boolean(deepSearch), {
       hasImages: Boolean(imageInputs.length),
     });
-    const linkCards = localLinkCards(linkPrompt, knowledgeContext, suggestions);
-    const aiResponse = linkPrompt !== message && linkCards.length ? "Here are the links for your previous request." : localResponse;
+    const linkCards = focusedDetails ? exactProductCards : localLinkCards(linkPrompt, knowledgeContext, suggestions);
+    const aiResponse = !focusedDetails && linkPrompt !== message && linkCards.length ? "Here are the links for your previous request." : localResponse;
     const memory = fallbackConversationMemory(safeConversationMemory, message, aiResponse);
     return sendResult({
       success: true,
@@ -739,7 +744,7 @@ async function runScienceAIChat(req, sendProgress, sendResult) {
         chatTitle: localChatTitle,
         suggestions,
         linkCards,
-        inlineProducts: inlineProductImages(aiResponse, catalogProducts),
+        inlineProducts: inlineProductImages(aiResponse, focusedDetails ? [focusedProduct].filter(Boolean) : catalogProducts),
         model: "local-fallback",
         warning,
         memory,
@@ -752,6 +757,8 @@ async function runScienceAIChat(req, sendProgress, sendResult) {
     });
   };
 
+  // A removed or hidden listing must never be replaced by a similar product.
+  if (focusedDetails && !focusedProduct) return sendLocalReply();
   const apiKey = env.geminiApiKey;
   const now = Date.now();
   const modelCandidates = Array.from(new Set([env.geminiModel, ...FALLBACK_MODELS].filter(Boolean)))
@@ -784,6 +791,8 @@ IMAGE & COLOR ANALYSIS (critical when images are uploaded):
 - Always include these two machine lines at the end (after the normal reply):
 IMAGE_FINDINGS: type=<product type>; colors=<comma colors>; labels=<visible text/model>; shape=<short shape>; keywords=<key words>
 CATALOG_MATCHES: Exact Product Name 1 | Exact Product Name 2
+
+${focusedDetails ? "EXACT LISTING REQUEST: This turn is about the verified product supplied with the current message. Answer about that exact ID and collection only. Use its current catalogue facts; do not substitute, compare or recommend other products unless asked. Never invent missing specifications or claim an order was placed." : ""}
 
 STRICT PRODUCT SUGGESTION RULES:
 1. First identify the customer's exact intent, product type, use-case, budget, brand/model, size, specifications and color. Never silently substitute a different requirement.
@@ -902,6 +911,7 @@ ${formatCatalogForGemini(catalogProducts, Boolean(deepSearch))}`;
   const currentParts = reviewData ? [{ text: reviewData }] : [];
   if (reference) {
     const listing = focusedProduct ? {
+      id: reference.id, collection: reference.collection, ...focusedProductFacts(focusedProduct),
       listing: formatProductMemoryLine(focusedProduct), description: String(focusedProduct.description || "").slice(0, 3000),
       brand: focusedProduct.brand, warranty: focusedProduct.warranty, model: focusedProduct.modelNumber,
     } : null;
@@ -958,7 +968,7 @@ ${formatCatalogForGemini(catalogProducts, Boolean(deepSearch))}`;
     : "";
   const extractedMemory = extractConversationMemoryMetadata(rawAiResponse).memory;
   sendProgress("products");
-  const suggestions = firstProductQuestion ? [] : await buildProductSuggestions(message, rawAiResponse, availableCatalogProducts, Boolean(deepSearch), {
+  const suggestions = focusedDetails ? [] : await buildProductSuggestions(message, rawAiResponse, availableCatalogProducts, Boolean(deepSearch), {
     hasImages: Boolean(imageInputs.length),
   });
   const actionCards = resolveVerifiedLinkCards({
@@ -969,14 +979,14 @@ ${formatCatalogForGemini(catalogProducts, Boolean(deepSearch))}`;
     siteHosts: SITE_HOSTS,
   });
   const websiteCards = extractWebsiteLinkCards(rawAiResponse, knowledgeContext.allowedLinks, linkPrompt);
-  const linkCards = combineLinkCards([...serviceDetailLinkCards(linkPrompt, knowledgeContext.allowedLinks), ...actionCards], [
+  const linkCards = focusedDetails ? exactProductCards : combineLinkCards([...serviceDetailLinkCards(linkPrompt, knowledgeContext.allowedLinks), ...actionCards], [
     ...catalogProductLinkCards(linkPrompt, knowledgeContext.allowedLinks, suggestions),
     ...websiteCards,
   ]);
   const memory = extractedMemory
     ? mergeModelMemory(safeConversationMemory, extractedMemory)
     : fallbackConversationMemory(safeConversationMemory, message, aiResponse);
-  const unavailableDemands = detectUnavailableDemands({
+  const unavailableDemands = focusedDetails ? [] : detectUnavailableDemands({
     customerMessage: message,
     aiText: rawAiResponse,
     suggestions,
@@ -1006,7 +1016,7 @@ ${formatCatalogForGemini(catalogProducts, Boolean(deepSearch))}`;
       chatTitle,
       suggestions,
       linkCards,
-      inlineProducts: inlineProductImages(aiResponse, catalogProducts),
+      inlineProducts: inlineProductImages(aiResponse, focusedDetails ? [focusedProduct].filter(Boolean) : catalogProducts),
       model: usedModel,
       memory,
       conversationHistory: [

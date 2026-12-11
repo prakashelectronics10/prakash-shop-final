@@ -37,6 +37,7 @@ import ProductReviewsModule from "./ProductReviewsModule";
 import AdminToggle from "./AdminToggle";
 import AdminFormModal from "./AdminFormModal";
 import { DraftLabel, GalleryAltField, ListingDrafts } from "./ListingDrafts";
+import { ShopCategoryField, getShopCategoryOptions } from "./ShopCategoryField";
 import SpacesModule, { ChooseSpaceImage, SpacesProvider } from "./SpacesModule";
 import ProductVariantsManager from "./ProductVariantsManager";
 import { ProductAttributesEditor, productAttributePayload, productAttributeRows } from "./ProductAttributesEditor";
@@ -65,6 +66,7 @@ function createEmptyAdminData() {
     content: [],
     projectParts: [],
     shopProducts: [],
+    shopProductCategories: [],
     projectSliders: [],
     brandsSlider: [],
     autoSlider: { banners: [], products: [] },
@@ -491,6 +493,7 @@ function App() {
       { key: "bookings", label: "bookings", enabled: canAccessSection(currentAdmin, "bookings"), load: () => apiFetch("/admin/bookings"), read: (result) => result.data || [], empty: [] },
       { key: "content", label: "site content", enabled: canContent, load: () => apiFetch("/admin/site-content"), read: (result) => result.data || [], empty: [] },
       { key: "projectParts", label: "wiring accessories", enabled: canProjectParts, load: () => apiFetch("/project-parts/admin/project-parts?limit=200"), read: (result) => result.data?.items || [], empty: [] },
+      { key: "shopProductCategories", label: "shop product categories", enabled: canAccessSection(currentAdmin, "shopProducts"), load: () => apiFetch("/shop-products/admin/categories", { cache: "no-store" }), read: (result) => result.data || [], empty: [] },
       { key: "shopProducts", label: "shop products", enabled: canShopProducts, load: () => apiFetch("/shop-products/admin/products?limit=200"), read: (result) => result.data?.items || [], empty: [] },
       { key: "projectSliders", label: "wiring sliders", enabled: canProjectSliders, load: () => apiFetch("/project-parts/admin/project-part-sliders"), read: (result) => result.data || [], empty: [] },
       { key: "brandsSlider", label: "brand slider", enabled: canBrandsSlider, load: () => apiFetch("/brand-sliders/admin"), read: (result) => result.data || [], empty: [] },
@@ -823,7 +826,7 @@ function App() {
           <ProjectPartsManager parts={data.projectParts} metaCatalog={data.metaCatalog} runAction={runAction} busy={busy} />
         )}
         {active === "shopProducts" && (
-          <ShopProductsManager products={data.shopProducts} metaCatalog={data.metaCatalog} runAction={runAction} busy={busy} />
+          <ShopProductsManager products={data.shopProducts} categories={data.shopProductCategories} metaCatalog={data.metaCatalog} runAction={runAction} busy={busy} />
         )}
         {active === "coupons" && (
           <CouponManager coupons={data.coupons} products={data.shopProducts} runAction={runAction} busy={busy} />
@@ -3875,7 +3878,7 @@ function CouponManager({ coupons = [], products = [], runAction, busy }) {
   );
 }
 
-function ShopProductsManager({ products, metaCatalog, runAction, busy }) {
+function ShopProductsManager({ products, categories, metaCatalog, runAction, busy }) {
   const empty = {
     name: "",
     slug: "",
@@ -3928,14 +3931,9 @@ function ShopProductsManager({ products, metaCatalog, runAction, busy }) {
   const [openId, setOpenId] = useState("");
   const [imageUploading, setImageUploading] = useState(false);
   const batch = useBatchSelection(products);
-  const categorySuggestions = useMemo(() => {
-    const names = new Map();
-    for (const product of products) {
-      const name = product.category?.trim();
-      if (name && !names.has(name.toLowerCase())) names.set(name.toLowerCase(), name);
-    }
-    return [...names.values()].sort((a, b) => a.localeCompare(b));
-  }, [products]);
+  const categorySuggestions = useMemo(
+    () => getShopCategoryOptions(categories, products), [categories, products],
+  );
 
   const reset = () => {
     setEditingId("");
@@ -4130,7 +4128,7 @@ function ShopProductsManager({ products, metaCatalog, runAction, busy }) {
           <Input aiField="slug" label="Slug (optional)" value={form.slug} onChange={(slug) => setForm({ ...form, slug })} />
         </div>
         <div className="three-col">
-          <SuggestField aiField="category" label="Category" suggestions={categorySuggestions} placeholder="Type a category" stacked value={form.category} onChange={(category) => setForm({ ...form, category })} />
+          <ShopCategoryField suggestions={categorySuggestions} value={form.category} onChange={(category) => setForm((current) => ({ ...current, category }))} />
           <QuantityControl label="Quantity" value={form.quantity} onChange={(quantity) => setForm({ ...form, quantity })} />
           <Input label="Display Order" type="number" value={form.displayOrder} onChange={(displayOrder) => setForm({ ...form, displayOrder })} />
         </div>

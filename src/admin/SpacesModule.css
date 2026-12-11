@@ -114,21 +114,26 @@
 .spaces-dialog-content { padding: 16px; }
 .spaces-browser-body { display: grid; gap: 16px; min-width: 0; }
 .spaces-dialog-wide[open] {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  /* Give the picker a definite block size; only its browser body may scroll. */
+  height: min(86vh, 800px);
+  height: min(86dvh, 800px);
+  max-height: min(86vh, 800px);
   max-height: min(86dvh, 800px);
+  overflow: hidden;
 }
-.spaces-dialog-wide > .spaces-dialog-head { flex: none; }
-.spaces-dialog-wide > .spaces-dialog-content { display: flex; min-height: 0; padding: 0; }
-.spaces-picker { display: flex; flex-direction: column; gap: 0; width: 100%; min-height: 0; padding: 0; }
-.spaces-picker > .spaces-browser-body { overflow-y: auto; overscroll-behavior: contain; padding: 16px; }
+.spaces-dialog-wide > .spaces-dialog-head { position: static; }
+.spaces-dialog-wide > .spaces-dialog-content { display: grid; grid-template-rows: minmax(0, 1fr); min-height: 0; padding: 0; overflow: hidden; }
+.spaces-picker { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 0; width: 100%; min-height: 0; padding: 0; overflow: hidden; }
+.spaces-picker > .spaces-browser-body { min-height: 0; align-content: start; overflow-y: auto; overscroll-behavior: contain; padding: 16px; }
 .spaces-picker > .spaces-actions {
-  flex: none;
   border-top: 1px solid var(--border, #d4dae4);
   background: var(--surface-strong, #fff);
   padding: 10px 16px max(10px, env(safe-area-inset-bottom));
+  justify-content: flex-end;
 }
+.spaces-picker > .spaces-actions .spaces-button { min-height: 44px; }
 .spaces-editor label { gap: 5px; font-size: .86rem; font-weight: 650; }
 .spaces-editor input:not([type="checkbox"]):not([type="file"]) {
   padding: 9px;
@@ -163,6 +168,11 @@
 .spaces-error { color: var(--danger, #b42318); margin: 0; }
 .spaces-empty { color: var(--muted, #5f6b7e); padding-block: 22px; text-align: center; }
 @media (max-width: 520px) {
+  .spaces-dialog-wide[open] { width: calc(100vw - 16px); }
+  .spaces-picker > .spaces-browser-body { padding: 12px; }
+  .spaces-picker > .spaces-actions { padding-inline: 12px; gap: 8px; flex-wrap: nowrap; }
+  .spaces-picker > .spaces-actions .spaces-primary { flex: 1; }
+
   .spaces-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .spaces-list .spaces-asset { grid-template-columns: 56px minmax(0, 1fr); }
   .spaces-list .spaces-asset-actions { grid-column: 2; }

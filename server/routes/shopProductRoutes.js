@@ -7,6 +7,7 @@ const {
   getTopProducts,
   trackProductView,
   listShopProducts,
+  listAdminShopProductCategories,
   createShopProduct,
   updateShopProduct,
   deleteShopProduct,
@@ -24,6 +25,7 @@ router.post("/public/products/:id/view", trackProductView);
 router.get("/public/products/:id", getShopProductById);
 
 router.use("/admin", requireAdmin);
+router.get("/admin/categories", requirePermission("shopProducts"), listAdminShopProductCategories);
 router.get("/admin/products", requirePermission("shopProducts", "coupons"), listShopProducts);
 router.post("/admin/products", requirePermission("shopProducts"), createShopProduct);
 router.put("/admin/products/:id", requirePermission("shopProducts"), updateShopProduct);

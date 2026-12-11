@@ -11,13 +11,21 @@ export function openPulseAIWithSearchPrompt(value) {
   window.location.assign(`/pulse-ai${PROMPT_HASH}`);
 }
 
+export function productAskAIPath(product, collection) {
+  const id = String(product?.sourceId || product?._id || product?.id || "");
+  const name = String(product?.name || "").trim().slice(0, 200);
+  if (!/^[0-9a-f]{24}$/i.test(id) || !["shop-products", "project-parts"].includes(collection) || !name) return "";
+  const params = new URLSearchParams({ id: id.toLowerCase(), collection, name });
+  return `/pulse-ai#product?${params}`;
+}
+
 export function readStartupProduct() {
   if (typeof window === "undefined" || !window.location.hash.startsWith("#product?")) return null;
   const params = new URLSearchParams(window.location.hash.slice("#product?".length));
   const id = params.get("id");
   const collection = params.get("collection");
   if (!/^[0-9a-f]{24}$/i.test(id) || !["shop-products", "project-parts"].includes(collection)) return null;
-  return { id, collection, name: (params.get("name") || "this product").trim().slice(0, 200) };
+  return { id: id.toLowerCase(), collection, name: (params.get("name") || "").trim().slice(0, 200) || "this product" };
 }
 
 export function readPulseAIStartupPrompt() {

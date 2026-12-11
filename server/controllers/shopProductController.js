@@ -546,6 +546,19 @@ exports.getShopProductCategories = catchAsync(async (_req, res) => {
   res.json({ success: true, data: mergedCategories });
 });
 
+// Admin category suggestions must cover the entire collection (including
+// hidden products), not just the first page of the product manager.
+exports.listAdminShopProductCategories = catchAsync(async (_req, res) => {
+  const categories = await ShopProduct.distinct("category");
+  const byName = new Map();
+  for (const value of categories) {
+    const name = typeof value === "string" ? value.trim() : "";
+    if (name && !byName.has(name.toLowerCase())) byName.set(name.toLowerCase(), name);
+  }
+  res.set("Cache-Control", "no-store");
+  res.json({ success: true, data: [...byName.values()].sort((a, b) => a.localeCompare(b)) });
+});
+
 exports.listShopProducts = catchAsync(async (req, res) => {
   const page = positiveInt(req.query.page, 1);
   const limit = Math.min(positiveInt(req.query.limit, 100), 200);

@@ -1,18 +1,26 @@
 .part-detail-content .product-ask-ai {
   display: inline-flex;
   width: fit-content;
+  max-width: 100%;
   align-items: center;
   gap: .45rem;
-  min-height: 40px;
-  padding: 0 .9rem;
+  min-height: 44px;
+  padding: 0 .85rem;
   margin: .25rem 0 .6rem;
-  border: 1px solid #a9bff2;
+  border: 1px solid #b1c3e9;
   border-radius: 999px;
   color: #234994;
-  background: linear-gradient(110deg, #edf4ff, #f4f1ff);
-  font-size: .88rem;
+  background: linear-gradient(115deg, #edf5ff, #f4f1ff);
+  font-size: .87rem;
   font-weight: 650;
+  line-height: 1;
   text-decoration: none;
+  transition: border-color .18s ease, background-color .18s ease, box-shadow .18s ease;
 }
-.part-detail-content .product-ask-ai:hover { border-color: #5879c2; background: #e5edff; }
+.product-ask-ai-sparkle { color: #5365bb; flex: none; }
+.product-ask-ai-arrow { margin-inline-start: .15rem; opacity: .72; flex: none; }
+@media (hover: hover) {
+  .part-detail-content .product-ask-ai:hover { border-color: #7798d9; box-shadow: 0 2px 9px #4263a31c; }
+}
 .part-detail-content .product-ask-ai:focus-visible { outline: 2px solid #486db5; outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) { .part-detail-content .product-ask-ai { transition: none; } }
