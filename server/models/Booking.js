@@ -38,6 +38,7 @@ const bookingSchema = new mongoose.Schema(
       sourceId: { type: String, default: "", trim: true },
     }],
     bookingSource: { type: String, default: "manual", trim: true },
+    analyticsVisitorHash: { type: String, select: false, default: undefined },
     adminNotificationNextAttemptAt: { type: Date, index: { sparse: true } },
     adminNotificationClaimUntil: Date,
     adminNotificationAttempts: Number,

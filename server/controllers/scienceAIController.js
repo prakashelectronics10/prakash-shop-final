@@ -1,3 +1,4 @@
+const { recordActivity } = require("../services/websiteAnalyticsService");
 const catchAsync = require("../utils/asyncHandler");
 const AppError = require("../utils/AppError");
 const env = require("../config/env");
@@ -633,6 +634,9 @@ exports.chatWithScienceAI = catchAsync(async (req, res) => {
   };
   const sendResult = (payload) => {
     if (res.destroyed) return;
+    if (payload?.success && req.body?.analyticsVisitorId && req.body?.analyticsEventId) {
+      void recordActivity({ visitorId: req.body.analyticsVisitorId, eventId: req.body.analyticsEventId, type: "chat", req }).catch(() => {});
+    }
     if (!res.headersSent) return res.json(payload);
     return res.end(`${JSON.stringify({ type: "result", payload })}\n`);
   };

@@ -94,6 +94,7 @@ const orderSchema = new mongoose.Schema(
     paymentStatus: { type: String, default: "pending", enum: ["pending", "paid", "failed", "refunded", "cod"], index: true },
     paymentMethod: { type: String, enum: ["online", "cod"], default: "online" },
     source: { type: String, enum: ["website", "whatsapp"], default: "website" },
+    analyticsVisitorHash: { type: String, select: false, default: undefined },
     whatsappAccount: { type: mongoose.Schema.Types.ObjectId, ref: "WhatsAppAccount" },
     whatsappConversation: { type: mongoose.Schema.Types.ObjectId, ref: "WhatsAppConversation" },
     whatsappVoiceCall: { type: String },
@@ -139,6 +140,7 @@ const orderSchema = new mongoose.Schema(
 );
 
 orderSchema.index({ createdAt: -1 });
+orderSchema.index({ paymentStatus: 1, paidAt: 1 });
 orderSchema.index({ "customer.name": "text", "customer.phone": "text", orderId: "text" });
 
 module.exports = mongoose.model("Order", orderSchema);

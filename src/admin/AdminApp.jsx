@@ -8,6 +8,7 @@ import {
   EyeOff,
   ExternalLink,
   LayoutDashboard,
+  ChartNoAxesCombined,
   Link2,
   LogOut,
   Mail,
@@ -28,6 +29,7 @@ import { galleryItemsForSave, moveGalleryItem } from "../utils/gallery";
 import { buildPricingPayload, formatINR, resolveProductPricing } from "../utils/productPricing";
 import { getDefaultServiceWhatsAppDraft, SERVICE_WHATSAPP_DRAFT_LIMIT } from "../utils/serviceWhatsAppDraft";
 import InvoiceModule from "./InvoiceModule";
+import AnalyticsModule from "./AnalyticsModule";
 import ManageWhatsAppModule from "./ManageWhatsAppModule";
 import WhatsAppMarketingModule from "./WhatsAppMarketingModule";
 import OrdersModule from "./OrdersModule";
@@ -102,6 +104,7 @@ function formatAdminPriceDetail(product = {}) {
 }
 
 const sectionCards = [
+  { key: "analytics", label: "Analytics", note: "Website audience, engagement, conversions and messaging spend", superOnly: true },
   { key: "admins", label: "Admins", note: "Manage admin accounts", superOnly: true },
   { key: "pulseAI", label: "Pulse AI Instructions", note: "Train live responses with editable behavior rules" },
   { key: "manageWhatsApp", label: "Manage WhatsApp", note: "Business accounts, greeting messages, and Cloud API" },
@@ -143,7 +146,7 @@ const editablePermissions = sectionCards
 function canAccessSection(admin, key) {
   if (!admin) return false;
   if (admin.isSuperAdmin) return true;
-  if (key === "admins") return false;
+  if (key === "admins" || key === "analytics") return false;
   const section = sectionCards.find((item) => item.key === key);
   return (admin.permissions || []).includes(section?.permission || key);
 }
@@ -705,7 +708,7 @@ function App() {
               className={active === item.key ? "active" : ""}
               onClick={() => setActive(item.key)}
             >
-              <ShieldCheck size={18} />
+              {item.key === "analytics" ? <ChartNoAxesCombined size={18} /> : <ShieldCheck size={18} />}
               <span>{item.label}</span>
             </button>
           ))}
@@ -764,6 +767,7 @@ function App() {
         {active === "dashboard" && (
           <DashboardPage dashboard={data.dashboard} admin={admin} setActive={setActive} />
         )}
+        {active === "analytics" && admin.isSuperAdmin && <AnalyticsModule apiFetch={apiFetch} />}
         {active === "admins" && (
           <AdminManager admins={data.admins} currentAdmin={admin} runAction={runAction} busy={busy} />
         )}

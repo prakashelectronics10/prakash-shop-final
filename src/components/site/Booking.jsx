@@ -1,3 +1,4 @@
+import { analyticsAttribution } from "../../utils/websiteAnalytics";
 import { useState, useRef, useCallback, useEffect, useId } from "react";
 import toast from "react-hot-toast";
 import { CalendarClock, MessageCircle, ShoppingBag, Trash2, UploadCloud, Wrench, X, AlertTriangle } from "lucide-react";
@@ -267,6 +268,7 @@ export function Booking() {
     setBusy(true);
     try {
       const payload = new FormData();
+      Object.entries(analyticsAttribution()).forEach(([key, value]) => payload.append(key, value));
       Object.entries({ ...form, repairType }).forEach(([key, value]) => payload.append(key, value));
       if (selectedService) payload.append("serviceSlug", selectedService.slug);
       if (selectedProducts.length) {

@@ -1,3 +1,4 @@
+const { analyticsVisitorHash } = require("../services/websiteAnalyticsService");
 const Product = require("../models/Product");
 const ProjectPart = require("../models/ProjectPart");
 const ShopProduct = require("../models/ShopProduct");
@@ -398,7 +399,9 @@ const createBooking = asyncHandler(async (req, res) => {
     }
   }
 
+  const visitorHash = analyticsVisitorHash(req.body.analyticsVisitorId, req);
   const booking = await Booking.create({
+    ...(visitorHash && { analyticsVisitorHash: visitorHash }),
     fullName: req.body.fullName,
     phoneNumber,
     whatsappNumber,
@@ -434,7 +437,9 @@ const createBooking = asyncHandler(async (req, res) => {
     });
   });
 
-  res.status(201).json({ success: true, data: booking });
+  const publicBooking = booking.toObject ? booking.toObject() : { ...booking };
+  delete publicBooking.analyticsVisitorHash;
+  res.status(201).json({ success: true, data: publicBooking });
 });
 
 module.exports = {

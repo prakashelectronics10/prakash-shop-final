@@ -94,8 +94,10 @@ const metaCatalogController = require("../controllers/metaCatalogController");
 
 const { draftRequest, generateListingDraft } = require("../services/adminListingDraftService");
 const asyncHandler = require("../utils/asyncHandler");
+const { getWebsiteAnalytics, getWhatsAppSpend } = require("../controllers/websiteAnalyticsController");
 
 const router = express.Router();
+const analyticsLimiter = rateLimit({ windowMs: 60000, limit: 20, standardHeaders: "draft-7", legacyHeaders: false });
 const metaCatalogLimiter = rateLimit({
   windowMs: 5 * 60 * 1000,
   limit: 30,
@@ -114,6 +116,8 @@ for (const [kind, permissions] of [
 }
 
 router.get("/dashboard", dashboard);
+router.get("/analytics/website", requireSuperAdmin, analyticsLimiter, getWebsiteAnalytics);
+router.get("/analytics/whatsapp-spend", requireSuperAdmin, analyticsLimiter, getWhatsAppSpend);
 
 router.get("/meta-catalog/status", requireSuperAdmin, metaCatalogController.getStatus);
 router.post("/meta-catalog/test", requireSuperAdmin, metaCatalogLimiter, metaCatalogController.testConnection);

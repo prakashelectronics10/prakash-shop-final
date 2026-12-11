@@ -1,3 +1,4 @@
+import { trackPublicPage } from "./utils/websiteAnalytics";
 import { Suspense, lazy, useEffect } from 'react';
 import { SiteDataProvider } from './context/SiteDataContext';
 import { CartProvider } from './context/CartContext';
@@ -268,6 +269,24 @@ function PublicShell({ children, siteData = true, showFloatingActions = true, sh
   useEffect(() => {
     document.body.classList.add('public-light-theme');
     return () => document.body.classList.remove('public-light-theme');
+  }, []);
+
+  useEffect(() => {
+    // Wait for legacy URL canonicalization. StrictMode's setup/cleanup cycle
+    // cannot count the same document twice.
+    const timer = window.setTimeout(() => trackPublicPage(), 0);
+    const visible = () => { if (document.visibilityState === "visible") trackPublicPage(); };
+    const restored = (event) => { if (event.persisted) trackPublicPage({ force: true }); };
+    const navigate = () => trackPublicPage();
+    document.addEventListener("visibilitychange", visible);
+    window.addEventListener("pageshow", restored);
+    window.addEventListener("popstate", navigate);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", visible);
+      window.removeEventListener("pageshow", restored);
+      window.removeEventListener("popstate", navigate);
+    };
   }, []);
 
   const content = (

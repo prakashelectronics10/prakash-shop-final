@@ -1,3 +1,4 @@
+import { analyticsAttribution } from "../../utils/websiteAnalytics";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, BadgePercent, Check, Copy, CreditCard, MapPin, PackageCheck, ShieldCheck } from "lucide-react";
 import toast from "react-hot-toast";
@@ -285,7 +286,7 @@ export function CheckoutPage() {
       const created = await apiRequest("/orders/payment", {
         method: "POST",
         cache: "no-store",
-        body: JSON.stringify({ customer: form, ...payload }),
+        body: JSON.stringify({ customer: form, ...payload, ...analyticsAttribution() }),
       });
       setPaymentQuote(created.data);
       await launchPayment(created.data, true);

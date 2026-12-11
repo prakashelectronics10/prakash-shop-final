@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { analyticsEnabled, setAnalyticsEnabled } from "../../utils/websiteAnalytics";
 import { ArrowLeft, Mail, ShieldCheck } from "lucide-react";
 import { useSiteData } from "../../context/SiteDataContext";
 import { DEFAULT_PUBLIC_CONTACT } from "../../utils/contactDefaults";
@@ -6,7 +8,7 @@ import { Navbar } from "./Navbar";
 
 const LAST_UPDATED = "10 September 2026";
 
-function LegalPage({ eyebrow, title, intro, children }) {
+function LegalPage({ eyebrow, title, intro, children, updated = LAST_UPDATED }) {
   const { contact } = useSiteData();
   const email = contact?.email?.trim() || DEFAULT_PUBLIC_CONTACT.email;
 
@@ -22,7 +24,7 @@ function LegalPage({ eyebrow, title, intro, children }) {
           <p className="internal-page-kicker">{eyebrow}</p>
           <h1>{title}</h1>
           <p>{intro}</p>
-          <span className="legal-page-updated">Last updated: {LAST_UPDATED}</span>
+          <span className="legal-page-updated">Last updated: {updated}</span>
         </header>
 
         <article className="legal-page-card">{children}</article>
@@ -42,10 +44,12 @@ function LegalPage({ eyebrow, title, intro, children }) {
 }
 
 export function PrivacyPolicyPage() {
+  const [allowAnalytics, setAllowAnalytics] = useState(analyticsEnabled);
   return (
     <LegalPage
       eyebrow="Your privacy"
       title="Privacy Policy"
+      updated="10 December 2026"
       intro="A clear overview of the information we collect, why we use it, and the choices available to you."
     >
       <section>
@@ -76,6 +80,14 @@ export function PrivacyPolicyPage() {
       <section>
         <h2>Cookies and local storage</h2>
         <p>The website may use cookies or browser storage to keep your cart, session, preferences, and essential security state working. Blocking these features may prevent parts of the website from functioning correctly.</p>
+        <p>First-party website analytics uses a random browser identifier to count visits to broad sections, successful Pulse AI chats, and confirmed purchases or bookings. Analytics does not store your chat text, images, contact details, precise page URLs, or advertising identifiers. Daily analytics records expire after 400 days; anonymous conversion attribution is linked to the relevant order or booking. Browser privacy signals are respected.</p>
+        <label style={{ display: "flex", gap: "0.6rem", alignItems: "center", marginTop: "0.8rem" }}>
+          <input type="checkbox" checked={allowAnalytics} onChange={(event) => {
+            setAnalyticsEnabled(event.target.checked);
+            setAllowAnalytics(analyticsEnabled());
+          }} />
+          Allow anonymous website usage analytics on this browser
+        </label>
       </section>
       <section>
         <h2>Your choices</h2>

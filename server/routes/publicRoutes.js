@@ -47,7 +47,10 @@ router.post("/whatsapp-otp/verify", whatsappOtpVerifyLimiter, verifyWhatsAppOtp)
 router.post("/whatsapp-otp/status", whatsappOtpDeliveryLimiter, getWhatsAppOtpDelivery);
 router.post("/bookings", upload.array("images", 8), createBooking);
 
+const { trackPageView } = require("../controllers/websiteAnalyticsController");
 const analyticsRouter = express.Router();
+const trackingLimiter = rateLimit({ windowMs: 60000, limit: 60, standardHeaders: "draft-7", legacyHeaders: false });
+analyticsRouter.post("/page-view", trackingLimiter, trackPageView);
 analyticsRouter.post("/form-submit", trackFormSubmit);
 
 module.exports = { publicRouter: router, analyticsRouter };

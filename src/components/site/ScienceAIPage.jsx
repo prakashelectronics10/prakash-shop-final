@@ -1,3 +1,4 @@
+import { analyticsAttribution } from "../../utils/websiteAnalytics";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowDown, ArrowUpRight, Camera, Check, ChevronLeft, ChevronRight, ImagePlus, Images, Link2, Moon, PackageSearch, PanelLeftClose, PanelLeftOpen, Plus, ShoppingCart, Sun, Trash2, Wrench } from "lucide-react";
@@ -1269,6 +1270,7 @@ export function ScienceAIPage() {
           customerId: getPulseAICustomerId(),
           sessionId: targetSessionId,
           generateTitle: shouldTitle,
+          ...analyticsAttribution({ event: true }),
         }),
       });
       if (activeReply.current !== reply) return;

@@ -1,3 +1,4 @@
+const { analyticsVisitorHash } = require("../services/websiteAnalyticsService");
 const crypto = require("crypto");
 const mongoose = require("mongoose");
 const Order = require("../models/Order");
@@ -411,7 +412,9 @@ exports.createPaymentOrder = asyncHandler(async (req, res) => {
     throw new AppError("Razorpay could not start a verified payment session.", 502);
   }
   const checkoutExpiresAt = new Date(Date.now() + WEBSITE_CHECKOUT_DURATION_MS);
+  const visitorHash = analyticsVisitorHash(req.body.analyticsVisitorId, req);
   const order = await Order.create({
+    ...(visitorHash && { analyticsVisitorHash: visitorHash }),
     orderId,
     customer,
     items,

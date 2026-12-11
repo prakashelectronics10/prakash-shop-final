@@ -40,6 +40,14 @@ async function connectDB() {
   await require("../models/WhatsAppDeliveryReceipt").collection.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
   await require("../models/WhatsAppMarketingCampaign").createIndexes();
   await require("../models/WhatsAppCustomerState").createIndexes();
+  // Production disables autoIndex; create the analytics TTL and range indexes
+  // explicitly, but do not let optional reporting delay/disable other workers.
+  Promise.all([
+    require("../models/WebsiteAnalyticsDaily").createIndexes(),
+    require("../models/Order").collection.createIndex({ paymentStatus: 1, paidAt: 1 }),
+    require("../models/Booking").collection.createIndex({ requestedAt: 1 }),
+  ]).then(() => logger.info("mongodb.website_analytics_indexes_ready"))
+    .catch((error) => logger.warn("mongodb.website_analytics_indexes_unavailable", { error: error.name }));
   const cleanup = await revokeAllAdminSessionsOnce();
   if (!cleanup.skipped) {
     logger.info("mongodb.admin_sessions_revoked_once", { modifiedCount: cleanup.modifiedCount });
