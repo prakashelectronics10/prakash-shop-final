@@ -92,6 +92,9 @@ const {
 } = require("../controllers/couponController");
 const metaCatalogController = require("../controllers/metaCatalogController");
 
+const { draftRequest, generateListingDraft } = require("../services/adminListingDraftService");
+const asyncHandler = require("../utils/asyncHandler");
+
 const router = express.Router();
 const metaCatalogLimiter = rateLimit({
   windowMs: 5 * 60 * 1000,
@@ -99,6 +102,16 @@ const metaCatalogLimiter = rateLimit({
   standardHeaders: "draft-7",
   legacyHeaders: false,
 });
+
+for (const [kind, permissions] of [
+  ["shop-product", ["shopProducts"]], ["wiring-product", ["projectParts"]], ["service", ["services", "featuredRepairs"]],
+]) {
+  router.post(`/listing-drafts/${kind}`, requirePermission(...permissions), validateBody(draftRequest),
+    asyncHandler(async (req, res) => {
+      const draft = await generateListingDraft(kind, req.body);
+      res.set("Cache-Control", "no-store").json({ success: true, data: { draft } });
+    }));
+}
 
 router.get("/dashboard", dashboard);
 

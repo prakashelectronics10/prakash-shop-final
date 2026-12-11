@@ -22,12 +22,12 @@ function publicArtworkUrl(value) {
   return null;
 }
 
-async function downloadPublicArtwork(value, { allowAvif = false } = {}) {
+async function downloadPublicArtwork(value, { allowAvif = false, allowGif = false } = {}) {
   const url = publicArtworkUrl(value);
   if (!url) return null;
   const image = await fetch(url, { signal: AbortSignal.timeout(5000), redirect: "error" });
   const mimeType = image.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
-  const supported = acceptedImages.has(mimeType) || (allowAvif && mimeType === "image/avif");
+  const supported = acceptedImages.has(mimeType) || (allowAvif && mimeType === "image/avif") || (allowGif && mimeType === "image/gif");
   if (!image.ok || !image.body || !supported || Number(image.headers.get("content-length")) > MAX_BYTES) {
     await image.body?.cancel();
     return null;

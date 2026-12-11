@@ -1,4 +1,5 @@
 import { useId, useRef } from "react";
+import { DraftLabel } from "./ListingDrafts";
 import { Plus, Trash2 } from "lucide-react";
 
 let nextRowId = 0;
@@ -96,7 +97,7 @@ export function ProductAttributesEditor({ rows, onChange, attributeText, onAttri
         <Plus size={16} aria-hidden="true" /> Add attribute
       </button>
       <div className="field admin-product-attribute-text">
-        <label htmlFor={`${id}-text`}>Paste attributes</label>
+        <DraftLabel field="attributeText" htmlFor={`${id}-text`}>Paste attributes</DraftLabel>
         <textarea
           id={`${id}-text`}
           rows={3}

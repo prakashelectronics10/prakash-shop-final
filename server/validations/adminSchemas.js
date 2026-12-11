@@ -119,6 +119,8 @@ const categorySchema = z.object({
 const productSchema = z.object({
   title: z.string().trim().min(2),
   slug: optionalString,
+  seoTitle: z.string().trim().max(160).optional(),
+  seoDescription: z.string().trim().max(500).optional(),
   shortDescription: optionalString,
   description: optionalString,
   price: nullableNumber,

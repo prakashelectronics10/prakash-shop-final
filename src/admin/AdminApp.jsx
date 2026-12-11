@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import toast from "react-hot-toast";
 import {
   BadgePercent,
@@ -34,6 +34,7 @@ import OrdersModule from "./OrdersModule";
 import ProductReviewsModule from "./ProductReviewsModule";
 import AdminToggle from "./AdminToggle";
 import AdminFormModal from "./AdminFormModal";
+import { DraftLabel, GalleryAltField, ListingDrafts } from "./ListingDrafts";
 import SpacesModule, { ChooseSpaceImage, SpacesProvider } from "./SpacesModule";
 import ProductVariantsManager from "./ProductVariantsManager";
 import { ProductAttributesEditor, productAttributePayload, productAttributeRows } from "./ProductAttributesEditor";
@@ -2034,6 +2035,8 @@ function ProductManager({ title = "Our Services", products, categories, runActio
     iconName: "Plug",
     iconImageUrl: "",
     badge: "",
+    seoTitle: "",
+    seoDescription: "",
     shortDescription: "",
     description: "",
     imageUrl: "",
@@ -2050,6 +2053,7 @@ function ProductManager({ title = "Our Services", products, categories, runActio
   };
   const [form, setForm] = useState(empty);
   const [editingId, setEditingId] = useState("");
+  const [imageUploading, setImageUploading] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [openProductId, setOpenProductId] = useState("");
   const batch = useBatchSelection(products);
@@ -2071,6 +2075,8 @@ function ProductManager({ title = "Our Services", products, categories, runActio
       iconName: product.iconName || "Plug",
       iconImageUrl: product.iconImageUrl || product.iconUrl || "",
       badge: product.badge || "",
+      seoTitle: product.seoTitle || "",
+      seoDescription: product.seoDescription || "",
       shortDescription: product.shortDescription || "",
       description: product.description || "",
       imageUrl: product.imageUrl || "",
@@ -2098,6 +2104,8 @@ function ProductManager({ title = "Our Services", products, categories, runActio
       iconName: form.iconName,
       iconImageUrl: form.iconImageUrl,
       badge: form.badge,
+      seoTitle: form.seoTitle,
+      seoDescription: form.seoDescription,
       shortDescription: form.shortDescription,
       description: form.description,
       imageUrl: form.imageUrl,
@@ -2206,9 +2214,10 @@ function ProductManager({ title = "Our Services", products, categories, runActio
           </>
         )}
       >
+        <ListingDrafts key={editingId || "new"} kind="service" form={form} setForm={setForm} apiFetch={apiFetch} categories={categories} uploading={imageUploading}>
         <div className="two-col">
-          <Input label="Title" value={form.title} onChange={(nextTitle) => setForm({ ...form, title: nextTitle })} />
-          <Input label="Slug" value={form.slug} onChange={(slug) => setForm({ ...form, slug })} />
+          <Input aiField="title" label="Title" value={form.title} onChange={(nextTitle) => setForm({ ...form, title: nextTitle })} />
+          <Input aiField="slug" label="Slug" value={form.slug} onChange={(slug) => setForm({ ...form, slug })} />
           <Select
             label="Category"
             value={form.category}
@@ -2216,25 +2225,25 @@ function ProductManager({ title = "Our Services", products, categories, runActio
             options={categories.map((item) => ({ value: item._id, label: item.name }))}
           />
           <IconPickerInput label="Icon" value={form.iconName} onChange={(iconName) => setForm({ ...form, iconName })} />
-          <Input label="Badge" value={form.badge} onChange={(badge) => setForm({ ...form, badge })} />
+          <Input aiField="badge" label="Badge" value={form.badge} onChange={(badge) => setForm({ ...form, badge })} />
           <Input label="Display order" type="number" value={form.displayOrder} onChange={(displayOrder) => setForm({ ...form, displayOrder })} />
         </div>
-        <ImageField label="Icon image URL" value={form.iconImageUrl} onChange={(iconImageUrl) => setForm({ ...form, iconImageUrl })} />
-        <Textarea label="Short description" value={form.shortDescription} onChange={(shortDescription) => setForm({ ...form, shortDescription })} />
-        <Textarea label="Full description" value={form.description} onChange={(description) => setForm({ ...form, description })} />
-        <ImageField value={form.imageUrl} onChange={(imageUrl) => setForm({ ...form, imageUrl })} />
-        <Textarea label="Highlights, one per line" value={form.highlights} onChange={(highlights) => setForm({ ...form, highlights })} />
+        <ImageField onUploadingChange={setImageUploading} label="Icon image URL" value={form.iconImageUrl} onChange={(iconImageUrl) => setForm((current) => ({ ...current, iconImageUrl }))} />
+        <Textarea aiField="shortDescription" label="Short description" value={form.shortDescription} onChange={(shortDescription) => setForm({ ...form, shortDescription })} />
+        <Textarea aiField="description" label="Full description" value={form.description} onChange={(description) => setForm({ ...form, description })} />
+        <ImageField onUploadingChange={setImageUploading} value={form.imageUrl} onChange={(imageUrl) => setForm((current) => ({ ...current, imageUrl }))} />
+        <Textarea aiField="highlights" label="Highlights, one per line" value={form.highlights} onChange={(highlights) => setForm({ ...form, highlights })} />
         <div className="two-col">
-          <Input label="Detail eyebrow" value={form.detailEyebrow} onChange={(detailEyebrow) => setForm({ ...form, detailEyebrow })} />
-          <Textarea label="Detail overview" value={form.detailOverview} onChange={(detailOverview) => setForm({ ...form, detailOverview })} />
+          <Input aiField="detailEyebrow" label="Detail eyebrow" value={form.detailEyebrow} onChange={(detailEyebrow) => setForm({ ...form, detailEyebrow })} />
+          <Textarea aiField="detailOverview" label="Detail overview" value={form.detailOverview} onChange={(detailOverview) => setForm({ ...form, detailOverview })} />
         </div>
         <div className="three-col">
-          <Textarea label="Ideal for" value={form.detailIdealFor} onChange={(detailIdealFor) => setForm({ ...form, detailIdealFor })} />
-          <Textarea label="Steps" value={form.detailSteps} onChange={(detailSteps) => setForm({ ...form, detailSteps })} />
-          <Textarea label="Features" value={form.detailFeatures} onChange={(detailFeatures) => setForm({ ...form, detailFeatures })} />
+          <Textarea aiField="detailIdealFor" label="Ideal for" value={form.detailIdealFor} onChange={(detailIdealFor) => setForm({ ...form, detailIdealFor })} />
+          <Textarea aiField="detailSteps" label="Steps" value={form.detailSteps} onChange={(detailSteps) => setForm({ ...form, detailSteps })} />
+          <Textarea aiField="detailFeatures" label="Features" value={form.detailFeatures} onChange={(detailFeatures) => setForm({ ...form, detailFeatures })} />
         </div>
         <div className="field">
-          <label htmlFor="service-whatsapp-draft">WhatsApp draft</label>
+          <DraftLabel field="detailWhatsAppDraft" htmlFor="service-whatsapp-draft">WhatsApp draft</DraftLabel>
           <textarea
             id="service-whatsapp-draft"
             rows={4}
@@ -2251,10 +2260,16 @@ function ProductManager({ title = "Our Services", products, categories, runActio
             Customers can edit this message in WhatsApp before sending. Clear this field and save to restore the suggested draft.
           </small>
         </div>
+        <div className="admin-form-section">
+          <h3>Search preview</h3>
+          <Input aiField="seoTitle" label="SEO title (optional)" value={form.seoTitle} onChange={(seoTitle) => setForm({ ...form, seoTitle })} />
+          <Textarea aiField="seoDescription" label="SEO description (optional)" rows={3} value={form.seoDescription} onChange={(seoDescription) => setForm({ ...form, seoDescription })} />
+        </div>
         <div className="toggle-row">
           <Toggle label="Active" checked={form.isActive} onChange={(isActive) => setForm({ ...form, isActive })} />
           {!featuredDefault && <Toggle label="Featured" checked={form.isFeatured} onChange={(isFeatured) => setForm({ ...form, isFeatured })} />}
         </div>
+        </ListingDrafts>
       </AdminFormModal>
     </div>
   );
@@ -3493,12 +3508,13 @@ function ProjectPartsManager({ parts, metaCatalog, runAction, busy }) {
           </>
         )}
       >
+        <ListingDrafts key={editingId || "new"} kind="wiring-product" form={form} setForm={setForm} apiFetch={apiFetch} uploading={imageUploading}>
         <div className="two-col">
-          <Input label="Product Name" value={form.name} onChange={(name) => setForm({ ...form, name })} />
-          <Input label="Slug (optional)" value={form.slug} onChange={(slug) => setForm({ ...form, slug })} />
+          <Input aiField="name" label="Product Name" value={form.name} onChange={(name) => setForm({ ...form, name })} />
+          <Input aiField="slug" label="Slug (optional)" value={form.slug} onChange={(slug) => setForm({ ...form, slug })} />
         </div>
         <div className="two-col">
-          <SuggestField
+          <SuggestField aiField="category"
             label="Category"
             value={form.category}
             onChange={(category) => setForm({ ...form, category, subCategory: "" })}
@@ -3540,14 +3556,14 @@ function ProjectPartsManager({ parts, metaCatalog, runAction, busy }) {
           <QuantityControl label="Quantity" value={form.stock} onChange={(stock) => setForm({ ...form, stock })} />
           <div />
         </div>
-        <Textarea label="Short Description" value={form.shortDescription} onChange={(shortDescription) => setForm({ ...form, shortDescription })} />
-        <Textarea label="Full Description" value={form.description} onChange={(description) => setForm({ ...form, description })} />
-        <ImageField value={form.imageUrl} onChange={(imageUrl) => setForm({ ...form, imageUrl })} onUploadingChange={setImageUploading} />
+        <Textarea aiField="shortDescription" label="Short Description" value={form.shortDescription} onChange={(shortDescription) => setForm({ ...form, shortDescription })} />
+        <Textarea aiField="description" label="Full Description" value={form.description} onChange={(description) => setForm({ ...form, description })} />
+        <ImageField value={form.imageUrl} onChange={(imageUrl) => setForm((current) => ({ ...current, imageUrl }))} onUploadingChange={setImageUploading} />
         <div className="admin-form-section">
           <h3>Product gallery</h3>
           <p className="muted">Upload additional views for the product thumbnail strip and fullscreen viewer.</p>
           <ImageField label="Upload additional images" value="" onChange={() => {}} multiple onUploadingChange={setImageUploading} onMultipleUpload={(uploaded) => setForm((current) => ({ ...current, images: [...current.images, ...uploaded.map((item, index) => ({ url: item.url, publicId: item.publicId || "", alt: `${current.name || "Product"} image ${current.images.length + index + 2}` }))].filter((item, index, list) => item.url && list.findIndex((candidate) => candidate.url === item.url) === index).slice(0, 8) }))} />
-          {form.images.length > 0 && <div className="admin-product-gallery-list">{form.images.map((image, index) => <div key={`${image.url}-${index}`}><img src={image.url} alt="" /><input value={image.alt || ""} onChange={(event) => setForm((current) => ({ ...current, images: current.images.map((item, itemIndex) => itemIndex === index ? { ...item, alt: event.target.value } : item) }))} placeholder="Accessible image description" /><button type="button" onClick={() => setForm((current) => ({ ...current, images: current.images.filter((_, itemIndex) => itemIndex !== index) }))}>Remove</button></div>)}</div>}
+          {form.images.length > 0 && <div className="admin-product-gallery-list">{form.images.map((image, index) => <div key={`${image.url}-${index}`}><img src={image.url} alt="" /><GalleryAltField image={image} onChange={(alt) => setForm((current) => ({ ...current, images: current.images.map((item) => item.url === image.url ? { ...item, alt } : item) }))} /><button type="button" onClick={() => setForm((current) => ({ ...current, images: current.images.filter((_, itemIndex) => itemIndex !== index) }))}>Remove</button></div>)}</div>}
         </div>
         <div className="three-col">
           <Select
@@ -3562,7 +3578,7 @@ function ProjectPartsManager({ parts, metaCatalog, runAction, busy }) {
             ]}
           />
           <Input label="Display Order" type="number" value={form.displayOrder} onChange={(displayOrder) => setForm({ ...form, displayOrder })} />
-          <Textarea label="Tags (comma or line separated)" rows={2} value={form.tags} onChange={(tags) => setForm({ ...form, tags })} />
+          <Textarea aiField="tags" label="Tags (comma or line separated)" rows={2} value={form.tags} onChange={(tags) => setForm({ ...form, tags })} />
         </div>
         <ProductAttributesEditor
           rows={form.specifications}
@@ -3585,7 +3601,7 @@ function ProjectPartsManager({ parts, metaCatalog, runAction, busy }) {
           </div>
           <div className="three-col">
             <Select label="Condition" value={form.condition} onChange={(condition) => setForm({ ...form, condition })} options={[{ value: "new", label: "New" }, { value: "refurbished", label: "Refurbished" }, { value: "used", label: "Used" }]} />
-            <Input label="Product type" value={form.productType} onChange={(productType) => setForm({ ...form, productType })} />
+            <Input aiField="productType" label="Product type" value={form.productType} onChange={(productType) => setForm({ ...form, productType })} />
             <Input label="Google product category" value={form.googleProductCategory} onChange={(googleProductCategory) => setForm({ ...form, googleProductCategory })} />
           </div>
           <div className="three-col">
@@ -3597,8 +3613,8 @@ function ProjectPartsManager({ parts, metaCatalog, runAction, busy }) {
             <Input label="Delivery estimate" value={form.shippingDeliveryEstimate} onChange={(shippingDeliveryEstimate) => setForm({ ...form, shippingDeliveryEstimate })} />
             <Input label="Delivery charge note" value={form.shippingChargeNote} onChange={(shippingChargeNote) => setForm({ ...form, shippingChargeNote })} />
           </div>
-          <Input label="SEO title (optional)" value={form.seoTitle} onChange={(seoTitle) => setForm({ ...form, seoTitle })} />
-          <Textarea label="SEO description (optional)" rows={3} value={form.seoDescription} onChange={(seoDescription) => setForm({ ...form, seoDescription })} />
+          <Input aiField="seoTitle" label="SEO title (optional)" value={form.seoTitle} onChange={(seoTitle) => setForm({ ...form, seoTitle })} />
+          <Textarea aiField="seoDescription" label="SEO description (optional)" rows={3} value={form.seoDescription} onChange={(seoDescription) => setForm({ ...form, seoDescription })} />
         </div>
         <ProductVariantsManager
           apiFetch={apiFetch}
@@ -3620,6 +3636,7 @@ function ProjectPartsManager({ parts, metaCatalog, runAction, busy }) {
           checked={form.isTopProduct}
           onChange={(isTopProduct) => setForm({ ...form, isTopProduct })}
         />
+        </ListingDrafts>
       </AdminFormModal>
     </div>
   );
@@ -4095,12 +4112,13 @@ function ShopProductsManager({ products, metaCatalog, runAction, busy }) {
           </>
         )}
       >
+        <ListingDrafts key={editingId || "new"} kind="shop-product" form={form} setForm={setForm} apiFetch={apiFetch} uploading={imageUploading}>
         <div className="two-col">
-          <Input label="Product Name" value={form.name} onChange={(name) => setForm({ ...form, name })} />
-          <Input label="Slug (optional)" value={form.slug} onChange={(slug) => setForm({ ...form, slug })} />
+          <Input aiField="name" label="Product Name" value={form.name} onChange={(name) => setForm({ ...form, name })} />
+          <Input aiField="slug" label="Slug (optional)" value={form.slug} onChange={(slug) => setForm({ ...form, slug })} />
         </div>
         <div className="three-col">
-          <Input label="Category" value={form.category} onChange={(category) => setForm({ ...form, category })} />
+          <Input aiField="category" label="Category" value={form.category} onChange={(category) => setForm({ ...form, category })} />
           <QuantityControl label="Quantity" value={form.quantity} onChange={(quantity) => setForm({ ...form, quantity })} />
           <Input label="Display Order" type="number" value={form.displayOrder} onChange={(displayOrder) => setForm({ ...form, displayOrder })} />
         </div>
@@ -4140,8 +4158,8 @@ function ShopProductsManager({ products, metaCatalog, runAction, busy }) {
           />
           <div />
         </div>
-        <Textarea label="Short Description" value={form.shortDescription} onChange={(shortDescription) => setForm({ ...form, shortDescription })} />
-        <Textarea label="Full Description" value={form.description} onChange={(description) => setForm({ ...form, description })} />
+        <Textarea aiField="shortDescription" label="Short Description" value={form.shortDescription} onChange={(shortDescription) => setForm({ ...form, shortDescription })} />
+        <Textarea aiField="description" label="Full Description" value={form.description} onChange={(description) => setForm({ ...form, description })} />
         <ImageField
           value={form.imageUrl}
           onChange={(imageUrl) => setForm((current) => ({ ...current, imageUrl }))}
@@ -4164,10 +4182,10 @@ function ShopProductsManager({ products, metaCatalog, runAction, busy }) {
             onUploadingChange={setImageUploading}
           />
           {form.images.length > 0 && <div className="admin-product-gallery-list">{form.images.map((image, index) => (
-            <div key={`${image.url}-${index}`}><img src={image.url} alt="" /><input value={image.alt || ""} onChange={(event) => setForm((current) => ({ ...current, images: current.images.map((item, itemIndex) => itemIndex === index ? { ...item, alt: event.target.value } : item) }))} placeholder="Accessible image description" /><button type="button" onClick={() => setForm((current) => ({ ...current, images: current.images.filter((_, itemIndex) => itemIndex !== index) }))}>Remove</button></div>
+            <div key={`${image.url}-${index}`}><img src={image.url} alt="" /><GalleryAltField image={image} onChange={(alt) => setForm((current) => ({ ...current, images: current.images.map((item) => item.url === image.url ? { ...item, alt } : item) }))} /><button type="button" onClick={() => setForm((current) => ({ ...current, images: current.images.filter((_, itemIndex) => itemIndex !== index) }))}>Remove</button></div>
           ))}</div>}
         </div>
-        <Textarea label="Tags / Keywords (comma or line separated)" rows={3} value={form.tags} onChange={(tags) => setForm({ ...form, tags })} />
+        <Textarea aiField="tags" label="Tags / Keywords (comma or line separated)" rows={3} value={form.tags} onChange={(tags) => setForm({ ...form, tags })} />
         <ProductAttributesEditor
           rows={form.specifications}
           onChange={(specifications) => setForm((current) => ({ ...current, specifications }))}
@@ -4189,7 +4207,7 @@ function ShopProductsManager({ products, metaCatalog, runAction, busy }) {
           </div>
           <div className="three-col">
             <Select label="Condition" value={form.condition} onChange={(condition) => setForm({ ...form, condition })} options={[{ value: "new", label: "New" }, { value: "refurbished", label: "Refurbished" }, { value: "used", label: "Used" }]} />
-            <Input label="Product type" value={form.productType} onChange={(productType) => setForm({ ...form, productType })} />
+            <Input aiField="productType" label="Product type" value={form.productType} onChange={(productType) => setForm({ ...form, productType })} />
             <Input label="Google product category" value={form.googleProductCategory} onChange={(googleProductCategory) => setForm({ ...form, googleProductCategory })} />
           </div>
           <Input label="Warranty" value={form.warranty} onChange={(warranty) => setForm({ ...form, warranty })} />
@@ -4215,8 +4233,8 @@ function ShopProductsManager({ products, metaCatalog, runAction, busy }) {
         </div>
         <div className="admin-form-section">
           <h3>Search preview</h3>
-          <Input label="SEO title (optional)" value={form.seoTitle} onChange={(seoTitle) => setForm({ ...form, seoTitle })} />
-          <Textarea label="SEO description (optional)" rows={3} value={form.seoDescription} onChange={(seoDescription) => setForm({ ...form, seoDescription })} />
+          <Input aiField="seoTitle" label="SEO title (optional)" value={form.seoTitle} onChange={(seoTitle) => setForm({ ...form, seoTitle })} />
+          <Textarea aiField="seoDescription" label="SEO description (optional)" rows={3} value={form.seoDescription} onChange={(seoDescription) => setForm({ ...form, seoDescription })} />
         </div>
         <ProductVariantsManager
           apiFetch={apiFetch}
@@ -4242,6 +4260,7 @@ function ShopProductsManager({ products, metaCatalog, runAction, busy }) {
           checked={form.isTopProduct}
           onChange={(isTopProduct) => setForm({ ...form, isTopProduct })}
         />
+        </ListingDrafts>
       </AdminFormModal>
     </div>
   );
@@ -5715,11 +5734,12 @@ function ImageField({ value, onChange, label = "Image URL", hint = "", multiple 
   );
 }
 
-function Input({ label, value, onChange, type = "text", placeholder = "" }) {
+function Input({ label, value, onChange, type = "text", placeholder = "", aiField }) {
+  const id = useId();
   return (
     <div className="field">
-      <label>{label}</label>
-      <input
+      <DraftLabel field={aiField} htmlFor={id}>{label}</DraftLabel>
+      <input id={id}
         type={type}
         value={value ?? ""}
         placeholder={placeholder}
@@ -5729,15 +5749,16 @@ function Input({ label, value, onChange, type = "text", placeholder = "" }) {
   );
 }
 
-function SuggestField({ label, value, onChange, suggestions = [], placeholder = "Type or select" }) {
+function SuggestField({ label, value, onChange, suggestions = [], placeholder = "Type or select", aiField }) {
+  const id = useId();
   const listId = `suggest-${label.replace(/\s+/g, "-").toLowerCase()}`;
   const options = suggestions.filter(Boolean);
 
   return (
     <div className="field suggest-field">
-      <label>{label}</label>
+      <DraftLabel field={aiField} htmlFor={id}>{label}</DraftLabel>
       <div className="suggest-field-controls">
-        <input
+        <input id={id}
           list={listId}
           value={value ?? ""}
           onChange={(event) => onChange(event.target.value)}
@@ -5876,11 +5897,12 @@ function Select({ label, value, onChange, options, dropUp = false }) {
   );
 }
 
-function Textarea({ label, value, onChange, rows = 4 }) {
+function Textarea({ label, value, onChange, rows = 4, aiField }) {
+  const id = useId();
   return (
     <div className="field">
-      <label>{label}</label>
-      <textarea rows={rows} value={value ?? ""} onChange={(event) => onChange(event.target.value)} />
+      <DraftLabel field={aiField} htmlFor={id}>{label}</DraftLabel>
+      <textarea id={id} rows={rows} value={value ?? ""} onChange={(event) => onChange(event.target.value)} />
     </div>
   );
 }

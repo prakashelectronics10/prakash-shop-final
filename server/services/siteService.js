@@ -24,6 +24,8 @@ const productListProjection = [
   "title",
   "slug",
   "previousSlugs",
+  "seoTitle",
+  "seoDescription",
   "shortDescription",
   "description",
   "price",

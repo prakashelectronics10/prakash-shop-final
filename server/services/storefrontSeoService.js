@@ -61,12 +61,12 @@ function serviceMetadata(service, origin) {
   const overview = [detail.overview, service.shortDescription, service.description]
     .map((value) => String(value || "").trim()).find(Boolean)
     || `Explore ${name} and book service with Prakash Electronics in Chitarpur.`;
-  const description = overview.replace(/\s+/g, " ");
+  const description = (service.seoDescription?.trim() || overview).replace(/\s+/g, " ");
   const images = serviceImages(service, origin);
   const image = images[0];
   return {
     name,
-    title: `${name}${/\bchitarpur\b/i.test(name) ? "" : " in Chitarpur"} | Prakash Electronics`,
+    title: service.seoTitle?.trim() || `${name}${/\bchitarpur\b/i.test(name) ? "" : " in Chitarpur"} | Prakash Electronics`,
     description: description.length > 160 ? `${description.slice(0, 159).replace(/\s+\S*$/, "").trim() || description.slice(0, 159)}…` : description,
     overview,
     ogImage: image ? cloudinaryOgImage(image.url) : "/og-image.jpg",
