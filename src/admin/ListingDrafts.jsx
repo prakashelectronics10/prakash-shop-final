@@ -66,7 +66,7 @@ export function DraftLabel({ field, imageUrl, htmlFor, children }) {
         return { ...current, [field]: draft };
       });
     } catch (error) {
-      if (active.current) setFeedback(error.message || "Could not generate a draft. Try again.");
+      if (active.current) setFeedback(error.details?.draftHint || error.message || "Could not generate a draft. Try again.");
     } finally {
       if (active.current) { active.current = false; setPending(false); }
     }

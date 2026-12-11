@@ -14,7 +14,7 @@ test("admin listing drafts accept names, photos, or both, and enforce the sectio
   const png = await sharp({ create: { width: 6, height: 4, channels: 3, background: "#336699" } }).png().toBuffer();
   const download = t.mock.method(artwork, "downloadPublicArtwork", async () => ({ buffer: png, mimeType: "image/png" }));
   const generate = t.mock.method(gemini, "requestGeminiWithRetry", async () => ({
-    data: { candidates: [{ content: { parts: [{ text: JSON.stringify({ draft: "Ceiling fan" }) }] } }] },
+    data: { candidates: [{ finishReason: "STOP", content: { parts: [{ thought: true, text: "Internal notes" }, { text: "Ceiling fan" }] } }] },
   }));
   const app = express();
   app.use(express.json());
@@ -50,6 +50,22 @@ test("admin listing drafts accept names, photos, or both, and enforce the sectio
   assert.equal(generate.mock.callCount(), 3);
   generate.mock.mockImplementation(async () => ({ error: { status: 503 } }));
   assert.equal((await post("shop-product", "shopProducts", { name: "Fan", field: "seoDescription" })).status, 503);
+});
+
+test("the deployed legacy model falls back to a distinct text-and-image model on quota failure", async (t) => {
+  const { generateListingDraft } = require("../services/adminListingDraftService");
+  const previous = { geminiApiKey: env.geminiApiKey, geminiModel: env.geminiModel };
+  Object.assign(env, { geminiApiKey: "test-only", geminiModel: "gemini-2.5-flash" });
+  t.after(() => Object.assign(env, previous));
+  const models = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    models.push(new URL(url).pathname.split("/").pop().split(":")[0]);
+    assert.deepEqual(JSON.parse(options.body).generationConfig, { maxOutputTokens: 1800 });
+    if (models.length === 1) return Response.json({ error: { status: "RESOURCE_EXHAUSTED" } }, { status: 429 });
+    return Response.json({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "Polar Ceiling Fan" }] } }] });
+  });
+  assert.equal(await generateListingDraft("shop-product", { name: "Polar Ceiling Fan", field: "seoTitle" }), "Polar Ceiling Fan");
+  assert.deepEqual(models, ["gemini-3.5-flash-lite", "gemini-3.6-flash"]);
 });
 
 test("service SEO uses saved drafts and retains defaults for older services", () => {
