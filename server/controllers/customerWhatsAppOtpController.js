@@ -1,3 +1,4 @@
+const AppError = require("../utils/AppError");
 const asyncHandler = require("../utils/asyncHandler");
 const {
   getCustomerOtpDelivery,
@@ -5,12 +6,18 @@ const {
   verifyCustomerWhatsAppOtp,
 } = require("../services/customerWhatsAppOtpService");
 
+const assertPublicPurpose = (purpose) => {
+  if (purpose === "app-account") throw new AppError("Use the app account verification endpoint.", 400);
+};
+
 exports.getWhatsAppOtpDelivery = asyncHandler(async (req, res) => {
+  assertPublicPurpose(req.body?.purpose);
   const status = await getCustomerOtpDelivery(req.body);
   res.set("Cache-Control", "no-store").json({ success: true, data: { status } });
 });
 
 exports.sendWhatsAppOtp = asyncHandler(async (req, res) => {
+  assertPublicPurpose(req.body?.purpose);
   const result = await sendCustomerWhatsAppOtp({
     whatsappNumber: req.body.whatsappNumber || req.body.phone,
     purpose: req.body.purpose,
@@ -21,6 +28,7 @@ exports.sendWhatsAppOtp = asyncHandler(async (req, res) => {
 });
 
 exports.verifyWhatsAppOtp = asyncHandler(async (req, res) => {
+  assertPublicPurpose(req.body?.purpose);
   const result = await verifyCustomerWhatsAppOtp({
     challengeId: req.body.challengeId,
     otp: req.body.otp,

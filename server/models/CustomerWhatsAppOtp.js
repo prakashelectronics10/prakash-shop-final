@@ -7,7 +7,7 @@ const customerWhatsAppOtpSchema = new mongoose.Schema(
     whatsappNumber: { type: String, required: true, trim: true, index: true },
     purpose: {
       type: String,
-      enum: ["booking", "checkout", "order-history"],
+      enum: ["booking", "checkout", "order-history", "app-account"],
       required: true,
       index: true,
     },

@@ -159,6 +159,7 @@ app.get("/api/health", (_req, res) => {
 });
 
 app.use("/api/public", publicRouter);
+app.use("/api/customer-app", require("./routes/customerAppRoutes"));
 app.use("/api/analytics", analyticsRouter);
 app.use("/api/auth", authRoutes);
 app.post("/api/mobile-auth/profile-image", requireAdmin, upload.single("image"), updateProfileImage);

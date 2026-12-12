@@ -45,6 +45,8 @@ async function connectDB() {
   Promise.all([
     require("../models/WebsiteAnalyticsDaily").createIndexes(),
     require("../models/ProductAnalyticsDaily").createIndexes(),
+    require("../models/CustomerAppAccount").createIndexes(),
+    require("../models/CustomerAppSession").createIndexes(),
     require("../models/Order").collection.createIndex({ "items.productId": 1, paymentStatus: 1, paidAt: 1 }),
     require("../models/Order").collection.createIndex({ paymentStatus: 1, paidAt: 1 }),
     require("../models/Booking").collection.createIndex({ requestedAt: 1 }),

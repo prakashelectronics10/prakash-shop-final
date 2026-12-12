@@ -26,7 +26,7 @@ function assertValidWhatsAppNumber(raw) {
 }
 
 function assertPurpose(purpose) {
-  if (!["booking", "checkout", "order-history"].includes(purpose)) {
+  if (!["booking", "checkout", "order-history", "app-account"].includes(purpose)) {
     throw new AppError("Invalid OTP purpose", 400);
   }
   return purpose;
@@ -179,7 +179,7 @@ async function verifyCustomerWhatsAppOtp({
     usedAt: null,
     expiresAt: { $gt: new Date() },
     attempts: { $lt: challenge.maxAttempts || 5 },
-    ...(purpose === "order-history" ? { verifiedAt: null } : {}),
+    ...(["order-history", "app-account"].includes(purpose) ? { verifiedAt: null } : {}),
   };
   if (!ok) {
     await CustomerWhatsAppOtp.updateOne(activeChallenge, { $inc: { attempts: 1 } });
