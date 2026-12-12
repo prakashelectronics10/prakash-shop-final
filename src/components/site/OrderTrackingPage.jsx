@@ -221,7 +221,9 @@ function OrderResult({ order, invoiceTheme, onInvoiceThemeChange, inSheet = fals
 }
 
 export function OrderTrackingPage() {
-  const queryId = new URLSearchParams(window.location.search).get("id") || "";
+  const query = new URLSearchParams(window.location.search);
+  const historyOnly = query.get("view") === "history";
+  const queryId = query.get("id") || "";
   const [orderId, setOrderId] = useState(queryId.toUpperCase());
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -268,7 +270,7 @@ export function OrderTrackingPage() {
     <div className="App order-page">
       <Navbar />
       <main className="order-tracking-page">
-        <header className="tracking-hero">
+        {!historyOnly && <header className="tracking-hero">
           <div className="tracking-hero-visual" aria-hidden="true">
             <span className="tracking-hero-glow" />
             <OptimizedImage
@@ -294,7 +296,7 @@ export function OrderTrackingPage() {
             </div>
             {error && <small role="alert">{error}</small>}
           </form>
-        </header>
+        </header>}
         <OrderHistory renderDetails={(selected) => (
           <OrderResult order={selected} invoiceTheme={invoiceTheme} onInvoiceThemeChange={setInvoiceTheme} inSheet />
         )} />

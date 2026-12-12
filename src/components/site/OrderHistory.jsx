@@ -114,7 +114,7 @@ const SESSION_KEY = "prakash.orderHistory";
 function readSession() {
   try {
     const saved = JSON.parse(window.sessionStorage.getItem(SESSION_KEY));
-    if (saved?.challengeId && saved?.verifiedToken && saved.expiresAt > Date.now()) return saved;
+    if ((saved?.appHistoryToken || (saved?.challengeId && saved?.verifiedToken)) && saved.expiresAt > Date.now()) return saved;
   } catch {
     // Storage can be unavailable in embedded browsers.
   }
@@ -133,7 +133,7 @@ function saveSession(credentials) {
 function request(path, credentials, data = {}) {
   return apiRequest(path, {
     method: "POST", cache: "no-store", timeout: 45000,
-    body: JSON.stringify({ challengeId: credentials.challengeId, verifiedToken: credentials.verifiedToken, ...data }),
+    body: JSON.stringify({ ...credentials, ...data }),
   }).then((response) => response.data);
 }
 
@@ -172,7 +172,9 @@ export function OrderHistory({ renderDetails }) {
     if (!auth) return undefined;
     const timeout = window.setTimeout(() => {
       revoke();
-      setError("Your verification expired. Request a new code to view orders.");
+      setError(auth.appHistoryToken
+        ? "Your order session expired. Reopen My orders to continue."
+        : "Your verification expired. Request a new code to view orders.");
     }, Math.max(0, auth.expiresAt - Date.now()));
     return () => window.clearTimeout(timeout);
   }, [auth, revoke]);
@@ -197,6 +199,7 @@ export function OrderHistory({ renderDetails }) {
 
   const onVerified = useCallback((credentials) => {
     const session = {
+      appHistoryToken: credentials.appHistoryToken,
       challengeId: credentials.challengeId,
       verifiedToken: credentials.verifiedToken,
       expiresAt: credentials.expiresAt || Date.now() + (credentials.expiresInMs || 15 * 60 * 1000),

@@ -8,7 +8,7 @@ const Session = require("../models/CustomerAppSession");
 const Challenge = require("../models/CustomerWhatsAppOtp");
 const AppError = require("../utils/AppError");
 const asyncHandler = require("../utils/asyncHandler");
-const { assertValidWhatsAppNumber, sendCustomerWhatsAppOtp, verifyCustomerWhatsAppOtp } = require("../services/customerWhatsAppOtpService");
+const { assertValidWhatsAppNumber, sendCustomerWhatsAppOtp, verifyCustomerWhatsAppOtp, createAppOrderHistoryCredentials } = require("../services/customerWhatsAppOtpService");
 
 const router = express.Router();
 const purpose = "app-account";
@@ -80,6 +80,10 @@ router.use(asyncHandler(async (req, _res, next) => {
   req.customerSession = session;
   next();
 }));
+
+router.post("/order-history", limit(20), (req, res) => {
+  respond(res, createAppOrderHistoryCredentials(req.customerSession._id));
+});
 
 router.get("/profile", asyncHandler(async (req, res) => {
   const account = await Account.findById(req.customerSession.account).select("+avatar");

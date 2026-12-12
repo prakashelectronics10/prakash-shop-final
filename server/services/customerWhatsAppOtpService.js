@@ -1,4 +1,7 @@
 const crypto = require("crypto");
+const jwt = require("jsonwebtoken");
+const CustomerAppSession = require("../models/CustomerAppSession");
+const CustomerAppAccount = require("../models/CustomerAppAccount");
 const CustomerWhatsAppOtp = require("../models/CustomerWhatsAppOtp");
 const WhatsAppDeliveryReceipt = require("../models/WhatsAppDeliveryReceipt");
 const env = require("../config/env");
@@ -243,7 +246,48 @@ async function consumeVerifiedWhatsAppOtp({
   return { whatsappNumber, challengeId: String(challenge._id) };
 }
 
-async function verifiedOrderHistoryNumber({ challengeId, verifiedToken }) {
+const APP_HISTORY_AUDIENCE = "customer-app-order-history";
+const APP_HISTORY_TTL_SECONDS = 15 * 60;
+
+function appHistorySigningKey() {
+  if (!env.jwtSecret) throw new AppError("Order history is temporarily unavailable.", 503);
+  return crypto.createHmac("sha256", env.jwtSecret).update(APP_HISTORY_AUDIENCE).digest();
+}
+
+function createAppOrderHistoryCredentials(sessionId) {
+  const expiresAt = Date.now() + APP_HISTORY_TTL_SECONDS * 1000;
+  const appHistoryToken = jwt.sign({}, appHistorySigningKey(), {
+    algorithm: "HS256",
+    audience: APP_HISTORY_AUDIENCE,
+    subject: String(sessionId),
+    expiresIn: APP_HISTORY_TTL_SECONDS,
+  });
+  return { appHistoryToken, expiresAt };
+}
+
+async function appOrderHistoryNumber(token) {
+  let sessionId;
+  try {
+    sessionId = jwt.verify(token, appHistorySigningKey(), {
+      algorithms: ["HS256"],
+      audience: APP_HISTORY_AUDIENCE,
+    }).sub;
+  } catch {
+    throw new AppError("Your order session expired. Reopen My orders.", 401);
+  }
+  if (!/^[a-f0-9]{24}$/.test(sessionId || "")) {
+    throw new AppError("Your order session expired. Reopen My orders.", 401);
+  }
+  const session = await CustomerAppSession.findById(sessionId).select("account").lean();
+  const account = session && await CustomerAppAccount.findById(session.account).select("whatsappNumber").lean();
+  if (!account) throw new AppError("Sign in again to view your orders.", 401);
+  return account.whatsappNumber;
+}
+
+async function verifiedOrderHistoryNumber({ challengeId, verifiedToken, appHistoryToken }) {
+  if (typeof appHistoryToken === "string" && appHistoryToken.length <= 500 && appHistoryToken) {
+    return appOrderHistoryNumber(appHistoryToken);
+  }
   if (!/^[a-f0-9]{24}$/i.test(String(challengeId || "")) || !/^[\w-]{43}$/.test(String(verifiedToken || ""))) {
     throw new AppError("Verify your WhatsApp number to view orders.", 401);
   }
@@ -266,4 +310,5 @@ module.exports = {
   consumeVerifiedWhatsAppOtp,
   assertValidWhatsAppNumber,
   verifiedOrderHistoryNumber,
+  createAppOrderHistoryCredentials,
 };
