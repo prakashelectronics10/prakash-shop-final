@@ -3,6 +3,7 @@ const connectDB = require("./config/db");
 const env = require("./config/env");
 const { validateRuntimeConfig } = require("./config/runtimeChecks");
 const { logger } = require("./utils/logger");
+const { logWhatsAppOtpReadiness } = require("./services/whatsappOtpDiagnostics");
 const { setupDiscussionSocket } = require("./services/discussionSocket");
 const { startDiscussionRetentionCleanup } = require("./services/discussionRetentionService");
 const { startMetaCatalogWorker } = require("./services/metaCatalogWorker");
@@ -31,6 +32,9 @@ async function startServer() {
   server.headersTimeout = 66000;
 
   connectDB().then(async () => {
+    if (process.env.WHATSAPP_OTP_DIAGNOSTICS === "true") {
+      void logWhatsAppOtpReadiness().catch((error) => logger.warn("whatsapp.otp_diagnostics_failed", { code: error.code }));
+    }
     startOrderInvoiceWhatsAppWorker();
     startWebsiteCheckoutWhatsAppWorker();
     startReviewWhatsAppWorker();

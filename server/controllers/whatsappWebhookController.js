@@ -155,6 +155,15 @@ exports.handleWhatsAppWebhook = catchAsync(async (req, res) => {
     }
   }
 
+  if (env.metaApp.appSecret) {
+    try {
+      await recordDeliveryReceipts(payload);
+    } catch (error) {
+      logger.warn("whatsapp.delivery_status_write_failed", { code: error.code });
+      return res.status(503).json({ success: false, message: "Delivery status temporarily unavailable" });
+    }
+  }
+
   const conversationEvents = [];
   const reviewReplies = [];
   for (const event of parseInboundWebhook(payload)) {
@@ -209,12 +218,6 @@ exports.handleWhatsAppWebhook = catchAsync(async (req, res) => {
   await Promise.all(reviewReplies.map((reply) => sendTextMessage(reply).catch((error) => {
     logger.warn("review_whatsapp.reply_failed", { status: error.status, metaCode: error.payload?.error?.code });
   })));
-
-  if (env.metaApp.appSecret) {
-    await recordDeliveryReceipts(payload).catch((error) => {
-      logger.warn("whatsapp.delivery_status_write_failed", { code: error.code });
-    });
-  }
 
   for (const event of conversationEvents) {
     if (event.isWelcomeRequest) continue;

@@ -198,6 +198,9 @@ async function sendOtpWhatsApp({ whatsappNumber, otp, customerName = "" }) {
   }
   const messageId = result?.messages?.[0]?.id;
   if (!messageId) throw new Error("WhatsApp did not acknowledge the verification code");
+  logger.info("whatsapp.otp_accepted", {
+    providerStatus: result.messages[0].message_status || "accepted",
+  });
 
   // The code can arrive before the admin inbox entry is written.
   void prepareConversation(account, whatsappNumber, customerName)
