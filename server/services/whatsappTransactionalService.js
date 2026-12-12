@@ -7,6 +7,7 @@ const {
   sendInteractiveMessage,
   sendTemplateMessage,
   getMessageTemplateStatus,
+  approvedAuthenticationLanguage,
   hasWhatsAppBillingBlock,
   uploadPdfMedia,
 } = require("./whatsappCloudApiService");
@@ -170,17 +171,31 @@ async function sendOtpWhatsApp({ whatsappNumber, otp, customerName = "" }) {
   const customerWaId = toWhatsAppE164(whatsappNumber);
   const otpText = String(otp);
   const templates = env.whatsapp.templates;
-  const result = await sendTemplateMessage({
+  const send = (languageCode) => sendTemplateMessage({
     phoneNumberId: account.phoneNumberId,
     accessToken: account.accessToken,
     to: customerWaId,
     templateName: templates.otp,
-    languageCode: templates.otpLanguage,
+    languageCode,
     components: [
       { type: "body", parameters: [{ type: "text", text: otpText }] },
       { type: "button", sub_type: "url", index: "0", parameters: [{ type: "text", text: otpText }] },
     ],
   });
+  let result;
+  try {
+    result = await send(templates.otpLanguage);
+  } catch (error) {
+    if (Number(error.payload?.error?.code) !== 132001) throw error;
+    const language = await approvedAuthenticationLanguage({
+      businessAccountId: account.businessAccountId,
+      accessToken: account.accessToken,
+      templateName: templates.otp,
+      languageCode: templates.otpLanguage,
+    }).catch(() => "");
+    if (!language) throw error;
+    result = await send(language);
+  }
   const messageId = result?.messages?.[0]?.id;
   if (!messageId) throw new Error("WhatsApp did not acknowledge the verification code");
 

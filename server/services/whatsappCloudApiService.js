@@ -127,6 +127,18 @@ async function getMessageTemplateStatus({ businessAccountId, accessToken, templa
   return result.data?.find((template) => template.name === templateName && template.language === languageCode)?.status || "NOT_FOUND";
 }
 
+async function approvedAuthenticationLanguage({ businessAccountId, accessToken, templateName, languageCode }) {
+  if (!businessAccountId) return "";
+  const result = await graphRequest({
+    businessAccountId, accessToken, method: "GET", path: "message_templates",
+    query: { name: templateName, fields: "name,language,status,category", limit: 50 },
+    timeoutMs: 4000,
+  });
+  return result.data?.find((template) => template.name === templateName
+    && template.category === "AUTHENTICATION" && template.status === "APPROVED"
+    && template.language && template.language !== languageCode)?.language || "";
+}
+
 function isWhatsAppTemplateTemporarilyUnavailable(error) {
   return [132001, 132015].includes(Number(error?.payload?.error?.code));
 }
@@ -311,6 +323,7 @@ module.exports = {
   sendInteractiveMessage,
   sendTemplateMessage,
   getMessageTemplateStatus,
+  approvedAuthenticationLanguage,
   isWhatsAppTemplateTemporarilyUnavailable,
   hasWhatsAppBillingBlock,
   configureConversationalAutomation,

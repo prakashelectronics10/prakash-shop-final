@@ -8,7 +8,7 @@ const Session = require("../models/CustomerAppSession");
 const Challenge = require("../models/CustomerWhatsAppOtp");
 const AppError = require("../utils/AppError");
 const asyncHandler = require("../utils/asyncHandler");
-const { assertValidWhatsAppNumber, sendCustomerWhatsAppOtp, verifyCustomerWhatsAppOtp, createAppOrderHistoryCredentials } = require("../services/customerWhatsAppOtpService");
+const { assertValidWhatsAppNumber, sendCustomerWhatsAppOtp, verifyCustomerWhatsAppOtp, getCustomerOtpDelivery, createAppOrderHistoryCredentials } = require("../services/customerWhatsAppOtpService");
 
 const router = express.Router();
 const purpose = "app-account";
@@ -44,6 +44,15 @@ router.post("/otp/send", limit(6), asyncHandler(async (req, res) => {
   }
   const result = await sendCustomerWhatsAppOtp({ whatsappNumber, purpose, customerName, resendChallengeId: challengeId });
   respond(res, result);
+}));
+
+router.post("/otp/status", limit(60), asyncHandler(async (req, res) => {
+  const status = await getCustomerOtpDelivery({
+    challengeId: req.body?.challengeId,
+    whatsappNumber: req.body?.phone,
+    purpose,
+  });
+  respond(res, { status });
 }));
 
 router.post("/otp/verify", limit(12), asyncHandler(async (req, res) => {
