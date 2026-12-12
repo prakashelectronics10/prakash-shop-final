@@ -112,6 +112,7 @@ function OrderResult({ order, invoiceTheme, onInvoiceThemeChange, inSheet = fals
     ? order.additionalCharges
     : [{ name: "Delivery charge", slug: "delivery-charge", amount: order.deliveryCharge || 0 }];
   const customer = order.customer || { name: order.customerName };
+  const showDetails = inSheet && Array.isArray(order.items);
 
   return (
     <section className="tracking-result" ref={resultRef} tabIndex={resultRef ? -1 : undefined} aria-labelledby={inSheet ? undefined : headingId}>
@@ -123,9 +124,9 @@ function OrderResult({ order, invoiceTheme, onInvoiceThemeChange, inSheet = fals
         <strong className={`tracking-status-pill ${order.orderStatus}`}>{order.orderStatus.replaceAll("_", " ")}</strong>
       </header>
 
-      <CustomerDetails customer={customer} />
+      {showDetails && <CustomerDetails customer={customer} />}
 
-      <div className="tracking-products">
+      {showDetails && <div className="tracking-products">
         <div className="tracking-products-heading"><h3>Items in your order</h3><OrderReviewLauncher key={order.orderId} order={order} /></div>
         {order.items.map((item) => (
           <a
@@ -154,11 +155,12 @@ function OrderResult({ order, invoiceTheme, onInvoiceThemeChange, inSheet = fals
             <b>{formatINR(item.lineTotal)}</b>
           </a>
         ))}
-      </div>
+      </div>}
 
       <div className="tracking-bottom-grid">
         <section className="order-progress-card">
           <h3>Order progress</h3>
+          {!showDetails && paymentVerified && <span className="tracking-payment-chip"><Check size={14} aria-hidden="true" /> Payment verified</span>}
           {order.orderStatus === "cancelled" ? (
             <div className="cancelled-order-note">
               <strong>This order has been cancelled.</strong>
@@ -182,7 +184,7 @@ function OrderResult({ order, invoiceTheme, onInvoiceThemeChange, inSheet = fals
             </ol>
           )}
         </section>
-        <aside className="tracking-summary-card">
+        {showDetails ? <aside className="tracking-summary-card">
           <h3><WalletCards size={20} /> Order summary</h3>
           <p><span>Items</span><strong>{order.itemCount}</strong></p>
           <p><span>Subtotal</span><strong>{formatINR(order.subtotal)}</strong></p>
@@ -209,7 +211,10 @@ function OrderResult({ order, invoiceTheme, onInvoiceThemeChange, inSheet = fals
               </a>
             </div>
           )}
-        </aside>
+        </aside> : <aside className="tracking-summary-card">
+          <h3>Order details and invoice</h3>
+          <p>Use View all orders above and verify your WhatsApp number to see your items, delivery details and invoice.</p>
+        </aside>}
       </div>
     </section>
   );
@@ -280,7 +285,7 @@ export function OrderTrackingPage() {
           </div>
           <p className="order-kicker"><Clock3 size={15} /> Live order tracking</p>
           <h1>Track your order</h1>
-          <p>Enter the Order ID you received after confirmation to see products, payment summary and the latest delivery status.</p>
+          <p>Enter the Order ID you received after confirmation to see the latest delivery status.</p>
           <form onSubmit={findOrder}>
             <label htmlFor="order-id">Order ID</label>
             <div>
@@ -293,7 +298,7 @@ export function OrderTrackingPage() {
         <OrderHistory renderDetails={(selected) => (
           <OrderResult order={selected} invoiceTheme={invoiceTheme} onInvoiceThemeChange={setInvoiceTheme} inSheet />
         )} />
-        {result?.order && <OrderResult order={result.order} invoiceTheme={invoiceTheme} onInvoiceThemeChange={setInvoiceTheme} resultRef={resultRef} />}
+        {result?.order && <OrderResult order={result.order} resultRef={resultRef} />}
       </main>
       <Footer />
     </div>

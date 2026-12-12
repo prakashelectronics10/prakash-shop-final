@@ -232,6 +232,7 @@ const getProducts = asyncHandler(async (req, res) => {
 
 const getProductBySlug = asyncHandler(async (req, res) => {
   const product = await Product.findOne({ slug: req.params.slug, isActive: true })
+    .select(`${productListProjection} seoTitle seoDescription previousSlugs gallery.url gallery.alt detail updatedAt`)
     .populate("category", "name slug")
     .lean();
   if (!product) throw new AppError("Product not found", 404);

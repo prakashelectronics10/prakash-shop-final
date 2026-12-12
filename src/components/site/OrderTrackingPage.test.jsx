@@ -66,7 +66,7 @@ test("a successful Track order submission focuses the details and only paid orde
   }
 });
 
-test("tracked products use the shared natural-ratio thumbnail and keep their product links", async () => {
+test("public tracking displays only progress and directs customers to verified history", async () => {
   const container = document.createElement("div");
   const root = createRoot(container);
   const previousUrl = window.location.href;
@@ -77,6 +77,8 @@ test("tracked products use the shared natural-ratio thumbnail and keep their pro
     data: {
       orderId: "PE-THUMBNAIL-TEST",
       orderStatus: "confirmed",
+      customer: { name: "Test Customer", address: "Fixture address" },
+      invoiceDownloadUrl: "/synthetic-invoice.pdf",
       itemCount: 2,
       items: [
         { productId: "first", productSlug: "tube-light", variantCombinationId: "colour", productName: "Tube light", productImageUrl: "/seed-assets/gallery-1.jpg" },
@@ -87,14 +89,11 @@ test("tracked products use the shared natural-ratio thumbnail and keep their pro
 
   try {
     await act(async () => root.render(<OrderTrackingPage />));
-    const thumbnails = container.querySelectorAll(".tracking-products .product-order-thumbnail");
-    expect(thumbnails).toHaveLength(2);
-    expect(thumbnails[0].closest("a").getAttribute("href")).toBe("/product/tube-light?v=colour");
-    const image = thumbnails[0].querySelector("img");
-    expect(image.getAttribute("alt")).toBe("Tube light");
-    expect(image.hasAttribute("height")).toBe(false);
-    expect(image.getAttribute("width")).toBe("160");
-    expect(thumbnails[1].querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+    expect(container.querySelector(".order-progress-card").textContent).toContain("Order confirmed");
+    expect(container.querySelector(".tracking-products")).toBeNull();
+    expect(container.querySelector(".tracking-customer-card")).toBeNull();
+    expect(container.querySelector(".tracking-invoice-actions")).toBeNull();
+    expect(container.querySelector(".tracking-summary-card").textContent).toContain("verify your WhatsApp number");
   } finally {
     act(() => root.unmount());
     window.history.replaceState({}, "", previousUrl);

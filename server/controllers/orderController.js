@@ -29,7 +29,7 @@ const {
 } = require("../services/whatsappTransactionalService");
 const { logger } = require("../utils/logger");
 const Invoice = require("../models/Invoice");
-const { createOrderInvoice, getOrderInvoicePdf, orderInvoicePath } = require("../services/orderInvoiceService");
+const { createOrderInvoice, getOrderInvoicePdf, orderInvoicePath, verifyOrderInvoiceToken } = require("../services/orderInvoiceService");
 const { verifiedOrderHistoryNumber } = require("../services/customerWhatsAppOtpService");
 const { orderReviewProducts, remainingOrderReviewProducts, REVIEW_PAYMENT_STATES } = require("../services/orderProductReviewService");
 
@@ -178,7 +178,7 @@ function newPublicOrderId() {
   return `PE${suffix}`;
 }
 
-function publicOrder(order) {
+function verifiedOrderDetails(order) {
   const customer = order.customer || {};
   return {
     orderId: order.orderId,
@@ -226,9 +226,9 @@ async function findCheckoutPayment(body) {
   return order;
 }
 
-async function publicOrderWithReviews(order) {
+async function verifiedOrderWithReviews(order) {
   const products = await remainingOrderReviewProducts([order]);
-  return { ...publicOrder(order), reviewItems: products.get(order.orderId) || [] };
+  return { ...verifiedOrderDetails(order), reviewItems: products.get(order.orderId) || [] };
 }
 
 async function paymentState(res, order, processing = false, recovery = {}) {
@@ -236,7 +236,12 @@ async function paymentState(res, order, processing = false, recovery = {}) {
   return res.json({ success: true, data: {
     orderId: order.orderId, paymentStatus: order.paymentStatus, processing,
     ...recovery,
-    order: ["paid", "refunded"].includes(order.paymentStatus) ? await publicOrderWithReviews(order) : undefined,
+    order: ["paid", "refunded"].includes(order.paymentStatus) ? {
+      orderId: order.orderId,
+      paymentStatus: order.paymentStatus,
+      itemCount: order.itemCount,
+      total: order.total,
+    } : undefined,
   } });
 }
 
@@ -340,7 +345,7 @@ exports.getCustomerOrders = asyncHandler(async (req, res) => {
   res.set("Cache-Control", "no-store");
   res.json({ success: true, data: {
     orders: page.map((order) => ({
-      ...publicOrder(order),
+      ...verifiedOrderDetails(order),
       reviewItems: reviewItems.get(order.orderId) || [],
       placedAt: order.createdAt,
       invoiceNumber: invoiceNumbers.get(order.orderId) || "",
@@ -508,14 +513,14 @@ exports.verifyPayment = asyncHandler(async (req, res) => {
     throw new AppError("Payment signature could not be verified", 400);
   }
   if (["paid", "refunded"].includes(order.paymentStatus)) {
-    return res.set("Cache-Control", "no-store").json({ success: true, data: await publicOrderWithReviews(order) });
+    return res.set("Cache-Control", "no-store").json({ success: true, data: await verifiedOrderWithReviews(order) });
   }
   const payment = await getRazorpayPayment(razorpayPaymentId);
   if (!paymentMatches(order, payment) || payment.id !== razorpayPaymentId) throw new AppError("Payment details do not match this order", 400);
   if (payment.status !== "captured") throw new AppError("Your payment is still being verified.", 409);
   const confirmed = await confirmCapturedOrder(order, payment);
   if (!["paid", "refunded"].includes(confirmed?.paymentStatus)) throw new AppError("Your payment is still being verified.", 409);
-  res.set("Cache-Control", "no-store").json({ success: true, data: await publicOrderWithReviews(confirmed) });
+  res.set("Cache-Control", "no-store").json({ success: true, data: await verifiedOrderWithReviews(confirmed) });
 });
 
 exports.handleRazorpayWebhook = asyncHandler(async (req, res) => {
@@ -576,14 +581,28 @@ exports.handleRazorpayWebhook = asyncHandler(async (req, res) => {
 
 exports.getPublicOrder = asyncHandler(async (req, res) => {
   const orderId = String(req.params.orderId || "").trim().toUpperCase();
-  const order = await Order.findOne({ orderId, paymentStatus: { $in: ["paid", "refunded", "cod"] } }).lean();
-  if (!order) throw new AppError("No confirmed order was found with this Order ID", 404);
   res.set("Cache-Control", "no-store");
-  res.json({ success: true, data: await publicOrderWithReviews(order) });
+  const order = await Order.findOne({ orderId, paymentStatus: { $in: ["paid", "refunded", "cod"] } })
+    .select("orderId orderStatus paymentStatus paymentMethod paidAt createdAt statusUpdatedAt refund.status")
+    .lean();
+  if (!order) throw new AppError("No confirmed order was found with this Order ID", 404);
+  res.json({ success: true, data: {
+    orderId: order.orderId,
+    orderStatus: order.orderStatus,
+    paymentStatus: order.paymentStatus,
+    paymentMethod: order.paymentMethod || "online",
+    placedAt: order.paidAt || order.createdAt,
+    statusUpdatedAt: order.statusUpdatedAt,
+    refund: { status: order.refund?.status || "not_required" },
+  } });
 });
 
-exports.downloadPublicOrderInvoice = asyncHandler(async (req, res) => {
+exports.downloadOrderInvoice = asyncHandler(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   const orderId = String(req.params.orderId || "").trim().toUpperCase();
+  if (!verifyOrderInvoiceToken(orderId, req.params.token)) {
+    throw new AppError("Open your verified order history for a fresh invoice link.", 401);
+  }
   const order = await Order.findOne({ orderId, paymentStatus: { $in: ["paid", "refunded"] } });
   if (!order) throw new AppError("No paid order was found with this Order ID", 404);
   const invoice = await Invoice.findOne({ orderId }) || await createOrderInvoice(order);
@@ -592,7 +611,6 @@ exports.downloadPublicOrderInvoice = asyncHandler(async (req, res) => {
   const pdf = await getOrderInvoicePdf(invoice, String(req.query.theme || "blue"));
   res.setHeader("Content-Type", "application/pdf");
   res.setHeader("Content-Disposition", `attachment; filename="${invoice.invoiceNumber}.pdf"`);
-  res.setHeader("Cache-Control", "no-store");
   res.send(pdf);
 });
 

@@ -120,14 +120,7 @@ app.use("/api", (_req, res, next) => {
 }, writeLimiter);
 
 function isAllowedCorsOrigin(origin) {
-  if (!origin) return true;
-  if (env.corsOrigins.includes(origin)) return true;
-  try {
-    const url = new URL(origin);
-    return url.protocol === "https:" && url.hostname.endsWith(".onrender.com");
-  } catch (_error) {
-    return false;
-  }
+  return !origin || env.corsOrigins.includes(origin);
 }
 
 app.use(
@@ -158,6 +151,14 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
+const publicReadLimiter = rateLimit({
+  windowMs: 60_000,
+  limit: 180,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  skip: (req) => req.method !== "GET" && req.method !== "HEAD",
+});
+app.use(["/api/public", "/api/project-parts/public", "/api/shop-products/public"], publicReadLimiter);
 app.use("/api/public", publicRouter);
 app.use("/api/customer-app", require("./routes/customerAppRoutes"));
 app.use("/api/analytics", analyticsRouter);

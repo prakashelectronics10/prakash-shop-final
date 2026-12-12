@@ -76,13 +76,15 @@ const env = {
   // Render installations can already have a CORS override listing only the former domain.
   corsOrigins: [...new Set([
     STOREFRONT_ORIGIN,
+    "https://www.prakashelectronics.in",
+    process.env.RENDER_EXTERNAL_URL,
     ...csv(process.env.CORS_ORIGINS, [
       "https://prakashshop.in",
       "https://www.prakashshop.in",
       "http://localhost:3000",
       "http://127.0.0.1:3000",
     ]),
-  ])],
+  ].filter(Boolean))],
   adminEmail: process.env.ADMIN_EMAIL || "",
   adminPassword: process.env.ADMIN_PASSWORD || "",
   cloudinary: {

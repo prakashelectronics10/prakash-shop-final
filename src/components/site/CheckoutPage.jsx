@@ -52,7 +52,7 @@ function OrderSuccess({ order }) {
         <span className="order-success-icon"><Check size={34} /></span>
         <p className="order-kicker">Payment successful</p>
         <h1>Your order is confirmed</h1>
-        <p>Thank you, {order.customerName}. We have received your payment and started preparing your order.</p>
+        <p>Thank you{order.customerName ? `, ${order.customerName}` : ""}. We have received your payment and started preparing your order.</p>
         <div className="order-success-id">
           <span>Order ID</span>
           <strong>{order.orderId}</strong>
@@ -65,6 +65,7 @@ function OrderSuccess({ order }) {
         <div className="order-success-actions">
           {order.invoiceDownloadUrl && <a href={`${apiUrl(order.invoiceDownloadUrl)}?theme=blue`} download={`Invoice-${order.orderId}.pdf`}>Download invoice</a>}
           <a href={`/orders?id=${encodeURIComponent(order.orderId)}`}>Track this order</a>
+          {!order.invoiceDownloadUrl && <a href="/orders">Find invoice in order history</a>}
           <a href="/products" className="secondary">Continue shopping</a>
         </div>
         <OrderReviewLauncher key={order.orderId} order={order} autoOpen />

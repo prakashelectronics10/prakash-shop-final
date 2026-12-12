@@ -52,7 +52,7 @@ function isAllowedCorsOrigin(origin) {
     if (env.nodeEnv !== "production" && /^(localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+|192\.168\.\d+\.\d+)$/i.test(url.hostname)) {
       return true;
     }
-    return url.protocol === "https:" && url.hostname.endsWith(".onrender.com");
+    return false;
   } catch (_error) {
     return false;
   }

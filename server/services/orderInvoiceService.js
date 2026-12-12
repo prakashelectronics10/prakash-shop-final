@@ -1,3 +1,4 @@
+const crypto = require("crypto");
 const Counter = require("../models/Counter");
 const Invoice = require("../models/Invoice");
 const Order = require("../models/Order");
@@ -167,12 +168,32 @@ async function createOrderInvoice(order) {
   }
 }
 
+const INVOICE_LINK_TTL_MS = 15 * 60_000;
+
+function invoiceLinkSignature(orderId, expiresAt) {
+  return crypto.createHmac("sha256", env.jwtSecret)
+    .update(`order-invoice:${orderId}:${expiresAt}`)
+    .digest("hex");
+}
+
 function orderInvoicePath(orderId) {
-  return `/orders/track/${encodeURIComponent(String(orderId || ""))}/invoice.pdf`;
+  if (!env.jwtSecret) return "";
+  const expiresAt = Date.now() + INVOICE_LINK_TTL_MS;
+  const token = `${expiresAt}.${invoiceLinkSignature(orderId, expiresAt)}`;
+  return `/orders/invoices/${encodeURIComponent(orderId)}/${token}`;
+}
+
+function verifyOrderInvoiceToken(orderId, token) {
+  const match = /^(\d{13})\.([a-f0-9]{64})$/.exec(token || "");
+  if (!env.jwtSecret || !match || Number(match[1]) <= Date.now()) return false;
+  return crypto.timingSafeEqual(
+    Buffer.from(match[2], "hex"),
+    Buffer.from(invoiceLinkSignature(orderId, match[1]), "hex"),
+  );
 }
 
 function ensureOrderInvoiceIndexes() {
   return Invoice.collection.createIndex({ orderId: 1 }, { unique: true, sparse: true });
 }
 
-module.exports = { createOrderInvoice, ensureOrderInvoiceIndexes, getOrderInvoicePdf, orderInvoicePath };
+module.exports = { createOrderInvoice, ensureOrderInvoiceIndexes, getOrderInvoicePdf, orderInvoicePath, verifyOrderInvoiceToken };

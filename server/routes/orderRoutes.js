@@ -8,7 +8,7 @@ const {
   getPublicOrder,
   listOrders,
   updateOrderStatus,
-  downloadPublicOrderInvoice,
+  downloadOrderInvoice,
   getCheckoutPaymentStatus,
   getCustomerOrders,
   retryCustomerOrderPayment,
@@ -32,9 +32,10 @@ router.post("/payment/failed", customerOrderLimiter, markPaymentFailed);
 router.post("/payment/status", customerOrderLimiter, getCheckoutPaymentStatus);
 router.post("/history", customerOrderLimiter, getCustomerOrders);
 router.post("/history/:orderId/pay", customerOrderLimiter, retryCustomerOrderPayment);
-router.get("/track/:orderId/invoice.pdf", downloadPublicOrderInvoice);
+router.get("/track/:orderId/invoice.pdf", customerOrderLimiter, downloadOrderInvoice);
+router.get("/invoices/:orderId/:token", customerOrderLimiter, downloadOrderInvoice);
 router.get("/charges", getPublicCharges);
-router.get("/track/:orderId", getPublicOrder);
+router.get("/track/:orderId", customerOrderLimiter, getPublicOrder);
 router.get("/admin/charges", requireAdmin, requirePermission("orders"), listAdminCharges);
 router.post("/admin/charges", requireAdmin, requirePermission("orders"), createCharge);
 router.patch("/admin/charges/:id", requireAdmin, requirePermission("orders"), updateCharge);

@@ -10,6 +10,7 @@ const { applyPricingFields } = require("../utils/productPricing");
 const { withContentImageCleanup, clearReplacedImageId } = require("../services/contentImageCleanupService");
 const { enqueueProductDelete, enqueueProductSync } = require("../services/metaCatalogService");
 const { searchCatalog } = require("../services/catalogSearch");
+const publicCatalogProduct = require("../utils/publicCatalogProduct");
 const { attachPublicProductRatings } = require("../services/productRatingService");
 const { logger } = require("../utils/logger");
 const { recordProductView } = require("../services/productAnalyticsService");
@@ -391,7 +392,7 @@ exports.getShopProducts = catchAsync(async (req, res) => {
   res.set("Cache-Control", req.query.smartSearch === "analyze" && !result.total
     ? "no-store"
     : "public, max-age=120, stale-while-revalidate=600");
-  res.json({ success: true, data: { ...result, items } });
+  res.json({ success: true, data: { ...result, items: items.map(publicCatalogProduct) } });
 });
 
 async function getPublicProductDetail(identifier, sourceType) {
@@ -412,7 +413,7 @@ exports.getShopProductById = catchAsync(async (req, res) => {
   const product = await getPublicProductDetail(req.params.id);
   if (!product) throw new AppError("Shop product not found", 404);
   res.set("Cache-Control", "public, max-age=120, stale-while-revalidate=600");
-  res.json({ success: true, data: product });
+  res.json({ success: true, data: publicCatalogProduct(product) });
 });
 
 async function listTrendingProducts(limit = 6) {
@@ -488,12 +489,12 @@ exports.listTopProducts = listTopProducts;
 exports.getTrendingProducts = catchAsync(async (req, res) => {
   const items = await listTrendingProducts(Math.min(positiveInt(req.query.limit, 6), 12));
   res.set("Cache-Control", "public, max-age=120, stale-while-revalidate=600");
-  res.json({ success: true, data: { items } });
+  res.json({ success: true, data: { items: items.map(publicCatalogProduct) } });
 });
 exports.getTopProducts = catchAsync(async (req, res) => {
   const items = await listTopProducts(Math.min(positiveInt(req.query.limit, 8), 16));
   res.set("Cache-Control", "public, max-age=120, stale-while-revalidate=600");
-  res.json({ success: true, data: { items } });
+  res.json({ success: true, data: { items: items.map(publicCatalogProduct) } });
 });
 
 exports.trackProductView = catchAsync(async (req, res) => {

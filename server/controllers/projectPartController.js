@@ -7,6 +7,7 @@ const { applyPricingFields } = require("../utils/productPricing");
 const { withContentImageCleanup, clearReplacedImageId } = require("../services/contentImageCleanupService");
 const { enqueueProductDelete, enqueueProductSync } = require("../services/metaCatalogService");
 const { searchCatalog } = require("../services/catalogSearch");
+const publicCatalogProduct = require("../utils/publicCatalogProduct");
 const { attachPublicProductRatings } = require("../services/productRatingService");
 const { logger } = require("../utils/logger");
 const {
@@ -54,18 +55,18 @@ async function normalizeDisplayOrders(targetPart) {
 
 // Public API - Get all project parts
 exports.getProjectParts = catchAsync(async (req, res) => {
-  const { category, subCategory, search, isActive = "true", sort = "displayOrder" } = req.query;
+  const { category, subCategory, search, sort = "displayOrder" } = req.query;
   const limit = Math.min(positiveInt(req.query.limit, 50), 200);
   const page = positiveInt(req.query.page, 1);
   const sortField = ["displayOrder", "name", "createdAt", "price"].includes(sort) ? sort : "displayOrder";
 
-  const query = { isActive: String(isActive) === "true" };
+  const query = { isActive: true };
 
-  if (category) {
+  if (typeof category === "string" && category) {
     query.category = category;
   }
 
-  if (subCategory) {
+  if (typeof subCategory === "string" && subCategory) {
     query.subCategory = subCategory;
   }
 
@@ -134,7 +135,7 @@ exports.getProjectPartBySlug = catchAsync(async (req, res) => {
   res.set("Cache-Control", "public, max-age=120, stale-while-revalidate=600");
   res.json({
     success: true,
-    data: part,
+    data: publicCatalogProduct(part),
   });
 });
 

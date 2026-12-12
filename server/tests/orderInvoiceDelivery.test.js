@@ -8,10 +8,10 @@ const WhatsAppAccount = require("../models/WhatsAppAccount");
 const WhatsAppConversation = require("../models/WhatsAppConversation");
 const WhatsAppMessage = require("../models/WhatsAppMessage");
 const WhatsAppGreeting = require("../models/WhatsAppGreeting");
-const { downloadPublicOrderInvoice } = require("../controllers/orderController");
+const { downloadOrderInvoice } = require("../controllers/orderController");
 const { downloadInvoicePdf, publicInvoicePdf } = require("../controllers/invoiceController");
 const { sendOrderInvoiceWhatsApp, sendPaymentReceivedWhatsApp } = require("../services/whatsappTransactionalService");
-const { getOrderInvoicePdf } = require("../services/orderInvoiceService");
+const { getOrderInvoicePdf, orderInvoicePath } = require("../services/orderInvoiceService");
 
 test("a cached legacy order invoice moves only the saved fee into the totals box", async (t) => {
   const invoice = new Invoice({
@@ -132,10 +132,14 @@ test("checkout and WhatsApp use the same branded PDF, sent to the entered WhatsA
   assert.equal(messages.length, 0);
   templateStatus = "APPROVED";
 
+  const jwtSecret = env.jwtSecret;
+  t.after(() => { env.jwtSecret = jwtSecret; });
+  env.jwtSecret = "synthetic-test-secret-for-invoice-access";
+  const token = orderInvoicePath(order.orderId).split("/").at(-1);
   const headers = {};
   const checkout = new Promise((resolve, reject) => {
-    downloadPublicOrderInvoice(
-      { params: { orderId: order.orderId }, query: { theme: "blue" } },
+    downloadOrderInvoice(
+      { params: { orderId: order.orderId, token }, query: { theme: "blue" } },
       { setHeader: (key, value) => { headers[key] = value; }, send: resolve },
       reject,
     );
