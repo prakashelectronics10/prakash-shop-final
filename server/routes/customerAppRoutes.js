@@ -1,6 +1,7 @@
 const express = require("express");
 const { createHash, randomBytes } = require("node:crypto");
 const rateLimit = require("express-rate-limit");
+const { z } = require("zod");
 const multer = require("multer");
 const sharp = require("sharp");
 const Account = require("../models/CustomerAppAccount");
@@ -25,7 +26,22 @@ function nameOf(value) {
   return value.trim();
 }
 
-const profile = (account) => ({ name: account.name, phone: account.whatsappNumber, avatar: account.avatar || "" });
+// The verified WhatsApp number stays on the account. A recipient can have
+// a different contact number without changing ownership of order history.
+const addressInput = z.object({
+  name: z.string().trim().min(1).max(100),
+  phone: z.string().trim().regex(/^[6-9]\d{9}$/),
+  address: z.string().trim().min(1).max(500),
+  pincode: z.string().trim().regex(/^\d{6}$/),
+  landmark: z.string().trim().max(160).default(""),
+}).strict();
+
+const profile = (account) => ({
+  name: account.name,
+  phone: account.whatsappNumber,
+  avatar: account.avatar || "",
+  savedAddress: account.savedAddress || null,
+});
 const respond = (res, data) => res.json({ success: true, data });
 
 router.use((_req, res, next) => {
@@ -102,6 +118,16 @@ router.get("/profile", asyncHandler(async (req, res) => {
 
 router.patch("/profile", asyncHandler(async (req, res) => {
   const account = await Account.findByIdAndUpdate(req.customerSession.account, { name: nameOf(req.body?.name) },
+    { new: true, runValidators: true }).select("+avatar");
+  if (!account) throw new AppError("Sign in to access your account.", 401);
+  respond(res, profile(account));
+}));
+
+router.put("/profile/address", limit(20), asyncHandler(async (req, res) => {
+  const address = addressInput.safeParse(req.body);
+  if (!address.success) throw new AppError("Check the name, phone, address and six-digit pincode.", 400);
+  const account = await Account.findByIdAndUpdate(req.customerSession.account,
+    { $set: { savedAddress: address.data } },
     { new: true, runValidators: true }).select("+avatar");
   if (!account) throw new AppError("Sign in to access your account.", 401);
   respond(res, profile(account));
