@@ -13,6 +13,9 @@ import { BookingSuccessOverlay } from "./BookingSuccessOverlay";
 
 const repairChatUrl = getWhatsappHref({ whatsappNumber: REPAIR_WHATSAPP_NUMBER }, "REPAIR");
 
+const repairChatStyle = "mt-4 inline-flex items-center gap-2 rounded-xl bg-[#28D045] px-4 py-2 font-semibold text-green-950 hover:brightness-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-green-800 disabled:opacity-60";
+const repairChatLabel = <><MessageCircle size={18} aria-hidden="true" /> Book a repair on WhatsApp</>;
+
 const initialForm = {
   fullName: "",
   phoneNumber: "",
@@ -326,15 +329,13 @@ export function Booking() {
             <p className="mt-4 text-muted-foreground">
               Share your contact details, location, repair type and a photo. The booking time is recorded automatically.
             </p>
-            <a
-              href={repairChatDisabled ? undefined : repairChatUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-disabled={repairChatDisabled || undefined}
-              className="mt-4 inline-flex items-center gap-2 rounded-xl bg-[#28D045] px-4 py-2 font-semibold text-green-950 hover:brightness-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-green-800 aria-disabled:opacity-60"
-            >
-              <MessageCircle size={18} aria-hidden="true" /> Book a repair on WhatsApp
-            </a>
+            {repairChatDisabled ? (
+              <button type="button" disabled className={repairChatStyle}>{repairChatLabel}</button>
+            ) : (
+              <a href={repairChatUrl} target="_blank" rel="noopener noreferrer" className={repairChatStyle}>
+                {repairChatLabel}
+              </a>
+            )}
             <div className="mt-5 flex items-start gap-3 rounded-2xl border border-amber-400 bg-amber-50 p-4 text-sm text-amber-950">
               <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-amber-200 text-amber-950">
                 <AlertTriangle className="h-4 w-4" aria-hidden="true" />

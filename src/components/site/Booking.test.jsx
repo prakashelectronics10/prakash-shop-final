@@ -114,6 +114,10 @@ test("submits a valid booking with a WhatsApp contact number and no email", asyn
     expect(options.body.has("whatsappOtpToken")).toBe(false);
     expect(options.body.has("whatsappOtpChallengeId")).toBe(false);
     expect(rootElement.textContent).toContain("Booking success overlay");
+    expect(rootElement.querySelector('a[href*="wa.me"]')).toBeNull();
+    expect([...rootElement.querySelectorAll("button:disabled")].some(
+      (button) => button.textContent.trim() === "Book a repair on WhatsApp"
+    )).toBe(true);
   } finally {
     cleanup();
   }
