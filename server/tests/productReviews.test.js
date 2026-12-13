@@ -1,6 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { Types } = require("mongoose");
+const CustomerAppAccount = require("../models/CustomerAppAccount");
+const CustomerAppSession = require("../models/CustomerAppSession");
 const Order = require("../models/Order");
 const ProductReview = require("../models/ProductReview");
 const ReviewWhatsAppSettings = require("../models/ReviewWhatsAppSettings");
@@ -65,6 +67,60 @@ test("submission rechecks eligibility and persists only a valid pending review",
   )));
   create.mock.mockImplementation(async () => { throw Object.assign(new Error("duplicate"), { code: 11000 }); });
   await assert.rejects(request(reviews.submitReview, input), { statusCode: 409, message: /already been submitted/ });
+});
+
+test("app reviews use verified account ownership and one rating per customer and product", async (t) => {
+  const accountId = new Types.ObjectId();
+  const headers = { authorization: `Bearer ${"a".repeat(43)}` };
+  const findSession = t.mock.method(CustomerAppSession, "findOne", () => ({ lean: async () => ({ account: accountId }) }));
+  t.mock.method(CustomerAppAccount, "findById", () => ({ select() { return this; }, lean: async () => ({ whatsappNumber: "9000000001" }) }));
+  let purchased;
+  const findOrder = t.mock.method(Order, "findOne", () => ({ sort() { return this; }, lean: async () => purchased }));
+  const aggregate = t.mock.method(ProductReview, "aggregate", async () => []);
+  t.mock.method(ProductReview, "ensureReviewIndexes", async () => {});
+  t.mock.method(ReviewWhatsAppSettings, "findById", () => ({ lean: async () => null }));
+  const create = t.mock.method(ProductReview, "create", async () => {});
+
+  await assert.rejects(request(reviews.getCustomerReviewEligibility), { statusCode: 401 });
+  assert.equal(findSession.mock.callCount(), 0);
+  assert.equal(findOrder.mock.callCount(), 0);
+  assert.deepEqual((await request(reviews.getCustomerReviewEligibility, { headers })).data, {
+    eligible: false, reason: "not_purchased",
+  });
+  await assert.rejects(request(reviews.submitCustomerReview, { headers, body: { rating: 5 } }), { statusCode: 403 });
+  const [filter] = findOrder.mock.calls[0].arguments;
+  assert.deepEqual(filter.$or, [
+    { customerAppAccount: accountId },
+    { customerAppAccount: null, "customer.whatsappNumber": { $in: ["9000000001", "919000000001", "+919000000001"] } },
+  ]);
+  assert.deepEqual(filter.paymentStatus.$in, ["paid", "cod"]);
+  assert.deepEqual(filter.orderStatus.$nin, ["awaiting_payment", "cancelled"]);
+  assert.equal(filter.items.$elemMatch.productId.toString(), productId);
+  const [duplicateLookup] = aggregate.mock.calls[0].arguments;
+  assert.deepEqual(duplicateLookup[1].$lookup.pipeline[0].$match.$or, filter.$or);
+
+  purchased = order;
+  assert.deepEqual((await request(reviews.getCustomerReviewEligibility, { headers })).data, { eligible: true });
+  await assert.rejects(request(reviews.submitCustomerReview, { headers, body: { orderId: order.orderId, rating: 5 } }), { statusCode: 400 });
+  assert.equal(create.mock.callCount(), 0);
+  assert.equal((await request(reviews.submitCustomerReview, { headers, body: { rating: 5 } })).status, 201);
+  const [saved] = create.mock.calls[0].arguments;
+  assert.equal(saved.order, order._id);
+  assert.equal(saved.customerAppAccount, accountId);
+  assert.equal(saved.rating, 5);
+  assert.ok(ProductReview.schema.indexes().some(([keys, options]) => (
+    keys.customerAppAccount === 1 && keys.productId === 1 && keys.sourceType === 1 &&
+    options.unique && options.partialFilterExpression.customerAppAccount.$type === "objectId"
+  )));
+
+  create.mock.mockImplementation(async () => { throw Object.assign(new Error("duplicate"), { code: 11000 }); });
+  await assert.rejects(request(reviews.submitCustomerReview, { headers, body: { rating: 5 } }), { statusCode: 409 });
+  aggregate.mock.mockImplementation(async () => [{ _id: new Types.ObjectId() }]);
+  assert.deepEqual((await request(reviews.getCustomerReviewEligibility, { headers })).data, {
+    eligible: false, reason: "already_reviewed",
+  });
+  await assert.rejects(request(reviews.submitCustomerReview, { headers, body: { rating: 5 } }), { statusCode: 409 });
+  assert.equal(create.mock.callCount(), 2);
 });
 
 test("public summary counts every rating and paginates only approved review cards", async (t) => {

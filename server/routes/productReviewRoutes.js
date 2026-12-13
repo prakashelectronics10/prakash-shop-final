@@ -20,6 +20,8 @@ const whatsappOtpLimiter = rateLimit({
 router.get("/public/:sourceType/:productId", reviews.getPublicReviews);
 router.post("/public/:sourceType/:productId/verify", reviewLimiter, reviews.verifyReviewOrder);
 router.post("/public/:sourceType/:productId", reviewLimiter, reviews.submitReview);
+router.get("/customer/:sourceType/:productId/eligibility", reviewLimiter, reviews.getCustomerReviewEligibility);
+router.post("/customer/:sourceType/:productId", reviewLimiter, reviews.submitCustomerReview);
 
 router.use("/admin", requireAdmin, requirePermission("productReviews"));
 router.get("/admin", reviews.listAdminReviews);

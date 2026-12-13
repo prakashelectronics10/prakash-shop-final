@@ -45,6 +45,15 @@ const profile = (account) => ({
   savedAddress: account.savedAddress || null,
 });
 const respond = (res, data) => res.json({ success: true, data });
+const repairBookingFields = "status repairType createdAt updatedAt";
+const repairBookingPageSize = 20;
+const repairBookingDetails = (booking) => ({
+  bookingId: String(booking._id),
+  status: booking.status,
+  repairType: booking.repairType,
+  createdAt: booking.createdAt,
+  updatedAt: booking.updatedAt,
+});
 
 router.use((_req, res, next) => {
   res.set("Cache-Control", "no-store");
@@ -125,12 +134,42 @@ router.get("/profile", asyncHandler(async (req, res) => {
   respond(res, profile(account));
 }));
 
+router.get("/repair-bookings", limit(120), asyncHandler(async (req, res) => {
+  const cursor = req.query.cursor;
+  if (cursor !== undefined && (typeof cursor !== "string" || !/^[a-f0-9]{24}$/i.test(cursor))) {
+    throw new AppError("Invalid repair booking page.", 400);
+  }
+  const customerId = req.customerSession.account;
+  const account = await Account.findById(customerId).select("whatsappNumber").lean();
+  if (!account) throw new AppError("Sign in to view your bookings.", 401);
+
+  const ownership = [{ customerAppAccount: customerId }];
+  const phone = account.whatsappNumber;
+  if (/^[6-9]\d{9}$/.test(phone)) {
+    ownership.push({
+      customerAppAccount: null,
+      customerPushVerifiedWhatsApp: true,
+      whatsappNumber: { $in: [phone, `91${phone}`, `+91${phone}`] },
+    });
+  }
+
+  const results = await Booking.find({
+    $or: ownership,
+    ...(cursor && { _id: { $lt: cursor } }),
+  }).select(repairBookingFields).sort({ _id: -1 }).limit(repairBookingPageSize + 1).lean();
+  const bookings = results.slice(0, repairBookingPageSize).map(repairBookingDetails);
+  respond(res, {
+    bookings,
+    nextCursor: results.length > repairBookingPageSize ? bookings.at(-1).bookingId : "",
+  });
+}));
+
 router.get("/repair-bookings/:bookingId", limit(120), asyncHandler(async (req, res) => {
   const bookingId = req.params.bookingId;
   if (!/^[a-f0-9]{24}$/i.test(bookingId)) throw new AppError("Repair booking not found.", 404);
   const customerId = req.customerSession.account;
   const booking = await Booking.findById(bookingId)
-    .select("customerAppAccount customerPushVerifiedWhatsApp whatsappNumber status repairType createdAt updatedAt")
+    .select(`customerAppAccount customerPushVerifiedWhatsApp whatsappNumber ${repairBookingFields}`)
     .lean();
   let ownsBooking = Boolean(booking?.customerAppAccount && String(booking.customerAppAccount) === String(customerId));
   if (!ownsBooking && !booking?.customerAppAccount && booking?.customerPushVerifiedWhatsApp) {
@@ -139,10 +178,7 @@ router.get("/repair-bookings/:bookingId", limit(120), asyncHandler(async (req, r
     ownsBooking = Boolean(account?.whatsappNumber && phone === account.whatsappNumber);
   }
   if (!ownsBooking) throw new AppError("Repair booking not found.", 404);
-  respond(res, {
-    bookingId: String(booking._id), status: booking.status, repairType: booking.repairType,
-    createdAt: booking.createdAt, updatedAt: booking.updatedAt,
-  });
+  respond(res, repairBookingDetails(booking));
 }));
 
 router.patch("/profile", asyncHandler(async (req, res) => {

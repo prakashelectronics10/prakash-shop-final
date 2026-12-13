@@ -1,21 +1,26 @@
 const { Types } = require("mongoose");
 const { z } = require("zod");
+const CustomerAppAccount = require("../models/CustomerAppAccount");
 const Order = require("../models/Order");
 const ProductReview = require("../models/ProductReview");
 const AppError = require("../utils/AppError");
 const asyncHandler = require("../utils/asyncHandler");
+const { resolveCustomerSession } = require("../services/customerAppSessionService");
 const { prepareReviewAlerts, wakeReviewAlerts } = require("../services/reviewWhatsAppService");
 const { REVIEW_PAYMENT_STATES, INELIGIBLE_ORDER_STATES } = require("../services/orderProductReviewService");
 
 const DUPLICATE_MESSAGE = "A review has already been submitted for this product using this Order ID.";
+const ACCOUNT_DUPLICATE_MESSAGE = "You’ve already rated this product.";
+const PURCHASE_REQUIRED_MESSAGE = "You can rate this product after purchasing it with this account.";
 const sourceType = z.enum(["shop-product", "project-part"]);
 const objectId = z.string().regex(/^[a-f\d]{24}$/i);
 const productIdentity = z.object({ sourceType, productId: objectId });
 const orderFields = z.object({ orderId: z.string().trim().toUpperCase().regex(/^[A-Z0-9-]{4,64}$/) });
-const reviewFields = orderFields.extend({
+const customerReviewFields = z.object({
   rating: z.number().int().min(1).max(5),
   review: z.string().trim().max(1200).default(""),
 });
+const reviewFields = orderFields.extend(customerReviewFields.shape);
 const pageNumber = z.string().regex(/^[1-9]\d{0,5}$/).default("1").transform(Number);
 const dateField = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
   const date = new Date(`${value}T00:00:00Z`);
@@ -58,6 +63,46 @@ async function matchOrder(identity, orderId) {
   }, { orderId: 1, items: { $elemMatch: identity } }).lean();
   if (!order?.items?.length) throw new AppError("We couldn’t verify this Order ID for this product. Check the ID on your order confirmation and try again.", 404);
   return order;
+}
+
+async function customerReviewAccess(req, identity) {
+  const session = await resolveCustomerSession(req);
+  const customerAppAccount = session.account;
+  const account = await CustomerAppAccount.findById(customerAppAccount).select("whatsappNumber").lean();
+  if (!account) throw new AppError("Sign in to access your account.", 401);
+
+  const orderOwners = [{ customerAppAccount }];
+  const number = account.whatsappNumber;
+  if (/^[6-9]\d{9}$/.test(number)) {
+    orderOwners.push({
+      customerAppAccount: null,
+      "customer.whatsappNumber": { $in: [number, `91${number}`, `+91${number}`] },
+    });
+  }
+  const [reviewed, order] = await Promise.all([
+    ProductReview.aggregate([
+      { $match: identity },
+      { $lookup: {
+        from: Order.collection.name,
+        localField: "order",
+        foreignField: "_id",
+        pipeline: [{ $match: { $or: orderOwners } }, { $project: { _id: 1 } }],
+        as: "customerOrder",
+      } },
+      { $match: { $or: [{ customerAppAccount }, { "customerOrder.0": { $exists: true } }] } },
+      { $limit: 1 },
+      { $project: { _id: 1 } },
+    ]),
+    Order.findOne({
+      $or: orderOwners,
+      paymentStatus: { $in: REVIEW_PAYMENT_STATES },
+      orderStatus: { $nin: INELIGIBLE_ORDER_STATES },
+      items: { $elemMatch: identity },
+    }, { orderId: 1, items: { $elemMatch: identity } }).sort({ _id: 1 }).lean(),
+  ]);
+  if (reviewed.length) return { reason: "already_reviewed" };
+  if (!order?.items?.length) return { reason: "not_purchased" };
+  return { order, customerAppAccount };
 }
 
 function reviewerDisplayName(name) {
@@ -123,6 +168,28 @@ exports.submitReview = asyncHandler(async (req, res) => {
   const identity = identifyProduct(req.params);
   const { orderId, rating, review } = parse(reviewFields, req.body, "Enter a valid Order ID, choose a rating from 1 to 5, and keep your review within 1,200 characters.");
   const order = await matchOrder(identity, orderId);
+  await saveReview(res, { identity, order, rating, review }, DUPLICATE_MESSAGE);
+});
+
+exports.getCustomerReviewEligibility = asyncHandler(async (req, res) => {
+  const identity = identifyProduct(req.params);
+  const { reason } = await customerReviewAccess(req, identity);
+  res.set("Cache-Control", "no-store").json({
+    success: true,
+    data: reason ? { eligible: false, reason } : { eligible: true },
+  });
+});
+
+exports.submitCustomerReview = asyncHandler(async (req, res) => {
+  const identity = identifyProduct(req.params);
+  const { reason, order, customerAppAccount } = await customerReviewAccess(req, identity);
+  if (reason === "already_reviewed") throw new AppError(ACCOUNT_DUPLICATE_MESSAGE, 409);
+  if (reason === "not_purchased") throw new AppError(PURCHASE_REQUIRED_MESSAGE, 403);
+  const { rating, review } = parse(customerReviewFields.strict(), req.body, "Choose a rating from 1 to 5 and keep your review within 1,200 characters.");
+  await saveReview(res, { identity, order, rating, review, customerAppAccount }, ACCOUNT_DUPLICATE_MESSAGE);
+});
+
+async function saveReview(res, { identity, order, rating, review, customerAppAccount }, duplicateMessage) {
   await ProductReview.ensureReviewIndexes();
   const alerts = await prepareReviewAlerts();
   try {
@@ -131,17 +198,18 @@ exports.submitReview = asyncHandler(async (req, res) => {
       order: order._id,
       orderId: order.orderId,
       productName: order.items[0].productName,
+      ...(customerAppAccount && { customerAppAccount }),
       rating,
       review,
       ...alerts,
     });
   } catch (error) {
-    if (error?.code === 11000) throw new AppError(DUPLICATE_MESSAGE, 409);
+    if (error?.code === 11000) throw new AppError(duplicateMessage, 409);
     throw error;
   }
   res.status(201).set("Cache-Control", "no-store").json({ success: true });
   if (alerts.whatsappDeliveries?.length) void wakeReviewAlerts();
-});
+}
 
 exports.listReviewProducts = asyncHandler(async (_req, res) => {
   const items = await ProductReview.aggregate([

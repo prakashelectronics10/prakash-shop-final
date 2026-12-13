@@ -32,6 +32,8 @@ async function connectDB() {
   await require("../services/orderInvoiceService").ensureOrderInvoiceIndexes();
   logger.info("mongodb.order_invoice_indexes_ready");
   await require("../models/ProductReview").ensureReviewIndexes();
+  await require("../models/Order").collection.createIndex({ customerAppAccount: 1 });
+  await require("../models/Order").collection.createIndex({ "customer.whatsappNumber": 1 });
   await require("../models/ReviewWhatsAppOtp").createIndexes();
   await require("../models/Order").collection.createIndex({ invoiceWhatsAppNextAttemptAt: 1 }, { sparse: true });
   await require("../models/Order").collection.createIndex({ websiteWhatsAppNextAttemptAt: 1 }, { sparse: true });
@@ -50,6 +52,9 @@ async function connectDB() {
     require("../models/Order").collection.createIndex({ "items.productId": 1, paymentStatus: 1, paidAt: 1 }),
     require("../models/Order").collection.createIndex({ paymentStatus: 1, paidAt: 1 }),
     require("../models/Booking").collection.createIndex({ requestedAt: 1 }),
+    require("../models/Booking").collection.createIndex({ customerAppAccount: 1, _id: -1 }),
+    require("../models/Booking").collection.createIndex({ whatsappNumber: 1, _id: -1 },
+      { partialFilterExpression: { customerPushVerifiedWhatsApp: true } }),
   ]).then(() => logger.info("mongodb.website_analytics_indexes_ready"))
     .catch((error) => logger.warn("mongodb.website_analytics_indexes_unavailable", { error: error.name }));
   const cleanup = await revokeAllAdminSessionsOnce();
