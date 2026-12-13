@@ -15,6 +15,7 @@ const { startVoiceCleanup } = require("./services/whatsappVoiceService");
 const { startBookingNotifications } = require("./services/bookingNotificationService");
 const { startContentImageCleanup } = require("./services/contentImageCleanupService");
 const { startWhatsAppMarketingWorker } = require("./services/whatsappMarketingCampaignService");
+const { startCustomerPushWorker } = require("./services/customerPushService");
 
 let server;
 
@@ -42,6 +43,9 @@ async function startServer() {
     startBookingNotifications();
     startContentImageCleanup();
     startWhatsAppMarketingWorker();
+    void startCustomerPushWorker().catch((error) => {
+      logger.error("customer_push.indexes_unavailable", { code: error.code || error.name });
+    });
     await ensureMetaCatalogIndexes();
     logger.info("mongodb.meta_catalog_indexes_ready");
     startMetaCatalogWorker();

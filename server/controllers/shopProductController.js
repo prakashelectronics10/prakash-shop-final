@@ -583,6 +583,8 @@ exports.listShopProducts = catchAsync(async (req, res) => {
   res.json({ success: true, data: { items, total, page, pages: Math.ceil(total / limit) } });
 });
 
+const { announceCategory, isNewShopCategory } = require("../services/customerPushService");
+
 exports.createShopProduct = catchAsync(async (req, res) => {
   const gtin = String(req.body.gtin || "").replace(/\s+/g, "");
   if (gtin && !/^(?:\d{8}|\d{12}|\d{13}|\d{14})$/.test(gtin)) {
@@ -590,19 +592,22 @@ exports.createShopProduct = catchAsync(async (req, res) => {
   }
   const pricing = applyPricingFields(req.body);
   const variants = sanitizeProductVariants(req.body);
+  const category = req.body.category || "Electronics";
+  const newCategory = req.body.isActive !== false && await isNewShopCategory(category);
   const product = await ShopProduct.create({
     ...req.body,
     gtin,
     ...pricing,
     ...variants,
     slug: req.body.slug || slugify(req.body.name),
-    category: req.body.category || "Electronics",
+    category,
     quantity: normalizeStockQuantity(req.body.quantity, 1),
     availability: normalizeAvailability(req.body.availability),
     tags: req.body.tags || [],
     specifications: req.body.specifications || [],
   });
   await normalizeShopDisplayOrders(product);
+  if (newCategory) await announceCategory(product);
   if (product.showInHeroSlider) clearSitePayloadCache();
   await enqueueProductSync("shop-product", product).catch((error) => {
     logger.error("meta_catalog.enqueue_failed", { sourceType: "shop-product", productId: product.id, error: error.message });
@@ -643,12 +648,14 @@ exports.updateShopProduct = catchAsync(async (req, res) => {
     payload.availability = normalizeAvailability(req.body.availability);
   }
   const changes = clearReplacedImageId(existing, payload);
+  const newCategory = (payload.isActive ?? existing.isActive) && await isNewShopCategory(payload.category, existing);
   const product = await withContentImageCleanup(ShopProduct, existing, changes, () => ShopProduct.findByIdAndUpdate(req.params.id, changes, {
     new: true,
     runValidators: true,
   }));
   if (!product) throw new AppError("Shop product not found", 404);
   await normalizeShopDisplayOrders(product);
+  if (newCategory) await announceCategory(product);
   await enqueueProductSync("shop-product", product).catch((error) => {
     logger.error("meta_catalog.enqueue_failed", { sourceType: "shop-product", productId: product.id, error: error.message });
   });

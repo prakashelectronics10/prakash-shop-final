@@ -14,6 +14,9 @@ const { getAdminNotificationRecipients } = require("../services/bookingNotificat
 const { enqueueEmail, isEmailConfigured } = require("../services/email");
 const { renderContactAdminEmail } = require("../services/email/templates/contactTemplate");
 const { notifyReviewCreated } = require("../services/mobileNotificationService");
+const { notifyRepair } = require("../services/customerPushService");
+const { resolveCustomerSession } = require("../services/customerAppSessionService");
+const { normalizeService } = require("../utils/serviceListPoints");
 const { validateEmailDeliverability } = require("../utils/validateEmail");
 const { suggestAddresses, validateAddress } = require("../utils/validateAddress");
 const { sendBookingConfirmationWhatsApp } = require("../services/whatsappTransactionalService");
@@ -228,7 +231,7 @@ const getProducts = asyncHandler(async (req, res) => {
   ]);
 
   res.set("Cache-Control", "public, max-age=60, stale-while-revalidate=300");
-  res.json({ success: true, data: { items, total, page, pages: Math.ceil(total / limit) } });
+  res.json({ success: true, data: { items: items.map(normalizeService), total, page, pages: Math.ceil(total / limit) } });
 });
 
 const getProductBySlug = asyncHandler(async (req, res) => {
@@ -238,7 +241,7 @@ const getProductBySlug = asyncHandler(async (req, res) => {
     .lean();
   if (!product) throw new AppError("Product not found", 404);
   res.set("Cache-Control", "public, max-age=120, stale-while-revalidate=600");
-  res.json({ success: true, data: product });
+  res.json({ success: true, data: normalizeService(product) });
 });
 
 const trackFormSubmit = asyncHandler(async (_req, res) => {
@@ -332,6 +335,7 @@ const validateBookingAddress = asyncHandler(async (req, res) => {
 });
 
 const createBooking = asyncHandler(async (req, res) => {
+  const customerSession = await resolveCustomerSession(req, { optional: true });
   const requiredFields = ["fullName", "phoneNumber", "whatsappNumber", "address", "pincode"];
   const missing = requiredFields.find((field) => !String(req.body[field] || "").trim());
   if (missing) throw new AppError(`${missing} is required`, 400);
@@ -404,6 +408,7 @@ const createBooking = asyncHandler(async (req, res) => {
   const visitorHash = analyticsVisitorHash(req.body.analyticsVisitorId, req);
   const booking = await Booking.create({
     ...(visitorHash && { analyticsVisitorHash: visitorHash }),
+    ...(customerSession && { customerAppAccount: customerSession.account }),
     fullName: req.body.fullName,
     phoneNumber,
     whatsappNumber,
@@ -429,6 +434,7 @@ const createBooking = asyncHandler(async (req, res) => {
   });
 
   await incrementFormSubmission().catch(() => undefined);
+  await notifyRepair(booking, "booked");
 
   setImmediate(() => {
     sendBookingConfirmationWhatsApp({ booking }).catch((error) => {
@@ -441,6 +447,8 @@ const createBooking = asyncHandler(async (req, res) => {
 
   const publicBooking = booking.toObject ? booking.toObject() : { ...booking };
   delete publicBooking.analyticsVisitorHash;
+  delete publicBooking.customerAppAccount;
+  delete publicBooking.customerPushVerifiedWhatsApp;
   res.status(201).json({ success: true, data: publicBooking });
 });
 

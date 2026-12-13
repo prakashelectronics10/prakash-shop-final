@@ -6,6 +6,7 @@ const AppError = require("../utils/AppError");
 const WhatsAppAISettings = require("../models/WhatsAppAISettings");
 const { createPaymentLink, findPaymentLinks, getPaymentLink, getRazorpayPayment, getRazorpayOrderPayments, cancelPaymentLink } = require("./razorpayService");
 const { enqueueOrderPaidNotification } = require("./orderNotificationService");
+const { notifyOrder } = require("./customerPushService");
 
 const orderPatchSchema = z.object({
   customer: z.object({
@@ -209,6 +210,7 @@ async function confirmLinkPayment(order, link, payment) {
     ...(order.source === "website" && { websiteWhatsAppNextAttemptAt: now }),
   }, ...(order.paymentRequestFormat === "order_details" && { $unset: { websiteWhatsAppNextAttemptAt: 1 } }) }, { new: true });
   if (updated) {
+    await notifyOrder(updated, "confirmed");
     enqueueOrderPaidNotification(updated);
     if (updated.source === "website") require("./websiteCheckoutWhatsAppService").wakeWebsiteCheckoutWhatsApp();
   }
@@ -334,8 +336,10 @@ async function handleCheckoutButton({ account, conversation, buttonReplyId }) {
       if (!order) throw error;
     }
     await saveDraft(conversation, { ...draft, orderId: order.orderId });
-    if (order.paymentMethod === "cod") enqueueOrderPaidNotification(order);
-    else if (!queueVoicePayment) await ensurePaymentLink(order);
+    if (order.paymentMethod === "cod") {
+      await notifyOrder(order, "confirmed");
+      enqueueOrderPaidNotification(order);
+    } else if (!queueVoicePayment) await ensurePaymentLink(order);
     return checkoutOrderReply(order, token, conversation);
   } catch (error) {
     return reply(`Order paid confirm nahi hua. ${error.statusCode && error.statusCode < 500 ? error.message : "Order process nahi ho paya. Thodi der baad retry karein."}`, [button("Check payment", "status", token)]);

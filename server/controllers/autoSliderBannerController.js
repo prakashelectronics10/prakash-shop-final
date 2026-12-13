@@ -5,6 +5,7 @@ const asyncHandler = require("../utils/asyncHandler");
 const { withContentImageCleanup, clearReplacedImageId } = require("../services/contentImageCleanupService");
 const { clearSitePayloadCache } = require("../services/siteService");
 const { normalizeStageColor, stageColorOrDefault } = require("../utils/bannerStageColor");
+const { announceBanner } = require("../services/customerPushService");
 
 function normalizeBannerMutation(body = {}) {
   if (!Object.prototype.hasOwnProperty.call(body, "stageBackgroundColor")) return body;
@@ -49,6 +50,7 @@ exports.createAutoSliderBanner = asyncHandler(async (req, res) => {
   } finally {
     clearSitePayloadCache();
   }
+  await announceBanner(banner);
   res.status(201).json({ success: true, data: banner });
 });
 
@@ -66,6 +68,7 @@ exports.updateAutoSliderBanner = asyncHandler(async (req, res) => {
   } finally {
     clearSitePayloadCache();
   }
+  if (previous.isActive === false) await announceBanner(banner);
   res.json({ success: true, data: banner });
 });
 

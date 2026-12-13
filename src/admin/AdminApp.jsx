@@ -297,6 +297,12 @@ function arrayToLines(value) {
   return Array.isArray(value) ? value.join("\n") : "";
 }
 
+function servicePointsFromLines(value) {
+  return String(value || "").split(/\r?\n/)
+    .map((line) => line.trim().replace(/^(?:[-*•]|\d{1,3}[.)])\s+/u, ""))
+    .filter(Boolean);
+}
+
 function clampAdminQuantity(value) {
   const parsed = Number.parseInt(value, 10);
   if (!Number.isFinite(parsed)) return MIN_STOCK_QUANTITY;
@@ -2117,14 +2123,14 @@ function ProductManager({ title = "Our Services", products, categories, runActio
       shortDescription: form.shortDescription,
       description: form.description,
       imageUrl: form.imageUrl,
-      highlights: linesToArray(form.highlights),
+      highlights: servicePointsFromLines(form.highlights),
       detail: {
         eyebrow: form.detailEyebrow,
         overview: form.detailOverview,
         ...(form.detailWhatsAppDraft !== null ? { whatsappDraft: form.detailWhatsAppDraft } : {}),
-        idealFor: linesToArray(form.detailIdealFor),
-        steps: linesToArray(form.detailSteps),
-        features: linesToArray(form.detailFeatures),
+        idealFor: servicePointsFromLines(form.detailIdealFor),
+        steps: servicePointsFromLines(form.detailSteps),
+        features: servicePointsFromLines(form.detailFeatures),
       },
       isActive: form.isActive,
       isFeatured: featuredDefault ? true : form.isFeatured,
@@ -2245,10 +2251,11 @@ function ProductManager({ title = "Our Services", products, categories, runActio
           <Input aiField="detailEyebrow" label="Detail eyebrow" value={form.detailEyebrow} onChange={(detailEyebrow) => setForm({ ...form, detailEyebrow })} />
           <Textarea aiField="detailOverview" label="Detail overview" value={form.detailOverview} onChange={(detailOverview) => setForm({ ...form, detailOverview })} />
         </div>
+        <p className="muted">Start each service point on a new line. Commas can stay inside a point.</p>
         <div className="three-col">
-          <Textarea aiField="detailIdealFor" label="Ideal for" value={form.detailIdealFor} onChange={(detailIdealFor) => setForm({ ...form, detailIdealFor })} />
-          <Textarea aiField="detailSteps" label="Steps" value={form.detailSteps} onChange={(detailSteps) => setForm({ ...form, detailSteps })} />
-          <Textarea aiField="detailFeatures" label="Features" value={form.detailFeatures} onChange={(detailFeatures) => setForm({ ...form, detailFeatures })} />
+          <Textarea aiField="detailIdealFor" label="Ideal for, one point per line" value={form.detailIdealFor} onChange={(detailIdealFor) => setForm({ ...form, detailIdealFor })} />
+          <Textarea aiField="detailSteps" label="How it works, one step per line" value={form.detailSteps} onChange={(detailSteps) => setForm({ ...form, detailSteps })} />
+          <Textarea aiField="detailFeatures" label="Features, one point per line" value={form.detailFeatures} onChange={(detailFeatures) => setForm({ ...form, detailFeatures })} />
         </div>
         <div className="field">
           <DraftLabel field="detailWhatsAppDraft" htmlFor="service-whatsapp-draft">WhatsApp draft</DraftLabel>
@@ -2260,7 +2267,7 @@ function ProductManager({ title = "Our Services", products, categories, runActio
             value={form.detailWhatsAppDraft ?? getDefaultServiceWhatsAppDraft({
               title: form.title,
               slug: form.slug,
-              detail: { idealFor: linesToArray(form.detailIdealFor) },
+              detail: { idealFor: servicePointsFromLines(form.detailIdealFor) },
             })}
             onChange={(event) => setForm({ ...form, detailWhatsAppDraft: event.target.value })}
           />
@@ -4366,6 +4373,8 @@ function AutoSliderBannerManager({ banners, products, runAction, busy }) {
     displayOrder: 0,
     isActive: true,
     stageBackgroundColor: DEFAULT_BANNER_STAGE_COLOR,
+    notificationMessage: "",
+    notificationIncludeImage: true,
   };
   const [form, setForm] = useState(empty);
   const [editingId, setEditingId] = useState("");
@@ -4398,6 +4407,8 @@ function AutoSliderBannerManager({ banners, products, runAction, busy }) {
       displayOrder: banner.displayOrder || 0,
       isActive: banner.isActive !== false,
       stageBackgroundColor: normalizeBannerStageColor(banner.stageBackgroundColor) || DEFAULT_BANNER_STAGE_COLOR,
+      notificationMessage: banner.notificationMessage || "",
+      notificationIncludeImage: banner.notificationIncludeImage !== false,
     });
     setFormOpen(true);
   };
@@ -4479,6 +4490,22 @@ function AutoSliderBannerManager({ banners, products, runAction, busy }) {
           </>
         )}
       >
+        <label className="field">
+          <span>App push notification message</span>
+          <textarea
+            rows={3}
+            maxLength={240}
+            value={form.notificationMessage}
+            onChange={(event) => setForm((current) => ({ ...current, notificationMessage: event.target.value }))}
+            placeholder="Tell shoppers what’s new"
+          />
+          <small className="muted">Sent when this banner first goes live. Leave blank to use the standard announcement.</small>
+        </label>
+        <Toggle
+          label="Include the banner image in the push notification"
+          checked={form.notificationIncludeImage}
+          onChange={(notificationIncludeImage) => setForm((current) => ({ ...current, notificationIncludeImage }))}
+        />
         <fieldset className="field banner-stage-field">
           <legend>App Home background color</legend>
           <div className="banner-stage-controls">

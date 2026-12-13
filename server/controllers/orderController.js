@@ -22,6 +22,8 @@ const {
   verifyWebhookSignature,
 } = require("../services/razorpayService");
 const { confirmCapturedOrder, paymentMatches, reconcileOrderPayment, RETRYABLE_PAYMENT_STATES } = require("../services/orderGatewayPaymentService");
+const { resolveCustomerSession } = require("../services/customerAppSessionService");
+const { notifyOrder } = require("../services/customerPushService");
 const { wakeWebsiteCheckoutWhatsApp } = require("../services/websiteCheckoutWhatsAppService");
 const {
   sendPaymentUnsuccessfulWhatsApp,
@@ -404,6 +406,7 @@ exports.retryCustomerOrderPayment = asyncHandler(async (req, res) => {
 });
 
 exports.createPaymentOrder = asyncHandler(async (req, res) => {
+  const customerSession = await resolveCustomerSession(req, { optional: true });
   const customer = sanitizeCustomer(req.body.customer);
   const { items, subtotal, discountedSubtotal, coupon, discountTotal, additionalCharges, deliveryCharge, total } = await buildOrderQuote(req.body.items, req.body.couponCode);
   if (total < 1) throw new AppError("Online payment requires an order total of at least Rs. 1. Please contact the shop for this order.", 400);
@@ -420,6 +423,7 @@ exports.createPaymentOrder = asyncHandler(async (req, res) => {
   const visitorHash = analyticsVisitorHash(req.body.analyticsVisitorId, req);
   const order = await Order.create({
     ...(visitorHash && { analyticsVisitorHash: visitorHash }),
+    ...(customerSession && { customerAppAccount: customerSession.account }),
     orderId,
     customer,
     items,
@@ -662,6 +666,7 @@ exports.updateOrderStatus = asyncHandler(async (req, res) => {
   if (!order) throw new AppError("Order not found", 404);
 
   const statusChanged = previous.orderStatus !== orderStatus;
+  if (statusChanged) await notifyOrder(order, orderStatus);
   if (statusChanged && ["shipped", "out_for_delivery"].includes(orderStatus)) {
     setImmediate(() => {
       sendOrderShipmentWhatsApp({ order }).catch((error) => {

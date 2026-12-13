@@ -11,6 +11,8 @@ const autoSliderBannerSchema = new mongoose.Schema(
     displayOrder: { type: Number, default: 0, index: true },
     isActive: { type: Boolean, default: true, index: true },
     stageBackgroundColor: { type: String, trim: true, uppercase: true, default: DEFAULT_STAGE_COLOR, match: STAGE_HEX },
+    notificationMessage: { type: String, trim: true, default: "", maxlength: 240 },
+    notificationIncludeImage: { type: Boolean, default: true },
   },
   { timestamps: true },
 );

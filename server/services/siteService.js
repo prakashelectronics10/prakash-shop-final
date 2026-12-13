@@ -21,6 +21,8 @@ let siteCacheRevision = 0;
 let htmlShellMetaCache = null;
 let htmlShellMetaExpiresAt = 0;
 
+const { normalizeService } = require("../utils/serviceListPoints");
+
 const productListProjection = [
   "title",
   "slug",
@@ -235,7 +237,7 @@ function getFallbackSitePayload() {
   return {
     hero,
     contact: normalizePublicContact(contact),
-    products: products.map(stripSeedOnlyFields),
+    products: products.map(stripSeedOnlyFields).map(normalizeService),
     categories,
     offers,
     content: normalizeContentPayload(siteContent),
@@ -300,7 +302,7 @@ async function getSitePayload({ fresh = false } = {}) {
   const payload = {
     hero: heroDoc || hero,
     contact: normalizePublicContact(contactDoc || contact),
-    products: productDocs,
+    products: productDocs.map(normalizeService),
     categories: categoryDocs,
     offers: offerDocs,
     content: normalizeContentPayload(content),

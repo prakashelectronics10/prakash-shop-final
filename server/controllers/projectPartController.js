@@ -9,6 +9,7 @@ const { enqueueProductDelete, enqueueProductSync } = require("../services/metaCa
 const { searchCatalog } = require("../services/catalogSearch");
 const publicCatalogProduct = require("../utils/publicCatalogProduct");
 const { attachPublicProductRatings } = require("../services/productRatingService");
+const { WIRING_CATEGORY, announceCategory, isNewShopCategory } = require("../services/customerPushService");
 const { logger } = require("../utils/logger");
 const {
   sanitizeProductVariants,
@@ -208,6 +209,7 @@ exports.createProjectPart = catchAsync(async (req, res) => {
   }
   const pricing = applyPricingFields(req.body);
   const variants = sanitizeProductVariants(req.body);
+  const newCategory = isActive !== false && await isNewShopCategory(WIRING_CATEGORY);
 
   const part = await ProjectPart.create({
     name,
@@ -246,6 +248,7 @@ exports.createProjectPart = catchAsync(async (req, res) => {
     displayOrder: displayOrder || 0,
   });
   await normalizeDisplayOrders(part);
+  if (newCategory) await announceCategory({ category: WIRING_CATEGORY, imageUrl: part.imageUrl, isActive: part.isActive });
   await enqueueProductSync("project-part", part).catch((error) => {
     logger.error("meta_catalog.enqueue_failed", { sourceType: "project-part", productId: part.id, error: error.message });
   });
@@ -294,6 +297,7 @@ exports.updateProjectPart = catchAsync(async (req, res) => {
   }
 
   const changes = clearReplacedImageId(existing, updateData);
+  const newCategory = existing.isActive === false && updateData.isActive === true && await isNewShopCategory(WIRING_CATEGORY);
   const part = await withContentImageCleanup(ProjectPart, existing, changes, () => ProjectPart.findByIdAndUpdate(id, changes, {
     new: true,
     runValidators: true,
@@ -303,6 +307,7 @@ exports.updateProjectPart = catchAsync(async (req, res) => {
     throw new AppError("Project part not found", 404);
   }
   await normalizeDisplayOrders(part);
+  if (newCategory) await announceCategory({ category: WIRING_CATEGORY, imageUrl: part.imageUrl, isActive: part.isActive });
   await enqueueProductSync("project-part", part).catch((error) => {
     logger.error("meta_catalog.enqueue_failed", { sourceType: "project-part", productId: part.id, error: error.message });
   });

@@ -4,6 +4,7 @@ const { logger } = require("../utils/logger");
 const razorpay = require("./razorpayService");
 const orderNotifications = require("./orderNotificationService");
 const orderInvoices = require("./orderInvoiceService");
+const { notifyOrder } = require("./customerPushService");
 
 const RETRYABLE_PAYMENT_STATES = ["pending", "failed"];
 
@@ -23,6 +24,7 @@ async function confirmCapturedOrder(order, payment) {
     ...(order.source === "website" && { websiteWhatsAppNextAttemptAt: now }),
   } }, { new: true });
   if (confirmed) {
+    await notifyOrder(confirmed, "confirmed");
     orderNotifications.enqueueOrderPaidNotification(confirmed);
     if (confirmed.source === "website") {
       require("./websiteCheckoutWhatsAppService").wakeWebsiteCheckoutWhatsApp();

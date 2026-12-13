@@ -94,6 +94,7 @@ const orderSchema = new mongoose.Schema(
     paymentStatus: { type: String, default: "pending", enum: ["pending", "paid", "failed", "refunded", "cod"], index: true },
     paymentMethod: { type: String, enum: ["online", "cod"], default: "online" },
     source: { type: String, enum: ["website", "whatsapp"], default: "website" },
+    customerAppAccount: { type: mongoose.Schema.Types.ObjectId, ref: "CustomerAppAccount" },
     analyticsVisitorHash: { type: String, select: false, default: undefined },
     whatsappAccount: { type: mongoose.Schema.Types.ObjectId, ref: "WhatsAppAccount" },
     whatsappConversation: { type: mongoose.Schema.Types.ObjectId, ref: "WhatsAppConversation" },

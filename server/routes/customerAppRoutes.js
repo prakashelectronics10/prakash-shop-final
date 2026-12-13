@@ -1,20 +1,22 @@
 const express = require("express");
-const { createHash, randomBytes } = require("node:crypto");
+const { randomBytes } = require("node:crypto");
 const rateLimit = require("express-rate-limit");
 const { z } = require("zod");
 const multer = require("multer");
 const sharp = require("sharp");
 const Account = require("../models/CustomerAppAccount");
+const Booking = require("../models/Booking");
 const Session = require("../models/CustomerAppSession");
 const Challenge = require("../models/CustomerWhatsAppOtp");
 const AppError = require("../utils/AppError");
 const asyncHandler = require("../utils/asyncHandler");
+const { hashCustomerSecret, resolveCustomerSession } = require("../services/customerAppSessionService");
+const { bindInstallation, unbindInstallation, revokeSessionInstallations } = require("../services/customerPushInstallationService");
 const { assertValidWhatsAppNumber, sendCustomerWhatsAppOtp, verifyCustomerWhatsAppOtp, getCustomerOtpDelivery, createAppOrderHistoryCredentials } = require("../services/customerWhatsAppOtpService");
 
 const router = express.Router();
 const purpose = "app-account";
 const otpWindow = 15 * 60 * 1000;
-const hash = (token) => createHash("sha256").update(token).digest("hex");
 const limit = (max) => rateLimit({ windowMs: otpWindow, limit: max, standardHeaders: "draft-7", legacyHeaders: false,
   message: { success: false, message: "Too many attempts. Please try again later." } });
 const photo = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
@@ -93,16 +95,23 @@ router.post("/otp/verify", limit(12), asyncHandler(async (req, res) => {
   }
 
   const token = randomBytes(32).toString("base64url");
-  await Session.create({ tokenHash: hash(token), account: account._id });
+  await Session.create({ tokenHash: hashCustomerSecret(token), account: account._id });
   respond(res, { token, profile: profile(account) });
 }));
 
+router.put("/push-installations/:installationId", limit(120), asyncHandler(async (req, res) => {
+  const session = await resolveCustomerSession(req, { optional: true });
+  await bindInstallation(req.params.installationId, req.body, session);
+  res.status(204).end();
+}));
+
+router.delete("/push-installations/:installationId", limit(120), asyncHandler(async (req, res) => {
+  await unbindInstallation(req.params.installationId, req.body?.secret);
+  res.status(204).end();
+}));
+
 router.use(asyncHandler(async (req, _res, next) => {
-  const token = /^Bearer ([\w-]{43})$/.exec(req.get("authorization") || "")?.[1];
-  if (!token) throw new AppError("Sign in to access your account.", 401);
-  const session = await Session.findOne({ tokenHash: hash(token) }).lean();
-  if (!session) throw new AppError("Sign in to access your account.", 401);
-  req.customerSession = session;
+  req.customerSession = await resolveCustomerSession(req);
   next();
 }));
 
@@ -114,6 +123,26 @@ router.get("/profile", asyncHandler(async (req, res) => {
   const account = await Account.findById(req.customerSession.account).select("+avatar");
   if (!account) throw new AppError("Sign in to access your account.", 401);
   respond(res, profile(account));
+}));
+
+router.get("/repair-bookings/:bookingId", limit(120), asyncHandler(async (req, res) => {
+  const bookingId = req.params.bookingId;
+  if (!/^[a-f0-9]{24}$/i.test(bookingId)) throw new AppError("Repair booking not found.", 404);
+  const customerId = req.customerSession.account;
+  const booking = await Booking.findById(bookingId)
+    .select("customerAppAccount customerPushVerifiedWhatsApp whatsappNumber status repairType createdAt updatedAt")
+    .lean();
+  let ownsBooking = Boolean(booking?.customerAppAccount && String(booking.customerAppAccount) === String(customerId));
+  if (!ownsBooking && !booking?.customerAppAccount && booking?.customerPushVerifiedWhatsApp) {
+    const account = await Account.findById(customerId).select("whatsappNumber").lean();
+    const phone = String(booking.whatsappNumber || "").replace(/\D/g, "").replace(/^91(?=\d{10}$)/, "");
+    ownsBooking = Boolean(account?.whatsappNumber && phone === account.whatsappNumber);
+  }
+  if (!ownsBooking) throw new AppError("Repair booking not found.", 404);
+  respond(res, {
+    bookingId: String(booking._id), status: booking.status, repairType: booking.repairType,
+    createdAt: booking.createdAt, updatedAt: booking.updatedAt,
+  });
 }));
 
 router.patch("/profile", asyncHandler(async (req, res) => {
@@ -150,6 +179,7 @@ router.put("/profile/image", limit(20), photo.single("image"), asyncHandler(asyn
 
 router.delete("/session", asyncHandler(async (req, res) => {
   await Session.deleteOne({ _id: req.customerSession._id });
+  await revokeSessionInstallations(req.customerSession._id);
   res.status(204).end();
 }));
 

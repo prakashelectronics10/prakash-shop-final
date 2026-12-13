@@ -1,6 +1,7 @@
 const mongoose = require("mongoose");
 const intent = require("./whatsappIntentService");
 const Booking = require("../models/Booking");
+const { notifyRepair } = require("./customerPushService");
 const { downloadInboundMedia } = require("./whatsappMediaService");
 const { uploadBuffer } = require("./cloudinaryService");
 const { logger } = require("../utils/logger");
@@ -168,10 +169,12 @@ async function createRepairBooking({ id, data, images = [], source = "whatsapp",
   try {
     const booking = await Booking.create({ _id: id, ...details, images,
       imageUrl: images[0]?.url, imagePublicId: images[0]?.publicId, bookingSource: source,
+      customerPushVerifiedWhatsApp: true,
       emailNotification: { status: "queued" },
       ...(source === "whatsapp-voice"
         ? { voiceNotificationNextAttemptAt: new Date(), voiceWhatsAppPhoneNumberId: voicePhoneNumberId }
         : { adminNotificationNextAttemptAt: new Date() }) });
+    await notifyRepair(booking, "booked");
     return booking;
   } catch (error) {
     if (error.code !== 11000) throw error;

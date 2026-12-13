@@ -25,6 +25,8 @@ const {
 const { revokeAdminSessions } = require("../services/adminSessionService");
 const { clearSitePayloadCache } = require("../services/siteService");
 const { withContentImageCleanup } = require("../services/contentImageCleanupService");
+const { announceService, notifyRepair } = require("../services/customerPushService");
+const { displayServicePoints, normalizeService, serviceDetailInput } = require("../utils/serviceListPoints");
 const {
   sendBookingAdminNotification,
 } = require("../services/bookingNotificationService");
@@ -545,11 +547,12 @@ const listProducts = asyncHandler(async (req, res) => {
       .populate("category", "name slug")
       .sort({ displayOrder: 1, createdAt: -1 })
       .skip((page - 1) * limit)
-      .limit(limit),
+      .limit(limit)
+      .lean(),
     Product.countDocuments(filter),
   ]);
 
-  res.json({ success: true, data: { items, total, page, pages: Math.ceil(total / limit) } });
+  res.json({ success: true, data: { items: items.map(normalizeService), total, page, pages: Math.ceil(total / limit) } });
 });
 
 const createProduct = asyncHandler(async (req, res) => {
@@ -557,10 +560,13 @@ const createProduct = asyncHandler(async (req, res) => {
     ...req.body,
     slug: req.body.slug || slugify(req.body.title),
     category: req.body.category || null,
+    detail: serviceDetailInput(req.body.detail),
+    ...(req.body.highlights !== undefined && { highlights: displayServicePoints(req.body.highlights, { legacy: false }) }),
   };
   const product = await Product.create(payload);
   await normalizeProductDisplayOrders(product);
   clearSitePayloadCache();
+  await announceService(product);
   res.status(201).json({ success: true, data: product });
 });
 
@@ -571,10 +577,8 @@ const updateProduct = asyncHandler(async (req, res) => {
     ...req.body,
     slug: req.body.slug || existing.slug || slugify(req.body.title),
     category: req.body.category || null,
-    detail: {
-      ...req.body.detail,
-      whatsappDraft: req.body.detail?.whatsappDraft ?? existing.detail?.whatsappDraft,
-    },
+    ...(req.body.detail && { detail: serviceDetailInput(req.body.detail, existing.detail) }),
+    ...(req.body.highlights !== undefined && { highlights: displayServicePoints(req.body.highlights, { legacy: false }) }),
   };
   const update = { $set: payload };
   if (existing.slug && existing.slug !== payload.slug.toLowerCase()) update.$addToSet = { previousSlugs: existing.slug };
@@ -585,6 +589,7 @@ const updateProduct = asyncHandler(async (req, res) => {
   if (!product) throw new AppError("Product not found", 404);
   await normalizeProductDisplayOrders(product);
   clearSitePayloadCache();
+  if (existing.isActive === false) await announceService(product);
   res.json({ success: true, data: product });
 });
 
@@ -748,7 +753,11 @@ const markBookingRepaired = asyncHandler(async (req, res) => {
     { new: true, runValidators: true, projection: bookingResponseProjection },
   );
   if (!booking) throw new AppError("Booking not found", 404);
-  res.json({ success: true, data: booking });
+  await notifyRepair(booking, "repaired");
+  const data = booking.toObject ? booking.toObject() : { ...booking };
+  delete data.customerAppAccount;
+  delete data.customerPushVerifiedWhatsApp;
+  res.json({ success: true, data });
 });
 
 const deleteBooking = asyncHandler(async (req, res) => {

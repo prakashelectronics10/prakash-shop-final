@@ -38,6 +38,8 @@ const bookingSchema = new mongoose.Schema(
       sourceId: { type: String, default: "", trim: true },
     }],
     bookingSource: { type: String, default: "manual", trim: true },
+    customerAppAccount: { type: mongoose.Schema.Types.ObjectId, ref: "CustomerAppAccount" },
+    customerPushVerifiedWhatsApp: { type: Boolean, default: false },
     analyticsVisitorHash: { type: String, select: false, default: undefined },
     adminNotificationNextAttemptAt: { type: Date, index: { sparse: true } },
     adminNotificationClaimUntil: Date,

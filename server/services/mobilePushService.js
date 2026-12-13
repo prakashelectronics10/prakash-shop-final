@@ -10,8 +10,7 @@ const FIREBASE_SCOPE = "https://www.googleapis.com/auth/firebase.messaging";
 const FIREBASE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const PUSH_IMAGE_TRANSFORMATION = "f_auto,q_auto:eco,c_limit,w_720";
 
-let firebaseAccessToken = "";
-let firebaseAccessTokenExpiresAt = 0;
+const firebaseAccessTokens = new Map();
 
 function isExpoPushToken(token) {
   return /^(ExponentPushToken|ExpoPushToken)\[[^\]]+\]$/.test(String(token || "").trim());
@@ -261,6 +260,7 @@ async function postJson(url, body) {
 async function postForm(url, form, headers = {}) {
   const response = await fetch(url, {
     method: "POST",
+    signal: AbortSignal.timeout(12000),
     headers: {
       Accept: "application/json",
       "Content-Type": "application/x-www-form-urlencoded",
@@ -278,6 +278,7 @@ async function postForm(url, form, headers = {}) {
 async function postFirebaseJson(url, body, accessToken) {
   const response = await fetch(url, {
     method: "POST",
+    signal: AbortSignal.timeout(12000),
     headers: {
       Accept: "application/json",
       Authorization: `Bearer ${accessToken}`,
@@ -298,14 +299,13 @@ function base64url(value) {
   return Buffer.from(value).toString("base64").replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
 
-async function getFirebaseAccessToken() {
-  if (firebaseAccessToken && Date.now() < firebaseAccessTokenExpiresAt - 60000) {
-    return firebaseAccessToken;
-  }
-  const credentials = firebaseCredentials();
+async function getFirebaseAccessToken(credentials = firebaseCredentials()) {
   if (!credentials.projectId || !credentials.clientEmail || !credentials.privateKey) {
     throw new Error("Firebase service account credentials are missing");
   }
+  const cacheKey = `${credentials.projectId}:${credentials.clientEmail}`;
+  const cached = firebaseAccessTokens.get(cacheKey);
+  if (cached && Date.now() < cached.expiresAt - 60000) return cached.token;
   const now = Math.floor(Date.now() / 1000);
   const header = base64url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
   const claim = base64url(JSON.stringify({
@@ -323,9 +323,37 @@ async function getFirebaseAccessToken() {
     grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
     assertion,
   });
-  firebaseAccessToken = payload.access_token || "";
-  firebaseAccessTokenExpiresAt = Date.now() + Number(payload.expires_in || 3600) * 1000;
-  return firebaseAccessToken;
+  const token = payload.access_token;
+  if (!token) throw new Error("Firebase did not issue an access token");
+  firebaseAccessTokens.set(cacheKey, { token, expiresAt: Date.now() + Number(payload.expires_in || 3600) * 1000 });
+  return token;
+}
+
+function customerFirebaseCredentials() {
+  let credentials;
+  try {
+    if (env.firebase.customerServiceAccountJson) {
+      const { project_id: projectId, client_email: clientEmail, private_key: privateKey } = JSON.parse(env.firebase.customerServiceAccountJson);
+      credentials = { projectId, clientEmail, privateKey };
+    } else {
+      credentials = firebaseCredentials();
+    }
+    return credentials.projectId === env.firebase.customerProjectId ? credentials : {};
+  } catch {
+    return {};
+  }
+}
+
+function isCustomerFirebaseConfigured() {
+  const { projectId, clientEmail, privateKey } = customerFirebaseCredentials();
+  return Boolean(projectId && clientEmail && privateKey);
+}
+
+async function sendCustomerFirebaseMessage(message) {
+  const credentials = customerFirebaseCredentials();
+  const accessToken = await getFirebaseAccessToken(credentials);
+  return postFirebaseJson(`https://fcm.googleapis.com/v1/projects/${encodeURIComponent(credentials.projectId)}/messages:send`,
+    { message }, accessToken);
 }
 
 async function sendFcmMessages(messages) {
@@ -526,6 +554,8 @@ async function sendPushToAdmins(adminIds, notification) {
 }
 
 module.exports = {
+  isCustomerFirebaseConfigured,
+  sendCustomerFirebaseMessage,
   isExpoPushToken,
   removeInvalidExpoTokens,
   sendPushToAdmins,
