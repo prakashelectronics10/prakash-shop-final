@@ -7,6 +7,7 @@ const Product = require("../models/Product");
 const SiteContent = require("../models/SiteContent");
 const WebSetting = require("../models/WebSetting");
 const AutoSliderBanner = require("../models/AutoSliderBanner");
+const { DEFAULT_STAGE_COLOR, stageColorOrDefault } = require("../utils/bannerStageColor");
 const ShopProduct = require("../models/ShopProduct");
 const { isConnected } = require("../config/db");
 const { categories, products, hero, contact, siteContent, offers } = require("../data/defaultSeed");
@@ -63,6 +64,7 @@ function bannerToHeroSlide(banner) {
     link: String(banner.link || "").trim(),
     displayOrder: banner.displayOrder,
     source: "banner",
+    stageBackgroundColor: stageColorOrDefault(banner.stageBackgroundColor),
     createdAt: banner.createdAt,
     updatedAt: banner.updatedAt,
   };
@@ -80,6 +82,7 @@ function productToHeroSlide(product) {
     link: productId ? `/product/${encodeURIComponent(productId)}` : "",
     displayOrder: product.displayOrder,
     source: "product",
+    stageBackgroundColor: DEFAULT_STAGE_COLOR,
   };
 }
 
@@ -239,6 +242,7 @@ function getFallbackSitePayload() {
     contentUpdatedAt: "",
     webSettings: normalizeSettings(null),
     heroSlider: [],
+    heroSliderAvailable: false,
     isFallback: true,
   };
 }
@@ -272,7 +276,7 @@ async function getSitePayload({ fresh = false } = {}) {
         .lean(),
       SiteContent.find({}).lean(),
       WebSetting.findOne({ key: "global" }).lean(),
-      AutoSliderBanner.find({ isActive: true }).select("imageUrl title alt link displayOrder createdAt updatedAt").sort({ displayOrder: 1, createdAt: -1 }).lean(),
+      AutoSliderBanner.find({ isActive: true }).select("imageUrl title alt link displayOrder createdAt updatedAt stageBackgroundColor").sort({ displayOrder: 1, createdAt: -1 }).lean(),
       ShopProduct.find({ isActive: true, showInHeroSlider: true }).select("name slug imageUrl shortDescription displayOrder").sort({ displayOrder: 1, name: 1 }).lean(),
     ]);
   } catch (error) {
@@ -306,6 +310,7 @@ async function getSitePayload({ fresh = false } = {}) {
       ...bannerDocs.map(bannerToHeroSlide),
       ...heroProductDocs.map(productToHeroSlide),
     ].filter(Boolean),
+    heroSliderAvailable: true,
     isFallback: !contentDocs.length,
   };
 
@@ -347,7 +352,7 @@ async function getHtmlShellSiteMeta() {
 
   const [webSettingsDoc, bannerDoc, heroProductDoc, heroDoc] = await Promise.all([
     WebSetting.findOne({ key: "global" }).lean().catch(() => null),
-    AutoSliderBanner.findOne({ isActive: true }).select("imageUrl title alt link displayOrder").sort({ displayOrder: 1, createdAt: -1 }).lean().catch(() => null),
+    AutoSliderBanner.findOne({ isActive: true }).select("imageUrl title alt link displayOrder stageBackgroundColor").sort({ displayOrder: 1, createdAt: -1 }).lean().catch(() => null),
     ShopProduct.findOne({ isActive: true, showInHeroSlider: true }).select("name slug imageUrl shortDescription displayOrder").sort({ displayOrder: 1, name: 1 }).lean().catch(() => null),
     HeroSection.findOne({ isActive: true }).select("image").sort({ updatedAt: -1 }).lean().catch(() => null),
   ]);

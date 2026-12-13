@@ -4350,23 +4350,44 @@ function MetaSyncStatus({ product, sourceType, runAction, busy, canManage }) {
   );
 }
 
+const DEFAULT_BANNER_STAGE_COLOR = "#F0F6FF";
+
+function normalizeBannerStageColor(value) {
+  const color = typeof value === "string" ? value.trim() : "";
+  return /^#[0-9a-f]{6}$/i.test(color) ? color.toUpperCase() : "";
+}
+
 function AutoSliderBannerManager({ banners, products, runAction, busy }) {
-  const empty = { imageUrl: "", title: "", alt: "", link: "", displayOrder: 0, isActive: true };
+  const empty = {
+    imageUrl: "",
+    title: "",
+    alt: "",
+    link: "",
+    displayOrder: 0,
+    isActive: true,
+    stageBackgroundColor: DEFAULT_BANNER_STAGE_COLOR,
+  };
   const [form, setForm] = useState(empty);
   const [editingId, setEditingId] = useState("");
   const [formOpen, setFormOpen] = useState(false);
+  const stageColor = normalizeBannerStageColor(form.stageBackgroundColor);
+  const previewStageColor = stageColor || DEFAULT_BANNER_STAGE_COLOR;
   const reset = () => { setEditingId(""); setForm(empty); setFormOpen(false); };
-  const save = () => runAction(async () => {
-    await apiFetch(editingId ? `/admin/auto-slider-banners/${editingId}` : "/admin/auto-slider-banners", {
-      method: editingId ? "PUT" : "POST",
-      body: JSON.stringify({
-        ...form,
-        link: String(form.link || "").trim(),
-        displayOrder: Number(form.displayOrder || 0),
-      }),
-    });
-    reset();
-  }, editingId ? "Hero banner updated" : "Hero banner added");
+  const save = () => {
+    if (busy || !form.imageUrl || !stageColor) return;
+    return runAction(async () => {
+      await apiFetch(editingId ? `/admin/auto-slider-banners/${editingId}` : "/admin/auto-slider-banners", {
+        method: editingId ? "PUT" : "POST",
+        body: JSON.stringify({
+          ...form,
+          link: String(form.link || "").trim(),
+          displayOrder: Number(form.displayOrder || 0),
+          stageBackgroundColor: stageColor,
+        }),
+      });
+      reset();
+    }, editingId ? "Hero banner updated" : "Hero banner added");
+  };
   const edit = (banner) => {
     setEditingId(banner._id || banner.id);
     setForm({
@@ -4376,6 +4397,7 @@ function AutoSliderBannerManager({ banners, products, runAction, busy }) {
       link: banner.link || "",
       displayOrder: banner.displayOrder || 0,
       isActive: banner.isActive !== false,
+      stageBackgroundColor: normalizeBannerStageColor(banner.stageBackgroundColor) || DEFAULT_BANNER_STAGE_COLOR,
     });
     setFormOpen(true);
   };
@@ -4403,19 +4425,26 @@ function AutoSliderBannerManager({ banners, products, runAction, busy }) {
           </button>
         </div>
         {!banners.length && <p className="muted">No custom banners yet. Product slides can still appear when enabled in Shop Products.</p>}
-        {banners.map((banner) => (
-          <div className="list-item" key={banner._id || banner.id}>
-            <img className="thumb" src={banner.imageUrl} alt={banner.alt || banner.title || "Hero banner"} />
-            <div>
-              <strong>{banner.title || "Untitled banner"}</strong>
-              <span>Order {banner.displayOrder || 0} · {banner.isActive ? "Enabled" : "Disabled"}{banner.link ? ` · Link: ${banner.link}` : ""}</span>
+        {banners.map((banner) => {
+          const savedColor = normalizeBannerStageColor(banner.stageBackgroundColor) || DEFAULT_BANNER_STAGE_COLOR;
+          return (
+            <div className="list-item" key={banner._id || banner.id}>
+              <img className="thumb" src={banner.imageUrl} alt={banner.alt || banner.title || "Hero banner"} />
+              <div>
+                <strong>{banner.title || "Untitled banner"}</strong>
+                <span>Order {banner.displayOrder || 0} · {banner.isActive ? "Enabled" : "Disabled"}{banner.link ? ` · Link: ${banner.link}` : ""}</span>
+                <small className="banner-stage-swatch">
+                  <span aria-hidden="true" style={{ backgroundColor: savedColor }} />
+                  App background {savedColor}
+                </small>
+              </div>
+              <div className="button-row">
+                <button type="button" onClick={() => edit(banner)}>Edit</button>
+                <button className="danger" type="button" onClick={() => remove(banner)}>Delete</button>
+              </div>
             </div>
-            <div className="button-row">
-              <button type="button" onClick={() => edit(banner)}>Edit</button>
-              <button className="danger" type="button" onClick={() => remove(banner)}>Delete</button>
-            </div>
-          </div>
-        ))}
+          );
+        })}
         <h3 className="mt-6">Enabled Shop Product Slides</h3>
         {!products.length && <p className="muted">No products are enabled for the Hero Slider.</p>}
         {products.map((product) => {
@@ -4443,14 +4472,50 @@ function AutoSliderBannerManager({ banners, products, runAction, busy }) {
         onClose={reset}
         footer={(
           <>
-            <button className="primary-button" type="button" disabled={busy || !form.imageUrl} onClick={save}>
+            <button className="primary-button" type="button" disabled={busy || !form.imageUrl || !stageColor} onClick={save}>
               {busy ? "Saving..." : editingId ? "Update Banner" : "Add Banner"}
             </button>
             <button className="ghost-button" type="button" onClick={reset}>Cancel</button>
           </>
         )}
       >
-        <ImageField value={form.imageUrl} onChange={(imageUrl) => setForm({ ...form, imageUrl })} />
+        <fieldset className="field banner-stage-field">
+          <legend>App Home background color</legend>
+          <div className="banner-stage-controls">
+            <input
+              type="color"
+              aria-label="Pick the app Home background color"
+              value={previewStageColor}
+              onChange={(event) => {
+                const stageBackgroundColor = event.target.value.toUpperCase();
+                setForm((current) => ({ ...current, stageBackgroundColor }));
+              }}
+            />
+            <input
+              type="text"
+              aria-label="App Home background color HEX"
+              aria-invalid={!stageColor}
+              aria-describedby={stageColor ? "banner-stage-hint" : "banner-stage-error"}
+              placeholder={DEFAULT_BANNER_STAGE_COLOR}
+              maxLength={7}
+              value={form.stageBackgroundColor}
+              onChange={(event) => {
+                const stageBackgroundColor = event.target.value;
+                setForm((current) => ({ ...current, stageBackgroundColor }));
+              }}
+            />
+          </div>
+          {stageColor ? (
+            <span className="muted" id="banner-stage-hint">Shown around this banner on the app Home screen.</span>
+          ) : (
+            <span className="field-error" id="banner-stage-error" role="status">Enter a color like #F0F6FF.</span>
+          )}
+        </fieldset>
+        <ImageField
+          value={form.imageUrl}
+          previewBackground={previewStageColor}
+          onChange={(imageUrl) => setForm((current) => ({ ...current, imageUrl }))}
+        />
         <div className="two-col">
           <Input label="Banner Title" value={form.title} onChange={(title) => setForm({ ...form, title })} />
           <Input label="Image alt text" value={form.alt} onChange={(alt) => setForm({ ...form, alt })} />
@@ -5539,7 +5604,7 @@ function AccordionCard({
   );
 }
 
-function ImageField({ value, onChange, label = "Image URL", hint = "", multiple = false, onMultipleUpload, onUploadingChange, accept = "image/*" }) {
+function ImageField({ value, onChange, label = "Image URL", hint = "", multiple = false, onMultipleUpload, onUploadingChange, accept = "image/*", previewBackground }) {
   const [uploading, setUploading] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [localPreview, setLocalPreview] = useState("");
@@ -5737,7 +5802,14 @@ function ImageField({ value, onChange, label = "Image URL", hint = "", multiple 
       )}
       {uploadError && <span className="field-error">{uploadError}</span>}
       {previewSrc && (
-        <button className="image-preview-card" type="button" onClick={deletePreview} disabled={deleting || uploading} aria-label="Delete uploaded image">
+        <button
+          className={previewBackground ? "image-preview-card banner-stage-preview" : "image-preview-card"}
+          type="button"
+          style={previewBackground ? { backgroundColor: previewBackground } : undefined}
+          onClick={deletePreview}
+          disabled={deleting || uploading}
+          aria-label="Delete uploaded image"
+        >
           <img className="preview" src={previewSrc} alt="" />
           <span className="image-preview-overlay">
             <Trash2 size={18} />

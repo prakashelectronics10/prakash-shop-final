@@ -195,14 +195,15 @@ async function validateBookingStock(products) {
   }
 }
 
-const getSite = asyncHandler(async (_req, res) => {
-  const data = await getSitePayload();
+const getSite = asyncHandler(async (req, res) => {
+  const fresh = typeof req.query._homeRefresh === "string";
+  const data = await getSitePayload({ fresh });
   const offers = currentOffers(data);
   const promotions = await publishedPromotions({ ...data, offers }).catch((error) => {
     logger.warn("promotions.lookup_failed", { error: error.message });
     return [];
   });
-  res.set("Cache-Control", "public, no-cache");
+  res.set("Cache-Control", fresh || data.heroSliderAvailable === false ? "no-store" : "public, no-cache");
   res.json({ success: true, data: { ...data, offers, promotions, heroSlider: promotionSlides(data.heroSlider, promotions) } });
 });
 

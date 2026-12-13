@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { DEFAULT_STAGE_COLOR, STAGE_HEX } = require("../utils/bannerStageColor");
 
 const autoSliderBannerSchema = new mongoose.Schema(
   {
@@ -9,6 +10,7 @@ const autoSliderBannerSchema = new mongoose.Schema(
     link: { type: String, default: "", trim: true },
     displayOrder: { type: Number, default: 0, index: true },
     isActive: { type: Boolean, default: true, index: true },
+    stageBackgroundColor: { type: String, trim: true, uppercase: true, default: DEFAULT_STAGE_COLOR, match: STAGE_HEX },
   },
   { timestamps: true },
 );

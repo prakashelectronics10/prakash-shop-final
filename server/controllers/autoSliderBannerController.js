@@ -4,6 +4,16 @@ const AppError = require("../utils/AppError");
 const asyncHandler = require("../utils/asyncHandler");
 const { withContentImageCleanup, clearReplacedImageId } = require("../services/contentImageCleanupService");
 const { clearSitePayloadCache } = require("../services/siteService");
+const { normalizeStageColor, stageColorOrDefault } = require("../utils/bannerStageColor");
+
+function normalizeBannerMutation(body = {}) {
+  if (!Object.prototype.hasOwnProperty.call(body, "stageBackgroundColor")) return body;
+  const stageBackgroundColor = normalizeStageColor(body.stageBackgroundColor);
+  if (!stageBackgroundColor) {
+    throw new AppError("Home background color must be a #RRGGBB value", 400);
+  }
+  return { ...body, stageBackgroundColor };
+}
 
 async function normalizeOrders(target) {
   const items = await AutoSliderBanner.find().sort({ displayOrder: 1, createdAt: -1 }).select("_id displayOrder").lean();
@@ -20,11 +30,20 @@ exports.listAutoSliderBanners = asyncHandler(async (_req, res) => {
     AutoSliderBanner.find().sort({ displayOrder: 1, createdAt: -1 }).lean(),
     ShopProduct.find({ showInHeroSlider: true }).select("name slug imageUrl imagePublicId shortDescription isActive displayOrder").sort({ displayOrder: 1, name: 1 }).lean(),
   ]);
-  res.json({ success: true, data: { banners, products } });
+  res.json({
+    success: true,
+    data: {
+      banners: banners.map((banner) => ({
+        ...banner,
+        stageBackgroundColor: stageColorOrDefault(banner.stageBackgroundColor),
+      })),
+      products,
+    },
+  });
 });
 
 exports.createAutoSliderBanner = asyncHandler(async (req, res) => {
-  const banner = await AutoSliderBanner.create(req.body);
+  const banner = await AutoSliderBanner.create(normalizeBannerMutation(req.body));
   try {
     await normalizeOrders(banner);
   } finally {
@@ -34,9 +53,10 @@ exports.createAutoSliderBanner = asyncHandler(async (req, res) => {
 });
 
 exports.updateAutoSliderBanner = asyncHandler(async (req, res) => {
+  const update = normalizeBannerMutation(req.body);
   const previous = await AutoSliderBanner.findById(req.params.id);
   if (!previous) throw new AppError("Banner not found", 404);
-  const changes = clearReplacedImageId(previous, req.body);
+  const changes = clearReplacedImageId(previous, update);
   const banner = await withContentImageCleanup(AutoSliderBanner, previous, changes, () => (
     AutoSliderBanner.findByIdAndUpdate(req.params.id, changes, { new: true, runValidators: true })
   ));
