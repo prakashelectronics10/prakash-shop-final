@@ -449,6 +449,7 @@ const createBooking = asyncHandler(async (req, res) => {
   delete publicBooking.analyticsVisitorHash;
   delete publicBooking.customerAppAccount;
   delete publicBooking.customerPushVerifiedWhatsApp;
+  delete publicBooking.customerMessages;
   res.status(201).json({ success: true, data: publicBooking });
 });
 

@@ -1,5 +1,6 @@
 const asyncHandler = require("../utils/asyncHandler");
 const AppError = require("../utils/AppError");
+const CustomerAppAccount = require("../models/CustomerAppAccount");
 const { PERIODS, SECTIONS, analyticsVisitorHash, recordActivity, websiteReport } = require("../services/websiteAnalyticsService");
 const { spendReport } = require("../services/whatsappSpendAnalytics");
 
@@ -28,4 +29,31 @@ const getWhatsAppSpend = asyncHandler(async (req, res) => {
   res.set("Cache-Control", "no-store");
   res.json({ success: true, data });
 });
-module.exports = { trackPageView, getWebsiteAnalytics, getWhatsAppSpend };
+
+const APP_ACCOUNTS_PAGE_SIZE = 25;
+const getAppAccounts = asyncHandler(async (req, res) => {
+  const { cursor } = req.query;
+  if (cursor !== undefined && (typeof cursor !== "string" || !/^[a-f0-9]{24}$/i.test(cursor))) {
+    throw new AppError("Invalid app account page.", 400);
+  }
+  const [total, accounts] = await Promise.all([
+    CustomerAppAccount.countDocuments({}),
+    CustomerAppAccount.find(cursor ? { _id: { $lt: cursor } } : {})
+      .select("name whatsappNumber createdAt")
+      .sort({ _id: -1 })
+      .limit(APP_ACCOUNTS_PAGE_SIZE + 1)
+      .lean(),
+  ]);
+  const items = accounts.slice(0, APP_ACCOUNTS_PAGE_SIZE).map((account) => ({
+    id: String(account._id),
+    name: account.name,
+    whatsappNumber: account.whatsappNumber,
+    createdAt: account.createdAt,
+  }));
+  res.set("Cache-Control", "no-store").json({
+    success: true,
+    data: { total, items, nextCursor: accounts.length > APP_ACCOUNTS_PAGE_SIZE ? items.at(-1).id : "" },
+  });
+});
+
+module.exports = { trackPageView, getWebsiteAnalytics, getWhatsAppSpend, getAppAccounts };

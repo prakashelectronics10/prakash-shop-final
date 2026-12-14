@@ -1,5 +1,11 @@
 const mongoose = require("mongoose");
 
+const customerMessageSchema = new mongoose.Schema({
+  _id: { type: String, required: true },
+  body: { type: String, required: true, trim: true, maxlength: 1000 },
+  createdAt: { type: Date, required: true },
+});
+
 const bookingSchema = new mongoose.Schema(
   {
     fullName: { type: String, required: true, trim: true },
@@ -40,6 +46,7 @@ const bookingSchema = new mongoose.Schema(
     bookingSource: { type: String, default: "manual", trim: true },
     customerAppAccount: { type: mongoose.Schema.Types.ObjectId, ref: "CustomerAppAccount" },
     customerPushVerifiedWhatsApp: { type: Boolean, default: false },
+    customerMessages: { type: [customerMessageSchema], default: undefined, select: false },
     analyticsVisitorHash: { type: String, select: false, default: undefined },
     adminNotificationNextAttemptAt: { type: Date, index: { sparse: true } },
     adminNotificationClaimUntil: Date,

@@ -18,6 +18,10 @@ const spend = {
   currencies: [{ currency: "INR", cost: 15.21, volume: 48, categories: [{ category: "MARKETING", cost: 15.21, volume: 20 }],
     trend: [{ key: "2026-12-09", cost: 15.21, volume: 48, reported: true }, { key: "2026-12-10", cost: 0, volume: 0, reported: false }] }],
 };
+const accounts = {
+  total: 26, items: [{ id: "account-1", name: "Test customer", whatsappNumber: "9000000001", createdAt: "2026-12-14" }],
+  nextCursor: "507f1f77bcf86cd799439011",
+};
 function setup() {
   const element = document.createElement("div");
   document.body.appendChild(element);
@@ -34,7 +38,9 @@ test("compact labels scale to thousands, millions, billions and trillions withou
   expect(compactAnalyticsNumber(null)).toBe("—");
 });
 test("reports load separately, date selector updates the correct report, info and chart are interactive", async () => {
-  const apiFetch = jest.fn(async (path) => ({ data: path.includes("whatsapp") ? spend : website }));
+  const apiFetch = jest.fn(async (path) => ({
+    data: path.includes("whatsapp") ? spend : path.includes("app-accounts") ? accounts : website,
+  }));
   const fixture = setup();
   try {
     await act(async () => fixture.root.render(<AnalyticsModule apiFetch={apiFetch} />));
@@ -42,6 +48,10 @@ test("reports load separately, date selector updates the correct report, info an
     expect(fixture.element.textContent).toContain("48%");
     expect(fixture.element.textContent).toContain("Partial totals only");
     expect(fixture.element.textContent).toContain("₹15.21");
+    expect(fixture.element.textContent).toContain("Registered app users");
+    expect(fixture.element.textContent).toContain("Test customer");
+    await act(async () => [...fixture.element.querySelectorAll("button")].find((el) => el.textContent === "Next").click());
+    expect(apiFetch).toHaveBeenCalledWith(`/admin/analytics/app-accounts?cursor=${accounts.nextCursor}`, expect.any(Object));
     const info = fixture.element.querySelector('[aria-label="About Exploration rate"]');
     await act(async () => info.click());
     expect(info.getAttribute("aria-expanded")).toBe("true");
@@ -56,7 +66,10 @@ test("reports load separately, date selector updates the correct report, info an
   } finally { fixture.dispose(); }
 });
 test("unavailable provider data is never shown as zero spend", async () => {
-  const apiFetch = jest.fn(async (path) => ({ data: path.includes("whatsapp") ? { status: "unavailable", accounts: 1, reportedAccounts: 0, currencies: [] } : website }));
+  const apiFetch = jest.fn(async (path) => ({
+    data: path.includes("whatsapp") ? { status: "unavailable", accounts: 1, reportedAccounts: 0, currencies: [] }
+      : path.includes("app-accounts") ? accounts : website,
+  }));
   const fixture = setup();
   try {
     await act(async () => fixture.root.render(<AnalyticsModule apiFetch={apiFetch} />));

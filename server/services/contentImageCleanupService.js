@@ -30,6 +30,7 @@ const IMAGE_FIELDS = {
   Product: [...COVER_FIELDS, ...ICON_FIELDS, ...under("gallery", ASSET_FIELDS)],
   ProjectPart: PRODUCT_FIELDS,
   ProjectPartSlider: COVER_FIELDS,
+  ShopCategoryCard: COVER_FIELDS,
   ShopProduct: PRODUCT_FIELDS,
   SpaceImage: ["publicId", "url"],
   SiteContent: [

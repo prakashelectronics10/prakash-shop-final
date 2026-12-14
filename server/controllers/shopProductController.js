@@ -28,8 +28,8 @@ const SCIENCE_PROJECTS_CATEGORY = "Wiring Accessories";
 const LEGACY_SCIENCE_PROJECTS_CATEGORY = "Science Projects and Parts";
 
 function isWiringAccessoriesCategory(category = "") {
-  const value = String(category || "").trim();
-  return value === SCIENCE_PROJECTS_CATEGORY || value === LEGACY_SCIENCE_PROJECTS_CATEGORY;
+  const value = String(category || "").trim().toLowerCase();
+  return value === SCIENCE_PROJECTS_CATEGORY.toLowerCase() || value === LEGACY_SCIENCE_PROJECTS_CATEGORY.toLowerCase();
 }
 
 /** Card/list responses — omit heavy text fields detail pages still need. */
@@ -101,7 +101,11 @@ function normalizeAvailability(value) {
 
 function buildFilter(query, publicOnly = true) {
   const filter = publicOnly ? { isActive: true } : {};
-  if (query.category) filter.category = query.category;
+  if (typeof query.category === "string" && query.category.trim()) {
+    filter.category = publicOnly
+      ? new RegExp(`^${escapeRegex(query.category.trim())}$`, "i")
+      : query.category;
+  }
 
   if (query.search) {
     const cleanedSearch = String(query.search).trim().replace(/^#+/, "");

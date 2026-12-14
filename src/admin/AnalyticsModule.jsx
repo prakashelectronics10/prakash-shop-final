@@ -60,7 +60,7 @@ function useReport(apiFetch, path, period, refresh) {
   useEffect(() => {
     let current = true;
     setState({ loading: true, data: null, error: "" });
-    apiFetch(`${path}?period=${period}`, { cache: "no-store", timeout: 60000 })
+    apiFetch(period ? `${path}?period=${period}` : path, { cache: "no-store", timeout: 60000 })
       .then((response) => { if (current) setState({ loading: false, data: response.data, error: "" }); })
       .catch(() => { if (current) setState({ loading: false, data: null, error: "Could not load this report. Please try again." }); });
     return () => { current = false; };
@@ -95,6 +95,40 @@ function ReportState({ state, retry }) {
     <span>{state.error}</span><button type="button" className="analytics-refresh" onClick={retry}>Retry</button>
   </div>;
   return null;
+}
+
+function AppAccountsReport({ apiFetch, revision, onRetry }) {
+  const [pages, setPages] = useState([""]);
+  const cursor = pages.at(-1);
+  const path = "/admin/analytics/app-accounts" + (cursor ? `?cursor=${encodeURIComponent(cursor)}` : "");
+  const report = useReport(apiFetch, path, null, revision);
+  if (!report.data) return <ReportState state={report} retry={onRetry} />;
+  const { total, items, nextCursor } = report.data;
+  return <div className="analytics-app-accounts">
+    <Metric label="Registered app users" value={compactAnalyticsNumber(total)} fullValue={fullNumber(total)}
+      detail="All-time verified customer accounts" icon={Users} color="blue"
+      info="Counts customer app accounts registered with a verified WhatsApp number."/>
+    <section className="analytics-card analytics-app-account-list">
+      <div className="analytics-card-header"><div><h3>App accounts</h3><p>Newest registrations first</p></div></div>
+      {items.length === 0 ? <p className="analytics-empty">No accounts on this page.</p> : (
+        <ul className="analytics-app-account-rows">
+          {items.map((account) => <li key={account.id}>
+            <div><strong>{account.name || "Customer"}</strong><span>{account.whatsappNumber ? `+91 ${account.whatsappNumber}` : "—"}</span></div>
+            {account.createdAt && <time dateTime={account.createdAt}>{new Date(account.createdAt).toLocaleDateString("en-IN", {
+              day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata",
+            })}</time>}
+          </li>)}
+        </ul>
+      )}
+      <div className="analytics-app-account-pages">
+        <button type="button" className="analytics-refresh" disabled={pages.length === 1}
+          onClick={() => setPages((current) => current.slice(0, -1))}>Previous</button>
+        <span>Page {pages.length}</span>
+        <button type="button" className="analytics-refresh" disabled={!nextCursor}
+          onClick={() => setPages((current) => [...current, nextCursor])}>Next</button>
+      </div>
+    </section>
+  </div>;
 }
 
 export function Timeline({ entries, modes, title, description }) {
@@ -250,6 +284,7 @@ export default function AnalyticsModule({ apiFetch }) {
   const [spendPeriod, setSpendPeriod] = useState("month");
   const [revision, setRevision] = useState(0);
   const [spendRevision, setSpendRevision] = useState(0);
+  const [appAccountsRevision, setAppAccountsRevision] = useState(0);
   const traffic = useReport(apiFetch, "/admin/analytics/website", period, revision);
   const spend = useReport(apiFetch, "/admin/analytics/whatsapp-spend", spendPeriod, spendRevision);
   return <div className="analytics-module">
@@ -257,8 +292,14 @@ export default function AnalyticsModule({ apiFetch }) {
       <div className="analytics-intro-copy"><span className="analytics-eyebrow"><ChartNoAxesCombined size={16}/> Business intelligence</span>
         <h2>Know what moves your business.</h2><p>Understand customer discovery, engagement and conversion, alongside your WhatsApp messaging investment.</p>
       </div>
-      <button type="button" className="analytics-refresh" onClick={() => { setRevision((n) => n + 1); setSpendRevision((n) => n + 1); }} disabled={traffic.loading || spend.loading}><RefreshCw size={16}/> Refresh reports</button>
+      <button type="button" className="analytics-refresh" onClick={() => {
+        setRevision((n) => n + 1);
+        setSpendRevision((n) => n + 1);
+        setAppAccountsRevision((n) => n + 1);
+      }} disabled={traffic.loading || spend.loading}><RefreshCw size={16}/> Refresh reports</button>
     </section>
+    <SectionHeading eyebrow="Android app" title="Customer accounts" info="Only super admins can view verified customer accounts and their registration dates." />
+    <AppAccountsReport apiFetch={apiFetch} revision={appAccountsRevision} onRetry={() => setAppAccountsRevision((n) => n + 1)} />
     <SectionHeading eyebrow="Website performance · IST" title="Audience & engagement" info="Calendar periods use India Standard Time. Week starts Monday. Unique visitors are anonymous browser identifiers; historic visitor data cannot be reconstructed.">
       <PeriodSwitch label="Website analytics period" value={period} onChange={setPeriod}/>
     </SectionHeading>

@@ -94,7 +94,8 @@ const metaCatalogController = require("../controllers/metaCatalogController");
 
 const { draftRequest, generateListingDraft } = require("../services/adminListingDraftService");
 const asyncHandler = require("../utils/asyncHandler");
-const { getWebsiteAnalytics, getWhatsAppSpend } = require("../controllers/websiteAnalyticsController");
+const { getWebsiteAnalytics, getWhatsAppSpend, getAppAccounts } = require("../controllers/websiteAnalyticsController");
+const { listBookingMessages, sendBookingMessage } = require("../controllers/bookingMessageController");
 
 const router = express.Router();
 const analyticsLimiter = rateLimit({ windowMs: 60000, limit: 20, standardHeaders: "draft-7", legacyHeaders: false });
@@ -118,6 +119,7 @@ for (const [kind, permissions] of [
 router.get("/dashboard", dashboard);
 router.get("/analytics/website", requireSuperAdmin, analyticsLimiter, getWebsiteAnalytics);
 router.get("/analytics/whatsapp-spend", requireSuperAdmin, analyticsLimiter, getWhatsAppSpend);
+router.get("/analytics/app-accounts", requireSuperAdmin, analyticsLimiter, getAppAccounts);
 
 router.get("/meta-catalog/status", requireSuperAdmin, metaCatalogController.getStatus);
 router.post("/meta-catalog/test", requireSuperAdmin, metaCatalogLimiter, metaCatalogController.testConnection);
@@ -151,6 +153,8 @@ router.delete("/notification-emails/:id", requireSuperAdmin, deleteNotificationE
 
 router.get("/bookings", requirePermission("bookings"), listBookings);
 router.get("/bookings/:id", requirePermission("bookings"), getBooking);
+router.get("/bookings/:id/messages", requirePermission("bookings"), listBookingMessages);
+router.post("/bookings/:id/messages", requirePermission("bookings"), sendBookingMessage);
 router.post("/bookings/:id/retry-email", requirePermission("bookings"), retryBookingEmail);
 router.patch("/bookings/:id/repaired", requirePermission("bookings"), markBookingRepaired);
 router.delete("/bookings/:id", requirePermission("bookings"), deleteBooking);

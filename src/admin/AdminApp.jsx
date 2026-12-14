@@ -107,7 +107,7 @@ function formatAdminPriceDetail(product = {}) {
 }
 
 const sectionCards = [
-  { key: "analytics", label: "Analytics", note: "Website audience, engagement, conversions and messaging spend", superOnly: true },
+  { key: "analytics", label: "Analytics", note: "Website performance, Android users and messaging spend", superOnly: true },
   { key: "admins", label: "Admins", note: "Manage admin accounts", superOnly: true },
   { key: "pulseAI", label: "Pulse AI Instructions", note: "Train live responses with editable behavior rules" },
   { key: "manageWhatsApp", label: "Manage WhatsApp", note: "Business accounts, greeting messages, and Cloud API" },
@@ -126,6 +126,7 @@ const sectionCards = [
   { key: "testimonials", label: "Testimonials", note: "Customer reviews" },
   { key: "featuredRepairs", label: "Featured Repairs", note: "Highlighted repair cards" },
   { key: "shopProducts", label: "Shop Products", note: "Public product shop catalog" },
+  { key: "shopCategories", permission: "shopProducts", label: "Shop Categories", note: "Manage category names and app images" },
   { key: "autoSliderBanners", label: "AutoSlider Banner", note: "Hero banners and allowed products" },
   { key: "projectParts", label: "Wiring Accessories", note: "Wiring products catalog with brands" },
   { key: "projectSliders", label: "Wiring Accessories Slider", note: "Public page carousel images" },
@@ -500,7 +501,7 @@ function App() {
       { key: "bookings", label: "bookings", enabled: canAccessSection(currentAdmin, "bookings"), load: () => apiFetch("/admin/bookings"), read: (result) => result.data || [], empty: [] },
       { key: "content", label: "site content", enabled: canContent, load: () => apiFetch("/admin/site-content"), read: (result) => result.data || [], empty: [] },
       { key: "projectParts", label: "wiring accessories", enabled: canProjectParts, load: () => apiFetch("/project-parts/admin/project-parts?limit=200"), read: (result) => result.data?.items || [], empty: [] },
-      { key: "shopProductCategories", label: "shop product categories", enabled: canAccessSection(currentAdmin, "shopProducts"), load: () => apiFetch("/shop-products/admin/categories", { cache: "no-store" }), read: (result) => result.data || [], empty: [] },
+      { key: "shopProductCategories", label: "shop product categories", enabled: canAccessSection(currentAdmin, "shopProducts"), load: () => apiFetch("/shop-products/admin/category-cards", { cache: "no-store" }), read: (result) => result.data || [], empty: [] },
       { key: "shopProducts", label: "shop products", enabled: canShopProducts, load: () => apiFetch("/shop-products/admin/products?limit=200"), read: (result) => result.data?.items || [], empty: [] },
       { key: "projectSliders", label: "wiring sliders", enabled: canProjectSliders, load: () => apiFetch("/project-parts/admin/project-part-sliders"), read: (result) => result.data || [], empty: [] },
       { key: "brandsSlider", label: "brand slider", enabled: canBrandsSlider, load: () => apiFetch("/brand-sliders/admin"), read: (result) => result.data || [], empty: [] },
@@ -833,7 +834,10 @@ function App() {
           <ProjectPartsManager canViewAnalytics={canAccessSection(admin, "orders")} parts={data.projectParts} metaCatalog={data.metaCatalog} runAction={runAction} busy={busy} />
         )}
         {active === "shopProducts" && (
-          <ShopProductsManager canViewAnalytics={canAccessSection(admin, "orders")} products={data.shopProducts} categories={data.shopProductCategories} metaCatalog={data.metaCatalog} runAction={runAction} busy={busy} />
+          <ShopProductsManager canViewAnalytics={canAccessSection(admin, "orders")} products={data.shopProducts} categories={data.shopProductCategories.map(({ name }) => name)} metaCatalog={data.metaCatalog} runAction={runAction} busy={busy} />
+        )}
+        {active === "shopCategories" && (
+          <ShopCategoryManager cards={data.shopProductCategories} runAction={runAction} busy={busy} />
         )}
         {active === "coupons" && (
           <CouponManager coupons={data.coupons} products={data.shopProducts} runAction={runAction} busy={busy} />
@@ -2290,6 +2294,61 @@ function ProductManager({ title = "Our Services", products, categories, runActio
   );
 }
 
+const emptyShopCategory = { name: "", imageUrl: "", imagePublicId: "" };
+
+function ShopCategoryManager({ cards, runAction, busy }) {
+  const [form, setForm] = useState(emptyShopCategory);
+  const [editing, setEditing] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const reset = () => {
+    setForm(emptyShopCategory);
+    setEditing(false);
+  };
+  const save = (event) => {
+    event.preventDefault();
+    if (busy || uploading || !form.name.trim()) return;
+    runAction(async () => {
+      await apiFetch("/shop-products/admin/category-cards", { method: "PUT", body: JSON.stringify(form) });
+      reset();
+    }, "Shop category saved");
+  };
+  return (
+    <div className="manager-grid">
+      <form className="editor glass-panel" onSubmit={save}>
+        <h2>{editing ? "Edit category image" : "Add shop category"}</h2>
+        <label className="field">
+          <span>Category name</span>
+          <input required maxLength={120} readOnly={editing} value={form.name}
+            onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} />
+        </label>
+        <ImageField key={editing ? form.name : "new"} label="Category image URL" value={form.imageUrl}
+          hint="This image appears under Shop by category in the Android app."
+          onChange={(imageUrl) => setForm((current) => ({ ...current, imageUrl, imagePublicId: "" }))}
+          onMultipleUpload={([image]) => {
+            if (image) setForm((current) => ({ ...current, imageUrl: image.url, imagePublicId: image.publicId || "" }));
+          }}
+          onUploadingChange={setUploading} />
+        <div className="button-row">
+          <button type="submit" className="primary-button" disabled={busy || uploading || !form.name.trim()}>Save category</button>
+          {editing && <button type="button" className="ghost-button" onClick={reset} disabled={busy || uploading}>Add another category</button>}
+        </div>
+      </form>
+      <section className="list-panel glass-panel">
+        <h2>Shop categories</h2>
+        {!cards.length && <p className="muted">No shop categories yet.</p>}
+        {cards.map((card) => (
+          <div className="list-item shop-category-card-row" key={card.name}>
+            {card.imageUrl ? <img src={card.imageUrl} alt="" loading="lazy" /> : <span className="shop-category-card-placeholder" aria-hidden="true">{[...card.name][0]}</span>}
+            <div><strong>{card.name}</strong><span>{card.imageUrl ? "Image set" : "Default icon"}</span></div>
+            <button type="button" disabled={busy || uploading} aria-label={`Edit ${card.name} image`}
+              onClick={() => { setForm(card); setEditing(true); }}>Edit</button>
+          </div>
+        ))}
+      </section>
+    </div>
+  );
+}
+
 // Legacy editor retained for existing data migrations; hidden from navigation.
 // eslint-disable-next-line no-unused-vars
 function CategoryManager({ categories, runAction, busy }) {
@@ -2836,6 +2895,77 @@ function OfferManager({ offers, runAction, busy, canMarket }) {
   );
 }
 
+function BookingMessages({ bookingId, busy }) {
+  const [body, setBody] = useState("");
+  const [retry, setRetry] = useState(0);
+  const [state, setState] = useState({ loading: true, error: "", data: null });
+  const [sending, setSending] = useState(false);
+  const pendingMessage = useRef(null);
+  const path = `/admin/bookings/${bookingId}/messages`;
+
+  useEffect(() => {
+    let current = true;
+    setState({ loading: true, error: "", data: null });
+    apiFetch(path, { cache: "no-store" })
+      .then((result) => {
+        if (current) setState({ loading: false, error: "", data: result.data });
+      })
+      .catch((error) => {
+        if (current) setState({ loading: false, error: error.message, data: null });
+      });
+    return () => { current = false; };
+  }, [path, retry]);
+
+  const send = async (event) => {
+    event.preventDefault();
+    const message = body.trim();
+    if (!message || busy || sending || !state.data?.canSend) return;
+    if (pendingMessage.current?.body !== message) {
+      pendingMessage.current = { id: crypto.randomUUID(), body: message };
+    }
+    setSending(true);
+    try {
+      const result = await apiFetch(path, { method: "POST", body: JSON.stringify(pendingMessage.current) });
+      setState({ loading: false, error: "", data: result.data });
+      setBody("");
+      pendingMessage.current = null;
+      toast.success("Message sent to the customer app");
+    } catch (error) {
+      toast.error(error.message || "Could not send the booking message");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <section className="booking-messages-panel">
+      <h3>Message customer in the app</h3>
+      {state.loading && <p className="muted" role="status">Loading messages…</p>}
+      {state.error && <p className="muted" role="alert">{state.error} <button type="button" className="ghost-button" onClick={() => setRetry((n) => n + 1)}>Retry</button></p>}
+      {state.data?.messages.length > 0 && (
+        <ul className="booking-messages-list">
+          {state.data.messages.map((message) => <li key={message.id}>
+            <p>{message.body}</p>
+            <time dateTime={message.createdAt}>{formatDateTime(message.createdAt)}</time>
+          </li>)}
+        </ul>
+      )}
+      {state.data && (state.data.canSend ? (
+        <form onSubmit={send}>
+          <p className="muted">The customer will see this in their repair booking details.</p>
+          <label className="field">
+            <span>Customer message</span>
+            <textarea rows={3} maxLength={1000} required value={body} disabled={busy || sending} onChange={(event) => setBody(event.target.value)} />
+          </label>
+          <button type="submit" className="primary-button" disabled={busy || sending || !body.trim()}>
+            <Send size={16} /> {sending ? "Sending…" : "Send message"}
+          </button>
+        </form>
+      ) : <p className="muted">This booking is not linked to an app account or a verified WhatsApp booking.</p>)}
+    </section>
+  );
+}
+
 function BookingsManager({ bookings, runAction, busy }) {
   const [selected, setSelected] = useState(null);
   const batch = useBatchSelection(bookings);
@@ -3011,7 +3141,8 @@ function BookingsManager({ bookings, runAction, busy }) {
             <Detail label="Address" value={activeBooking.address} />
             <Detail label="Pincode" value={activeBooking.pincode || "Not provided"} />
             <Detail label="Landmark" value={activeBooking.landmark || "Not provided"} />
-            <Detail label="Message" value={activeBooking.message || "No message"} />
+            <Detail label="Message from customer" value={activeBooking.message || "No message"} />
+            <BookingMessages key={activeBooking._id} bookingId={activeBooking._id} busy={busy} />
             <div className="button-row">
               <button
                 className="ghost-button"

@@ -2,6 +2,43 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { calendarRange, dateKey, analyticsVisitorHash, recordActivity, conversionFilters, visitorPipeline, periodKeys, metricSummary } = require("../services/websiteAnalyticsService");
 const { groupAccounts, extractPricing, fetchAccountPricing, combinePricing } = require("../services/whatsappSpendAnalytics");
+const AppAccount = require("../models/CustomerAppAccount");
+const { getAppAccounts } = require("../controllers/websiteAnalyticsController");
+
+test("app account reporting provides the complete count and a paged minimal identity view", async (t) => {
+  const accounts = Array.from({ length: 26 }, (_, index) => ({
+    _id: (100 - index).toString(16).padStart(24, "0"),
+    name: "App customer", whatsappNumber: "9000000001", avatar: "profile image", savedAddress: "private address",
+  }));
+  const filters = [];
+  t.mock.method(AppAccount, "countDocuments", async (filter) => {
+    assert.deepEqual(filter, {});
+    return accounts.length;
+  });
+  t.mock.method(AppAccount, "find", (filter) => {
+    filters.push(filter);
+    return {
+      select(value) { assert.equal(value, "name whatsappNumber createdAt"); return this; },
+      sort(value) { assert.deepEqual(value, { _id: -1 }); return this; },
+      limit(value) { assert.equal(value, 26); return this; },
+      lean: async () => accounts.filter((account) => !filter._id || account._id < filter._id.$lt),
+    };
+  });
+  const load = (query = {}) => new Promise((resolve, reject) => getAppAccounts({ query }, {
+    set(key, value) { assert.equal(key, "Cache-Control"); assert.equal(value, "no-store"); return this; },
+    json: resolve,
+  }, reject));
+  const first = (await load()).data;
+  assert.equal(first.total, 26);
+  assert.equal(first.items.length, 25);
+  assert.equal(first.nextCursor, first.items[24].id);
+  assert.deepEqual(Object.keys(first.items[0]), ["id", "name", "whatsappNumber", "createdAt"]);
+  const next = (await load({ cursor: first.nextCursor })).data;
+  assert.deepEqual(filters[1], { _id: { $lt: first.nextCursor } });
+  assert.equal(next.items.length, 1);
+  assert.equal(next.nextCursor, "");
+  await assert.rejects(load({ cursor: { $ne: null } }), { statusCode: 400 });
+});
 
 test("calendar reports use IST midnight and Monday/real month/year boundaries, provider UTC separately", () => {
   const now = new Date("2026-12-10T03:00:00.000Z");

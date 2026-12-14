@@ -5,6 +5,7 @@ const { z } = require("zod");
 const multer = require("multer");
 const sharp = require("sharp");
 const Account = require("../models/CustomerAppAccount");
+const { bookingCustomerMessages } = require("../utils/bookingCustomerMessages");
 const Booking = require("../models/Booking");
 const Session = require("../models/CustomerAppSession");
 const Challenge = require("../models/CustomerWhatsAppOtp");
@@ -169,7 +170,7 @@ router.get("/repair-bookings/:bookingId", limit(120), asyncHandler(async (req, r
   if (!/^[a-f0-9]{24}$/i.test(bookingId)) throw new AppError("Repair booking not found.", 404);
   const customerId = req.customerSession.account;
   const booking = await Booking.findById(bookingId)
-    .select(`customerAppAccount customerPushVerifiedWhatsApp whatsappNumber ${repairBookingFields}`)
+    .select(`customerAppAccount customerPushVerifiedWhatsApp whatsappNumber ${repairBookingFields} +customerMessages`)
     .lean();
   let ownsBooking = Boolean(booking?.customerAppAccount && String(booking.customerAppAccount) === String(customerId));
   if (!ownsBooking && !booking?.customerAppAccount && booking?.customerPushVerifiedWhatsApp) {
@@ -178,7 +179,8 @@ router.get("/repair-bookings/:bookingId", limit(120), asyncHandler(async (req, r
     ownsBooking = Boolean(account?.whatsappNumber && phone === account.whatsappNumber);
   }
   if (!ownsBooking) throw new AppError("Repair booking not found.", 404);
-  respond(res, repairBookingDetails(booking));
+  const messages = bookingCustomerMessages(booking);
+  respond(res, { ...repairBookingDetails(booking), ...(messages.length && { messages }) });
 }));
 
 router.patch("/profile", asyncHandler(async (req, res) => {
